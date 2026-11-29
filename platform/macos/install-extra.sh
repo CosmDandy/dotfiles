@@ -24,6 +24,12 @@ else
     print_section "private/macos/extra-apps.sh не найден (сабмодуль не инициализирован) — источники пропущены"
 fi
 
+if [[ -d "$DOTFILES_ROOT/assets/wallpapers" ]]; then
+    setup_app "System Settings" \
+        "Wallpaper → Add Photo → Choose Folder → $DOTFILES_ROOT/assets/wallpapers" \
+        "Select the folder’s shuffle tile → Show on all Spaces"
+fi
+
 setup_app "OrbStack" \
     "Start at login → on" \
     "Automatically download updates → on" \
