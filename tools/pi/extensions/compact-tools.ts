@@ -1323,8 +1323,11 @@ export default function compactTools(pi: ExtensionAPI) {
             const width = compactToolWidth(available);
             const elapsed = isPartial && interactive && active && typeof startedAt === "number" ? Math.max(0, Date.now() - startedAt) : undefined;
             const live = elapsed !== undefined && elapsed >= livePreviewDelayMs;
-            const eligible = expanded || live ? calls : calls.filter(call =>
-              codemodeProblem(call) || (!isPartial && call.name === "bash" && call.status === "ok"));
+            const eligible = expanded ? calls : calls.filter(call => {
+              if (codemodeProblem(call)) return true;
+              if (call.name === "bash" && call.status === "ok") return (call.durationMs ?? 0) >= minToolTimingMs;
+              return live;
+            });
             const shown = expanded ? eligible : shownCodemodeCalls(eligible);
             const step = elapsed === undefined ? undefined : Math.floor(elapsed / pulseInterval);
             const lines = shown.flatMap(call => codemodeCallLines(call, theme, padding, width, expanded, step, inputs.get(call)));
@@ -1340,7 +1343,7 @@ export default function compactTools(pi: ExtensionAPI) {
               else lines.push(...indentedLines(log, padding, width));
             }
             const hidden = calls.length - shown.length;
-            if (hidden && (!isPartial || live || shown.length > 0)) {
+            if (hidden && shown.length > 0) {
               lines.push(truncateToWidth(padding + " " + quietMetadata(theme, `… ${hidden} more ${hidden === 1 ? "call" : "calls"}`), width));
             }
             return expandedRows(lines, expanded, width, theme);
