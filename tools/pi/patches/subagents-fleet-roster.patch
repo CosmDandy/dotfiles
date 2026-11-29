@@ -1,0 +1,429 @@
+--- a/bundle/chunk-ZWGOHOGI.js
++++ b/bundle/chunk-ZWGOHOGI.js
+@@ -4,7 +4,6 @@
+ import {
+   aggregateStepStatus,
+   contextModeBadge,
+-  contextModeLabel,
+   contextModePrefix,
+   formatActivityAge,
+   formatActivityLabel,
+@@ -3295,6 +3294,7 @@
+ }
+ 
+ // src/tui/fleet-status.ts
++import { createFleetRosterPaint, workflowRosterRows } from "./dotfiles-fleet-roster.mjs";
+ import { isKeyRelease, Key, matchesKey, truncateToWidth as truncateToWidth2, visibleWidth as visibleWidth3 } from "@earendil-works/pi-tui";
+ var FLEET_STATUS_WIDGET_KEY = "subagent-fleet-status";
+ var MAX_AGENT_ROWS = 6;
+@@ -3331,10 +3331,6 @@
+ function formatFleetElapsed(ms) {
+   return `${Math.max(0, Math.round(ms / 1e3))}s`;
+ }
+-function detailElapsed(row) {
+-  const duration = row.state === "running" && row.startedAt !== void 0 ? Date.now() - row.startedAt : row.durationMs ?? (row.startedAt !== void 0 && row.endedAt !== void 0 ? row.endedAt - row.startedAt : void 0);
+-  return duration !== void 0 ? formatFleetElapsed(duration) : void 0;
+-}
+ function formatFleetTokens(count, window, windowCount = 1) {
+   const compact = (value) => value >= 1e6 ? `${(value / 1e6).toFixed(1)}M` : value >= 1e3 ? `${(value / 1e3).toFixed(1)}k` : `${Math.max(0, Math.round(value))}`;
+   return window !== void 0 ? `\u2193 ${compact(window)} ${windowCount > 1 ? "\u03A3 windows" : "window"} \xB7 ${compact(count)} spent` : `\u2193 ${compact(count)} tokens`;
+@@ -3360,40 +3356,6 @@
+   if (node.activityState === "needs_attention") return "needs attention";
+   if (node.activityState === "active_long_running") return "long-running";
+   return void 0;
+-}
+-function visibleWorkflowRows2(rows, visibleLimit) {
+-  if (!rows?.length) return [];
+-  if (rows.length <= visibleLimit) return rows;
+-  const selected = /* @__PURE__ */ new Set();
+-  for (const [index, row] of rows.entries()) {
+-    if (!isWorkflowRowTerminal(row)) selected.add(index);
+-    if (selected.size >= visibleLimit) break;
+-  }
+-  for (let index = rows.length - 1; index >= 0 && selected.size < visibleLimit; index--) selected.add(index);
+-  const visible = [...selected].sort((left, right) => left - right).map((index) => rows[index]);
+-  return [{ name: `\u2026 +${rows.length - visible.length} hidden workflow steps`, state: "complete", overflow: rows.length - visible.length }, ...visible];
+-}
+-function visibleWorkflowPhases(checklist, visibleLimit) {
+-  const phases = checklist?.phases ?? [];
+-  if (phases.length <= visibleLimit) return phases;
+-  const selected = /* @__PURE__ */ new Set();
+-  for (const [index, phase] of phases.entries()) {
+-    if (phase.state !== "complete") selected.add(index);
+-    if (selected.size >= visibleLimit) break;
+-  }
+-  for (let index = phases.length - 1; index >= 0 && selected.size < visibleLimit; index--) selected.add(index);
+-  return [...selected].sort((left, right) => left - right).map((index) => phases[index]);
+-}
+-function isWorkflowRowTerminal(row) {
+-  if (row.kind) return row.state === "done" || row.state === "cancelled" || row.state === "error";
+-  return row.state === "complete" || row.state === "completed";
+-}
+-function nestedStatusGlyph2(state, theme, thinking) {
+-  if (state === "running") return runningTone(theme, thinking)("\u25CF");
+-  if (state === "queued" || state === "pending" || state === "planned") return theme.fg("muted", "\u25E6");
+-  if (state === "complete" || state === "completed") return theme.fg("success", "\u2713");
+-  if (state === "failed" || state === "rejected") return theme.fg("error", "\u2717");
+-  return theme.fg("warning", "\u25A0");
+ }
+ function nestedStepDisplayCount(steps, start = 0) {
+   let count = 0;
+@@ -3490,33 +3452,24 @@
+     children.push(entry);
+     childrenByParent.set(entry.parentKey, children);
+   }
+-  for (const entry of entries) {
+-    if (entry.parentKey && entryKeys.has(entry.parentKey)) continue;
+-    rows.push({ kind: "owner", entry });
++  function append(entry, depth, last) {
++    rows.push({ kind: depth ? "child" : "owner", entry, depth, last });
+     const attached = childrenByParent.get(entry.key) ?? [];
+-    const workflowPhases = visibleWorkflowPhases(entry.workflowChecklist, attached.length > 0 ? 2 : 4);
+-    const workflowRows = visibleWorkflowRows2(entry.workflowRows, attached.length > 0 ? 2 : 4);
++    const workflow = workflowRosterRows(entry);
++    const steps = workflow.filter((row) => row.kind === "workflow");
++    const nested = nestedFleetRows(entry.nestedChildren, attached.length > 0 || depth ? 3 : 4);
+     for (const [index, child] of attached.entries()) {
+-      const nested2 = nestedFleetRows(child.nestedChildren, 3);
+-      const laterRows = index < attached.length - 1 || workflowPhases.length > 0 || workflowRows.length > 0 || Boolean(entry.nestedChildren?.length);
+-      rows.push({ kind: "child", entry: child, last: !laterRows && nested2.length === 0 });
+-      for (const [nestedIndex, row] of nested2.entries()) rows.push({
+-        kind: "nested",
+-        ownerKey: child.key,
+-        row: { ...row, depth: row.depth + 1 },
+-        last: nestedIndex === nested2.length - 1 && !laterRows
+-      });
++      append(child, depth + 1, index === attached.length - 1 && !steps.length && !nested.length);
+     }
+-    for (const [index, phase] of workflowPhases.entries()) rows.push({
+-      kind: "workflow-phase",
+-      ownerKey: entry.key,
+-      phase,
+-      last: index === workflowPhases.length - 1 && workflowRows.length === 0 && !entry.nestedChildren?.length
++    for (const [index, row] of steps.entries()) rows.push({ ...row, depth, last: index === steps.length - 1 && !nested.length });
++    for (const [index, row] of nested.entries()) rows.push({
++      kind: "nested", ownerKey: entry.key, row, depth: row.depth + depth, last: index === nested.length - 1
+     });
+-    for (const [index, row] of workflowRows.entries()) rows.push({ kind: "workflow", ownerKey: entry.key, row, last: index === workflowRows.length - 1 && !entry.nestedChildren?.length });
+-    const nested = nestedFleetRows(entry.nestedChildren, attached.length > 0 ? 3 : 4);
+-    for (const [index, row] of nested.entries()) rows.push({ kind: "nested", ownerKey: entry.key, row, last: index === nested.length - 1 });
++    rows.push(...workflow.filter((row) => row.kind === "note").map((row) => ({ ...row, depth })));
+   }
++  for (const entry of entries) {
++    if (!entry.parentKey || !entryKeys.has(entry.parentKey)) append(entry, 0, true);
++  }
+   return rows;
+ }
+ function foregroundDescription(control, description) {
+@@ -3721,6 +3674,10 @@
+   lastPaint;
+   prepaint;
+   entries = [];
++  rosterEntries;
++  rosterRows = [];
++  rosterTail = 0;
++  rosterAnimation;
+   workflowSnapshots = /* @__PURE__ */ new Map();
+   onWorkflowCoverageChange;
+   state;
+@@ -3853,6 +3810,7 @@
+           },
+           dispose: () => {
+             if (this.tui !== tui) return;
++            this.stopRosterAnimation();
+             this.prepaint = void 0;
+             this.lastPaint = void 0;
+             this.clearWorkflowCoverage();
+@@ -3865,10 +3823,7 @@
+       this.lastRenderKey = renderKey;
+       return;
+     }
+-    if (renderKey === this.lastRenderKey) {
+-      if (this.entries.some((entry) => entry.state === "running")) this.tui?.requestRender();
+-      return;
+-    }
++    if (renderKey === this.lastRenderKey) return;
+     this.lastRenderKey = renderKey;
+     this.tui?.requestRender();
+   }
+@@ -3892,11 +3847,23 @@
+     const roster = this.rosterKeys();
+     const selectedIndex = Math.max(0, roster.indexOf(this.selectedKey));
+     if (matchesKey(data, "down") || matchesKey(data, "j")) {
+-      this.selectedKey = roster[Math.min(roster.length - 1, selectedIndex + 1)] ?? "main";
++      const next = roster[selectedIndex + 1];
++      if (next) {
++        this.selectedKey = next;
++        this.rosterTail = 0;
++      } else {
++        const view = this.rosterViewport();
++        if (view.end < view.tree.length) this.rosterTail++;
++      }
+       this.refresh();
+       return { consume: true };
+     }
+     if (matchesKey(data, "up") || matchesKey(data, "k")) {
++      if (this.rosterTail > 0) {
++        this.rosterTail--;
++        this.refresh();
++        return { consume: true };
++      }
+       if (selectedIndex === 0) {
+         this.deactivate();
+         return { consume: true };
+@@ -3928,10 +3895,12 @@
+   }
+   render(width, theme) {
+     if (!this.hasInlineSurface() || this.state.widgetsSuspended || this.inspectorOpen || this.state.fleetInspectorOpen) {
++      this.stopRosterAnimation();
+       this.clearWorkflowCoverage();
+       return [];
+     }
+     if (!this.active) {
++      this.stopRosterAnimation();
+       this.clearWorkflowCoverage();
+       const workEntries2 = this.entries.filter((entry) => !entry.surface);
+       const projectEntries = this.entries.filter((entry) => entry.surface === "project-pane");
+@@ -3956,49 +3925,36 @@
+     }
+     const roster = this.rosterKeys();
+     const selectedIndex = Math.max(0, roster.indexOf(this.selectedKey));
+-    const rosterIndexByKey = /* @__PURE__ */ new Map();
+-    for (const [index, entry] of this.entries.entries()) {
+-      if (!rosterIndexByKey.has(entry.key)) rosterIndexByKey.set(entry.key, index + 1);
+-    }
+-    const lines = [truncateToWidth2(`  ${theme.fg("dim", "\u2191\u2193/jk select \xB7 enter inspect \xB7 esc back")}`, width), ""];
++    const rosterIndexByKey = new Map(roster.map((key, index) => [key, index]));
++    const lines = [truncateToWidth2(`  ${theme.fg("dim", "↑↓/jk select · enter inspect · esc back")}`, width), ""];
+     lines.push(truncateToWidth2(`  ${this.bullet(0, selectedIndex, theme)} main`, width));
+-    const workEntries = this.entries.filter((entry) => !entry.surface);
+-    const tree = fleetTreeRows(workEntries);
+-    const selectedTreeIndex = Math.max(0, tree.findIndex((row) => (row.kind === "owner" || row.kind === "child") && row.entry.key === this.selectedKey));
+-    const visibleCount = Math.min(this.maxAgentRows, tree.length);
+-    const start = selectedTreeIndex < visibleCount ? 0 : selectedTreeIndex - visibleCount + 1;
+-    const hiddenBelow = tree.length - (start + visibleCount);
+-    if (start > 0) lines.push(rightAlign("", theme.fg("dim", `\u2191 ${start} more`), width));
+-    for (let index = start; index < start + visibleCount; index++) {
+-      const row = tree[index];
+-      if (row.kind === "owner" || row.kind === "child") {
+-        const rosterIndex = rosterIndexByKey.get(row.entry.key) ?? 0;
+-        lines.push(this.renderEntry(rosterIndex, selectedIndex, row.entry, width, theme, row.kind === "child" ? row.last ? "\u2514\u2500" : "\u251C\u2500" : void 0));
+-      } else if (row.kind === "workflow") {
+-        lines.push(this.renderWorkflowRow(row.row, row.last, width, theme));
+-      } else if (row.kind === "workflow-phase") {
+-        lines.push(this.renderWorkflowPhaseRow(row.phase, row.last, width, theme));
+-      } else {
+-        lines.push(this.renderNestedRow(row.row, row.last, width, theme));
+-      }
++    const { tree, start, end } = this.rosterViewport();
++    const visible = tree.slice(start, end);
++    this.setRosterAnimation(visible.some((row) => (row.entry ?? row.row)?.state === "running"));
++    const paint = createFleetRosterPaint(tree, width, theme, Date.now(), formatWorkflowChecklistSummary);
++    if (start) lines.push(paint.more("↑", start));
++    for (const row of visible) {
++      const marker = row.entry?.key === this.selectedKey ? theme.fg("accent", ">") : " ";
++      lines.push(row.kind === "note" ? paint.note(row) : paint.entry(row, marker));
+     }
+-    if (hiddenBelow > 0) lines.push(rightAlign("", theme.fg("dim", `\u2193 ${hiddenBelow} more`), width));
++    if (end < tree.length) lines.push(paint.more("↓", tree.length - end));
+     if (this.ui && this.widgetRegistered && this.onWorkflowCoverageChange) {
+       const coverage = /* @__PURE__ */ new Map();
+       for (const [key, { snapshot, childRows }] of this.workflowSnapshots) {
+         const ownerIndex = tree.findIndex((row) => row.kind === "owner" && row.entry.key === key);
+         const owner = tree[ownerIndex];
+-        if (owner?.kind !== "owner" || ownerIndex < start) continue;
+-        const count = childRows.size + (owner.entry.workflowRows?.length ?? 0) + (owner.entry.workflowChecklist?.phases.length ?? 0);
+-        if (!count || ownerIndex + count >= start + visibleCount) continue;
++        // A roster that folds workflow details cannot replace the detailed widget.
++        if (owner?.kind !== "owner" || ownerIndex < start || owner.entry.workflowChecklist || owner.entry.workflowRows?.length) continue;
++        const count = childRows.size;
++        if (!count || ownerIndex + count >= end) continue;
+         const descendants = tree.slice(ownerIndex + 1, ownerIndex + count + 1);
+-        if (!descendants.every((row) => row.kind === "workflow" && row.ownerKey === key && !row.row.overflow && visibleWidth3(this.renderWorkflowRow(row.row, row.last, Infinity, theme)) <= width || row.kind === "workflow-phase" && row.ownerKey === key && visibleWidth3(this.renderWorkflowPhaseRow(row.phase, row.last, Infinity, theme)) <= width || row.kind === "child" && childRows.has(row.entry.key) && visibleWidth3(this.renderEntry(rosterIndexByKey.get(row.entry.key) ?? 0, selectedIndex, row.entry, 0, theme, row.last ? "\u2514\u2500" : "\u251C\u2500", true)) <= width)) continue;
+-        if (childRows.size && visibleWidth3(this.renderEntry(rosterIndexByKey.get(key) ?? 0, selectedIndex, owner.entry, 0, theme, void 0, true)) > width) continue;
++        if (!descendants.every((row) => row.kind === "child" && childRows.has(row.entry.key) && visibleWidth3(this.renderEntry(rosterIndexByKey.get(row.entry.key) ?? 0, selectedIndex, row.entry, 0, theme, row.last ? "└─" : "├─", true)) <= paint.width)) continue;
++        if (visibleWidth3(this.renderEntry(rosterIndexByKey.get(key) ?? 0, selectedIndex, owner.entry, 0, theme, void 0, true)) > paint.width) continue;
+         coverage.set(key.slice("async:".length), snapshot);
+       }
+       this.onWorkflowCoverageChange(this.ui, coverage);
+     }
+-    this.renderProjectPaneSection(lines, selectedIndex, width, theme, rosterIndexByKey);
++    this.renderProjectPaneSection(lines, selectedIndex, paint.width, theme, rosterIndexByKey);
+     return lines;
+   }
+   renderProjectPaneSection(lines, selectedIndex, width, theme, rosterIndexByKey) {
+@@ -4022,78 +3978,55 @@
+     if (unclipped) return `${left} ${right}`;
+     return rightAlign(left, right, width);
+   }
+-  renderNestedRow(row, last, width, theme) {
+-    const marker = last ? "\u2514\u2500" : "\u251C\u2500";
+-    const indent = "    ".repeat(row.depth + 1);
+-    if (row.overflow !== void 0) return truncateToWidth2(`${indent}${marker} ${theme.fg("dim", `+${row.overflow} nested leaves`)}`, width);
+-    const modelThinking = row.modelThinking ? ` (${row.modelThinking})` : "";
+-    const activity = row.activity ? ` \xB7 ${row.activity}` : "";
+-    const left = `${indent}${marker} ${nestedStatusGlyph2(row.state, theme, row.thinking)} ${theme.fg(fleetAgentIdentityColor(row.agentIdentity ?? row.name), `${row.name}${modelThinking}`)} \xB7 ${row.state}${activity}`;
+-    const elapsed = detailElapsed(row);
+-    return truncateToWidth2(`${left}${elapsed !== void 0 ? theme.fg("dim", ` \xB7 ${elapsed}`) : ""}`, width);
+-  }
+-  workflowRowGlyph(row, theme) {
+-    if (!row.kind) return nestedStatusGlyph2(row.state, theme, row.thinking);
+-    const state = row.state;
+-    if (state === "pending") return theme.fg("muted", "\u25E6");
+-    if (state === "running") return theme.fg("accent", "\u25CF");
+-    if (state === "done") return row.verdict === "pass" ? theme.fg("success", "\u2713") : row.verdict === "fail" ? theme.fg("error", "\u2717") : theme.fg("warning", "\u25A0");
+-    if (state === "error") return theme.fg("error", "\u2717");
+-    return theme.fg("warning", "\u25A0");
+-  }
+-  workflowRowStateLabel(row, theme) {
+-    const state = row.kind ? hostStepVerdictLabel(row.state, row.verdict) : row.state;
+-    if (state === "running") return row.kind ? theme.fg("accent", state) : runningTone(theme, row.thinking)(state);
+-    if (state === "pending" || state === "queued") return theme.fg("muted", state);
+-    if (state === "pass" || state === "complete" || state === "completed") return theme.fg("success", state === "pass" ? "pass" : "complete");
+-    if (state === "fail" || state === "failed" || state === "error") return theme.fg("error", state === "fail" ? "fail" : state);
+-    return theme.fg("warning", state);
+-  }
+-  renderWorkflowPhaseRow(phase, last, width, theme) {
+-    const marker = last ? "\u2514\u2500" : "\u251C\u2500";
+-    const glyph = phase.state === "complete" ? theme.fg("success", "\u2713") : phase.state === "running" ? runningTone(theme)("\u25CF") : phase.state === "blocked" || phase.state === "failed" ? theme.fg("error", phase.state === "blocked" ? "!" : "\u2717") : phase.state === "queued" ? theme.fg("muted", "\u25E6") : theme.fg("warning", "\u25A0");
+-    return truncateToWidth2(`    ${marker} ${glyph} ${theme.fg("muted", formatWorkflowChecklistPhase(phase))}`, width);
+-  }
+-  renderWorkflowRow(row, last, width, theme) {
+-    const marker = last ? "\u2514\u2500" : "\u251C\u2500";
+-    const indent = "    ";
+-    if (row.overflow !== void 0) return truncateToWidth2(`${indent}${marker} ${theme.fg("dim", `+${row.overflow} hidden workflow steps`)}`, width);
+-    const context = contextModeLabel(row.context);
+-    const modelThinking = row.modelThinking ? ` (${row.modelThinking})` : "";
+-    const activity = row.activity ? ` \xB7 ${row.activity}` : "";
+-    const kind = row.kind ? `${row.kind}: ` : "";
+-    const hints = row.preflight ? [
+-      row.preflight.mode ? `mode:${row.preflight.mode}` : void 0,
+-      row.preflight.decision ? `decision:${row.preflight.decision}` : void 0,
+-      row.preflight.claims?.length ? `claims:${row.preflight.claims.join(",")}` : void 0,
+-      row.preflight.expectedOutput ? `expected:${row.preflight.expectedOutput}` : void 0,
+-      row.preflight.independence ? `independence:${row.preflight.independence}` : void 0
+-    ].filter((value) => Boolean(value)).join(" \xB7 ") : "";
+-    const left = `${indent}${marker} ${this.workflowRowGlyph(row, theme)} ${theme.fg("muted", `${kind}${row.name}${context ? ` ${context}` : ""}${modelThinking}`)} \xB7 ${this.workflowRowStateLabel(row, theme)}${activity}${hints ? ` \xB7 ${hints}` : ""}`;
+-    const details = [
+-      detailElapsed(row),
+-      row.tokens !== void 0 ? formatFleetTokens(row.tokens, row.window) : void 0,
+-      row.provider ? `provider:${row.provider}` : void 0,
+-      row.role ? `role:${row.role}` : void 0,
+-      row.target,
+-      row.detail,
+-      row.reasonCode ? `reason:${row.reasonCode}` : void 0,
+-      row.freshness?.stale ? "stale" : row.freshness?.observedRef ? `ref:${row.freshness.observedRef}` : void 0,
+-      row.reportPath ? `out:${hostStepReportName(row.reportPath)}` : void 0
+-    ].filter(Boolean).join(" \xB7 ");
+-    return truncateToWidth2(`${left}${details ? theme.fg("dim", ` \xB7 ${details}`) : ""}`, width);
+-  }
+   bullet(rosterIndex, selectedIndex, theme) {
+     return rosterIndex === selectedIndex ? theme.fg("accent", ">") : " ";
+   }
++  rosterTree() {
++    if (this.rosterEntries !== this.entries) {
++      this.rosterEntries = this.entries;
++      this.rosterRows = fleetTreeRows(this.entries.filter((entry) => !entry.surface));
++    }
++    return this.rosterRows;
++  }
+   rosterKeys() {
+-    return ["main", ...this.entries.map((entry) => entry.key)];
++    return ["main", ...this.rosterTree().flatMap((row) => row.entry ? [row.entry.key] : []),
++      ...this.entries.filter((entry) => entry.surface).map((entry) => entry.key)];
+   }
++  rosterViewport() {
++    const tree = this.rosterTree();
++    const selected = tree.findIndex((row) => row.entry?.key === this.selectedKey);
++    const last = tree.findLastIndex((row) => row.entry);
++    const maxStart = Math.max(0, tree.length - this.maxAgentRows);
++    const base = selected >= 0 && selected === last ? Math.min(selected, maxStart) : Math.max(0, selected - this.maxAgentRows + 1);
++    const start = Math.min(base + this.rosterTail, maxStart);
++    return { tree, start, end: Math.min(tree.length, start + this.maxAgentRows) };
++  }
++  setRosterAnimation(running) {
++    if (!running || !this.tui) {
++      this.stopRosterAnimation();
++    } else if (!this.rosterAnimation) {
++      // Animate painted rows without increasing the status refresh rate.
++      this.rosterAnimation = setInterval(() => {
++        this.prepaint = void 0;
++        this.tui?.requestRender();
++      }, 80);
++      this.rosterAnimation.unref?.();
++    }
++  }
++  stopRosterAnimation() {
++    if (this.rosterAnimation) clearInterval(this.rosterAnimation);
++    this.rosterAnimation = void 0;
++  }
+   clampSelection() {
+-    if (!this.rosterKeys().includes(this.selectedKey)) this.selectedKey = "main";
++    if (this.selectedKey !== "main" && !this.entries.some((entry) => entry.key === this.selectedKey)) {
++      this.selectedKey = "main";
++      this.rosterTail = 0;
++    }
+   }
+   deactivate() {
++    this.stopRosterAnimation();
+     this.active = false;
++    this.rosterTail = 0;
+     this.selectedKey = "main";
+     this.refresh();
+   }
+@@ -4121,6 +4054,7 @@
+         entry.external,
+         Math.round((now - entry.startedAt) / 1e3),
+         entry.tokens,
++        entry.window,
+         entry.workflowChecklist ? [
+           entry.workflowChecklist.total,
+           entry.workflowChecklist.done,
+@@ -4128,9 +4062,12 @@
+           entry.workflowChecklist.queued,
+           entry.workflowChecklist.blocked,
+           entry.workflowChecklist.failed,
++          entry.workflowChecklist.bottleneck?.agent,
++          entry.workflowChecklist.bottleneck?.label,
++          entry.workflowChecklist.bottleneck?.state,
+           entry.workflowChecklist.phases.map((phase) => [phase.key, phase.state, phase.done, phase.total, phase.running, phase.queued, phase.blocked, phase.failed, phase.items.map((item) => [item.key, item.state, item.currentTool, item.currentPath, item.durationMs, item.toolCount, item.error])])
+         ] : void 0,
+-        visibleWorkflowRows2(entry.workflowRows, entry.parentKey ? 2 : 4).map((row) => [
++        entry.workflowRows?.map((row) => [
+           row.kind,
+           row.name,
+           row.state,
+@@ -4141,6 +4078,7 @@
+           row.endedAt,
+           row.durationMs,
+           row.tokens,
++          row.window,
+           row.provider,
+           row.role,
+           row.verdict,
+@@ -4162,7 +4100,8 @@
+           row.depth,
+           row.overflow
+         ])
+-      ] : [entry.key, entry.state, entry.external, entry.surface, entry.tokens, entry.projectPane?.refreshedAt, entry.projectPane?.summary])
++      ] : [entry.key, entry.state, entry.external, entry.surface, entry.tokens, entry.window, entry.projectPane?.refreshedAt, entry.projectPane?.summary]),
++      rosterTail: this.rosterTail
+     });
+   }
+   hasInlineSurface() {
+@@ -4180,6 +4119,7 @@
+     }
+   }
+   clearWidget() {
++    this.stopRosterAnimation();
+     this.prepaint = void 0;
+     this.clearWorkflowCoverage();
+     if (!this.widgetRegistered) return;
+@@ -4194,6 +4134,7 @@
+     this.tui = void 0;
+   }
+   clearUiRegistration() {
++    this.stopRosterAnimation();
+     this.prepaint = void 0;
+     this.clearWorkflowCoverage();
+     if (this.timer) clearInterval(this.timer);

@@ -170,6 +170,8 @@
               pushd node_modules/pi-subagents
               patch --fuzz=0 -p1 < ${../../tools/pi/patches/subagents-fingerprints.patch}
               patch --fuzz=0 -p1 < ${../../tools/pi/patches/subagents-advertisement.patch}
+              patch --fuzz=0 -p1 < ${../../tools/pi/patches/subagents-fleet-roster.patch}
+              cp ${../../tools/pi/subagents/fleet-roster.mjs} bundle/dotfiles-fleet-roster.mjs
               cp ${../../tools/pi/subagents/batch-fingerprints.mjs} batch-fingerprints.mjs
               popd
               mkdir -p "$out/lib"
