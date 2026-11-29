@@ -20,7 +20,12 @@ on:
       - 'tools/claude/guard/go.*'
       - 'tools/claude/cli/*.go'
       - 'tools/claude/cli/go.*'
-      - 'tools/claude/custom'
+      - 'tools/claude/install-resources.sh'
+      - 'tools/claude/agents/*.md'
+      - 'tools/claude/rules/*.md'
+      - 'tools/claude/skills/**/*.md'
+      - 'tools/claude/skills/**/*.yml'
+      - 'tools/pi/skills/ops-*/SKILL.md'
       - 'tools/pi/statusline/*.go'
       - 'tools/pi/statusline/go.*'
       - 'tools/pi/patches/*.patch'
@@ -96,15 +101,6 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      # NOTE: taken from the tree with ls-tree, not from the working copy — the
-      # submodule is not initialised here, but its pointer is always in the
-      # tree.
-      - id: custom-sha
-        run: |
-          set -euo pipefail
-          sha=$(git ls-tree HEAD tools/claude/custom | awk '{print $3}')
-          [ -n "$sha" ] || { echo "gitlink tools/claude/custom не найден" >&2; exit 1; }
-          echo "sha=$sha" >> "$GITHUB_OUTPUT"
       # BuildKit layer cache, kept in the registry (one ref per arch), NOT in
       # type=gha: Actions caches are writable from unprivileged workflows and
       # cross branch boundaries, and this job pushes prod images. A registry ref
@@ -143,7 +139,6 @@ jobs:
           file: platform/linux/Dockerfile
           target: core
           build-args: |
-            CUSTOM_SHA=${{ steps.custom-sha.outputs.sha }}
             REVISION=${{ github.sha }}
           cache-from: ${{ github.event_name != 'schedule' && format('type=registry,ref={0}:buildcache-{1}', env.IMAGE, matrix.arch) || '' }}
           outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
@@ -157,7 +152,6 @@ jobs:
           file: platform/linux/Dockerfile
           target: devops
           build-args: |
-            CUSTOM_SHA=${{ steps.custom-sha.outputs.sha }}
             REVISION=${{ github.sha }}
           cache-from: ${{ github.event_name != 'schedule' && format('type=registry,ref={0}:buildcache-{1}', env.IMAGE, matrix.arch) || '' }}
           cache-to: type=registry,ref=${{ env.IMAGE }}:buildcache-${{ matrix.arch }},mode=max,image-manifest=true,oci-mediatypes=true,ignore-error=true

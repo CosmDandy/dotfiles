@@ -34,7 +34,7 @@ let
     neovim
     tmux
     atuin
-    fzf # interactive pickers for kubectx/kubens and claude/custom/setup.sh
+    fzf # interactive pickers for kubectx/kubens
     tmuxPlugins.tmux-thumbs # prefix+f labels; the nix build needs no cargo
     btop
     lazygit

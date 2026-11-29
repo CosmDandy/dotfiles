@@ -303,26 +303,8 @@ in
       ); fi
     '';
 
-    # Apply only the checked-out custom configuration; bootstrap owns submodule init.
-    # NOTE: PATH must carry claude (~/.local/bin), uv and npm explicitly — the
-    # activation PATH has none of them, and context7 was silently skipped
-    # without this.
-    installClaudeCustom = after ''
-      if [ -d "${dotfiles}/.git" ]; then
-        if [ -f "${dotfiles}/tools/claude/custom/install.sh" ]; then
-          PATH="$HOME/.local/bin:${
-            lib.makeBinPath [
-              pkgs.git
-              pkgs.uv
-              pkgs.nodejs_24
-            ]
-          }:$PATH:/usr/bin:/bin" \
-            run "${dotfiles}/tools/claude/custom/install.sh" --install-only \
-            || ${warn "MCP install failed"}
-        else
-          ${warn "claude custom submodule is missing; initialize it explicitly"}
-        fi
-      fi
+    installClaudeResources = after ''
+      run ${pkgs.bash}/bin/bash "${dotfiles}/tools/claude/install-resources.sh"
     '';
 
     # The summary runs last. Activation still succeeds — offline must not break
@@ -336,7 +318,7 @@ in
           "cacheYamlSchemas"
           "syncNvimPlugins"
           "installMasonTools"
-          "installClaudeCustom"
+          "installClaudeResources"
         ]
         ''
           if [ -s "${warnFile}" ]; then

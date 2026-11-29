@@ -116,8 +116,7 @@ cd ~/dotfiles && ./install.sh          # PROFILE=core — облегчённый
   одинаково. Сверх минимума OrbStack сам доставил `fuse3 curl openssh-client sudo
   vim language-pack-en systemd-resolved systemd-timesyncd`.
 - ssh-агент мака проброшен автоматически (`SSH_AUTH_SOCK` →
-  `/opt/orbstack-guest/run/host-ssh-agent.sock`) — сабмодули `private/` и
-  `tools/claude/custom` подтягиваются без дополнительной настройки.
+  `/opt/orbstack-guest/run/host-ssh-agent.sock`) — сабмодуль `private/` подтягивается без дополнительной настройки. Ресурсы Claude копируются из публичных dotfiles.
 - Docker CLI в машине нет и сокет в `/var/run` не проброшен — ставить отдельно,
   если нужен.
 - Пользователь создаётся с uid мака (501), а не 1000 — для машины это неважно,
@@ -233,8 +232,7 @@ sudo nixos-rebuild switch --flake ~/dotfiles/platform/nix#nixos-stand
 - Рабочую копию клонирует systemd-юнит `dotfiles-clone` перед home-manager:
   `home/files.nix` симлинкает всё в `~/dotfiles`, и без клона home — это набор
   битых ссылок, а хуки nvim/mason молча пропускают себя. Клон по https, ключа к
-  github у стенда нет — сабмодули `private/` и `tools/claude/custom`
-  подтягиваются руками, с проброшенным агентом.
+  github у стенда нет — сабмодуль `private/` подтягивается руками, с проброшенным агентом.
 - `gcc` из `home/default.nix` нужен ровно так же, как на голой Ubuntu: без
   компилятора парсеры treesitter не собираются.
 

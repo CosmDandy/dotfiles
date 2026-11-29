@@ -59,8 +59,9 @@ with tempfile.TemporaryDirectory() as directory:
     run('git', 'commit', '-qm', 'fixture identity', cwd=sub)
     run('git', 'config', '--global', 'protocol.file.allow', 'always')
     run('git', 'submodule', 'add', '-q', str(sub), 'private', cwd=repo)
-    write(repo/'tools/claude/custom/install.sh', '#!/bin/sh\nexit 0\n')
-    (repo/'tools/claude/custom/install.sh').chmod(0o755)
+    for directory in ('claude/agents', 'claude/rules', 'claude/skills', 'pi/skills'):
+        shutil.copytree(ROOT/'tools'/directory, repo/'tools'/directory)
+    shutil.copy2(ROOT/'tools/claude/install-resources.sh', repo/'tools/claude')
     base = commit()
     manifest = (repo/LINUX/'image-inputs').read_text().splitlines()
     workflow = (ROOT/'.github/workflows/devcontainer-image.yml').read_text()
@@ -84,16 +85,15 @@ with tempfile.TemporaryDirectory() as directory:
     assert run('git', 'branch', '--show-current', cwd=clone) == 'main'
     assert (home/'.dotfiles-generation').read_text().strip() == key
     write(home/'.dotfiles-profile', 'devops\n')
-    write(home/'.claude/.mcp-baked-from', run('git', 'rev-parse', 'HEAD:tools/claude/custom', cwd=clone))
-    (home/'.claude/skills').symlink_to(clone/'tools/claude/custom/skills')
     for _ in range(2):
         assert 'skipping home-manager switch' in run(repo/LINUX/'dotfiles-provision')
         assert run('git', 'rev-parse', 'HEAD', cwd=clone) == run('git', 'rev-parse', 'HEAD', cwd=repo)
+    run('bash', clone/'tools/claude/install-resources.sh', '--verify')
     assert not (home/'calls').exists() or 'home-manager switch' not in (home/'calls').read_text()
     run('git', 'remote', 'set-url', 'origin', str(tmp/'missing-origin'), cwd=clone)
     assert 'skipping home-manager switch' in run(repo/LINUX/'dotfiles-provision')
     run('git', 'remote', 'set-url', 'origin', repo.as_uri(), cwd=clone)
-    for path in ('platform/nix/flake.lock', 'platform/nix/home/pi.nix', 'tools/pi/statusline/main.go',
+    for path in ('tools/claude/rules/git.md', 'platform/nix/flake.lock', 'platform/nix/home/pi.nix', 'tools/pi/statusline/main.go',
                  'tools/pi/patches/vim-transcript.patch', 'tools/pi/patches/pi-runtime-policy.patch',
                  'tools/pi/patches/subagents-fingerprints.patch',
                  'tools/pi/subagents/batch-fingerprints.mjs', 'tools/pi/mcp.json',

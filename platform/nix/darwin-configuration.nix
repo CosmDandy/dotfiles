@@ -283,8 +283,7 @@ in
   };
 
   # Launchd agents, applied by darwin-rebuild switch. nix-darwin labels them
-  # org.nixos.*; timing-mcp is not here, it belongs to
-  # tools/claude/custom/install.sh.
+  # org.nixos.*.
   launchd.user.agents = {
     # DISABLED 2026-11-18, see the backup block at the top. To re-enable: uncomment both agents,
     # run `darwin-rebuild switch`, then `launchctl enable gui/$(id -u)/org.nixos.backup` and

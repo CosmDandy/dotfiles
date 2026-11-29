@@ -28,10 +28,8 @@ if [[ "$(uname -m)" == "arm64" ]] && ! arch -x86_64 /usr/bin/true 2>/dev/null; t
   sudo softwareupdate --install-rosetta --agree-to-license
 fi
 
-# Submodules as early as possible: private holds the ssh/rbw configs the symlinks below
-# point at, and tools/claude/custom holds ~/.claude/*. Soft skip without ssh keys.
 print_section "Initializing submodules"
-git -C "$DOTFILES_ROOT" submodule update --init --recursive \
+git -C "$DOTFILES_ROOT" submodule update --init --recursive -- private assets \
   || echo "warn: submodules не подтянулись (нет ssh-ключей?) — приватные симлинки будут битыми до повторного запуска"
 
 # NOTE: order matters — darwin-rebuild inside install-nix.sh runs brew bundle, so brew must

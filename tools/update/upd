@@ -46,41 +46,6 @@ _upd_casks() {
   fi
 }
 
-_upd_uv_tool() {
-  local name=$1
-  if [[ -x "${UV_TOOL_BIN_DIR:-$HOME/.local/bin}/$name" ]]; then
-    uv tool upgrade "$name"
-  else
-    uv tool install --force "$name"
-  fi
-}
-
-_upd_mcp() {
-  local -i code=0
-  if (( $+commands[npm] )); then
-    npm i -g --prefix "${NPM_CONFIG_PREFIX:-$HOME/.npm-global}" @upstash/context7-mcp@latest || code=1
-  fi
-  if (( $+commands[uv] )); then
-    _upd_uv_tool mcp-atlassian || code=1
-    if [[ $_upd_system == darwin ]]; then
-      _upd_uv_tool things-mcp || code=1
-      local dir="$UPD_ROOT/tools/claude/custom/mcp/timing"
-      local plist="$HOME/Library/LaunchAgents/com.cosmdandy.timing-mcp.plist"
-      if [[ -f "$dir/pyproject.toml" ]]; then
-        if uv lock --upgrade --directory "$dir" --quiet && uv sync --locked --directory "$dir" --quiet; then
-          if [[ -e $plist ]]; then
-            launchctl bootout "gui/$(id -u)" "$plist" 2>/dev/null
-            launchctl bootstrap "gui/$(id -u)" "$plist" || code=1
-          fi
-        else
-          code=1
-        fi
-      fi
-    fi
-  fi
-  return $code
-}
-
 _upd_nvim() {
   [[ -f "$HOME/.config/nvim/init.lua" ]] || return 0
   local log="${XDG_STATE_HOME:-$HOME/.local/state}/nvim/mason.log" failed
@@ -172,7 +137,6 @@ No Git pull/reset, app cleanup, or generation pruning is performed.'
       _upd_step 'APT packages' sudo apt-get upgrade -y || return
     fi
     _upd_step 'Claude Code' claude update || return
-    _upd_step 'MCP tools (npm/uv, timing on macOS)' _upd_mcp || return
     _upd_step 'Neovim plugins, parsers, and Mason tools' _upd_nvim || return
     _upd_step 'zinit plugins' _upd_zinit || return
   fi

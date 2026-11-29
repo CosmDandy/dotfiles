@@ -99,6 +99,11 @@ COPY --chown=cosmdandy:cosmdandy platform/nix /opt/dotfiles/platform/nix
 COPY --chown=cosmdandy:cosmdandy tools/claude/guard /opt/dotfiles/tools/claude/guard
 COPY --chown=cosmdandy:cosmdandy tools/claude/cli /opt/dotfiles/tools/claude/cli
 # Pi's renderer is built by the flake; its public resources seed the live config.
+COPY --chown=cosmdandy:cosmdandy tools/claude/agents /opt/dotfiles/tools/claude/agents
+COPY --chown=cosmdandy:cosmdandy tools/claude/rules /opt/dotfiles/tools/claude/rules
+COPY --chown=cosmdandy:cosmdandy tools/claude/skills /opt/dotfiles/tools/claude/skills
+COPY --chown=cosmdandy:cosmdandy tools/pi/skills /opt/dotfiles/tools/pi/skills
+COPY --chown=cosmdandy:cosmdandy tools/claude/install-resources.sh /opt/dotfiles/tools/claude/install-resources.sh
 COPY --chown=cosmdandy:cosmdandy tools/pi/statusline /opt/dotfiles/tools/pi/statusline
 COPY --chown=cosmdandy:cosmdandy tools/pi/patches/*.patch /opt/dotfiles/tools/pi/patches/
 COPY --chown=cosmdandy:cosmdandy tools/pi/subagents/package.json tools/pi/subagents/package-lock.json tools/pi/subagents/batch-fingerprints.mjs /opt/dotfiles/tools/pi/subagents/
@@ -158,14 +163,11 @@ RUN test -n "$REVISION" \
   && platform/linux/image-key > "$HOME/.dotfiles-generation"
 
 FROM base AS core-env
-# Provisioning checks that the baked MCP setup matches the pinned submodule.
-ARG CUSTOM_SHA
 # NOTE: the profile marker is written BEFORE the switch — the activation's mason
 # step runs nvim, and lsp.lua reads the marker to decide whether the IaC tools
 # belong in this profile. Written after, core saw no marker and baked them in,
 # and devops saw "core" and installed none of its own.
-RUN test -n "$CUSTOM_SHA" \
-  && echo core > "$HOME/.dotfiles-profile" \
+RUN echo core > "$HOME/.dotfiles-profile" \
   && ln -sfn /opt/dotfiles "$HOME/dotfiles" \
   && nix run --inputs-from /opt/dotfiles/platform/nix home-manager -- \
       switch --flake "path:/opt/dotfiles?dir=platform/nix#cosmdandy-core-$(uname -m)-linux" -b hm-backup \
@@ -179,31 +181,7 @@ RUN test -n "$CUSTOM_SHA" \
   # plugins again on its first prompt. Measured: 5 commands left in the queue
   # without it, 0 with it.
   && (ZSH_NO_DEFER=1 zsh -i -c exit >/dev/null 2>&1 || true) \
-  # MCP servers baked whole: the binaries AND their registration in
-  # ~/.claude.json, which lives in $HOME and therefore ships with the image.
-  # install.sh checks exactly this end state and skips the submodule's installer
-  # — worth 6 s of every devpod up. The submodule itself cannot be baked
-  # (private repo, public image); its ~/.claude/* symlinks can, and dangle until
-  # the workspace clones it, which is legal.
-  # NOTE: absolute paths — ENV PATH here has no ~/.local/bin, zshrc adds that.
-  # NOTE: the timing url must match the one in tools/claude/custom/install.sh.
-  && uv tool install mcp-atlassian \
-  && npm install -g --prefix "$HOME/.npm-global" @upstash/context7-mcp \
-  && "$HOME/.local/bin/claude" mcp add -s user atlassian -- "$HOME/.local/bin/mcp-atlassian" \
-  && "$HOME/.local/bin/claude" mcp add -s user context7 -- "$HOME/.npm-global/bin/context7-mcp" \
-  && "$HOME/.local/bin/claude" mcp add -s user -t http timing "http://100.64.0.1:7233/mcp" \
-  # NOTE: rm before ln, and assert afterwards. `ln -sfn` onto a destination that
-  # is a REAL directory neither replaces it nor fails — -n only guards a symlink
-  # to a directory, so ln follows the real one and quietly creates the link
-  # INSIDE it, exit 0. Only `skills` is checked at runtime, so the rest would be
-  # silently absent from every workspace with both the build and install.sh
-  # green.
-  && for d in skills agents commands rules labs output-styles; do \
-       rm -rf "$HOME/.claude/$d" \
-       && ln -s "$HOME/dotfiles/tools/claude/custom/$d" "$HOME/.claude/$d" \
-       && [ -L "$HOME/.claude/$d" ] || exit 1; \
-     done \
-  && echo "$CUSTOM_SHA" > "$HOME/.claude/.mcp-baked-from" \
+  && bash /opt/dotfiles/tools/claude/install-resources.sh --verify \
   && rm -f "$HOME/dotfiles" \
   # NOTE: mason build caches (npm ~71 MB, go ~66 MB, pip ~121 MB) must be
   # cleaned in the SAME RUN or they stay under a whiteout. pip caches the venv
@@ -235,7 +213,7 @@ COPY --from=checkout --chown=cosmdandy:cosmdandy /home/cosmdandy/dotfiles /home/
 COPY --from=checkout --chown=cosmdandy:cosmdandy /home/cosmdandy/.dotfiles-generation /home/cosmdandy/.dotfiles-generation
 RUN cd "$HOME/dotfiles" \
   && test "$(git rev-parse HEAD)" = "$REVISION" \
-  && test "$(git rev-parse HEAD:tools/claude/custom)" = "$(cat "$HOME/.claude/.mcp-baked-from")" \
+  && bash tools/claude/install-resources.sh --verify \
   && test "$(platform/linux/image-key)" = "$(cat "$HOME/.dotfiles-generation")" \
   && test "$(cat "$HOME/.dotfiles-profile")" = core \
   && install -d -m 0700 "$HOME/.pi/agent/sessions" \
@@ -248,7 +226,7 @@ COPY --from=checkout --chown=cosmdandy:cosmdandy /home/cosmdandy/dotfiles /home/
 COPY --from=checkout --chown=cosmdandy:cosmdandy /home/cosmdandy/.dotfiles-generation /home/cosmdandy/.dotfiles-generation
 RUN cd "$HOME/dotfiles" \
   && test "$(git rev-parse HEAD)" = "$REVISION" \
-  && test "$(git rev-parse HEAD:tools/claude/custom)" = "$(cat "$HOME/.claude/.mcp-baked-from")" \
+  && bash tools/claude/install-resources.sh --verify \
   && test "$(platform/linux/image-key)" = "$(cat "$HOME/.dotfiles-generation")" \
   && test "$(cat "$HOME/.dotfiles-profile")" = devops \
   && install -d -m 0700 "$HOME/.pi/agent/sessions" \

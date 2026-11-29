@@ -1,4 +1,4 @@
-# Claude Code — launch aliases and memory helpers. Identical on the mac and in containers.
+# Claude Code — launch aliases. Identical on the mac and in containers.
 
 # NOTE: the autocompact threshold IS in the env block of settings.json, but that is not
 # enough: from there variables are handed to CHILD processes (Bash tools, hooks), while
@@ -35,45 +35,6 @@ alias cla='claude --permission-mode auto'
 # Sandboxed research: writes only into the working directory, network by allowlist, ~/.ssh
 # and tokens closed. Strict — there is no fallback outward.
 alias cls='claude --settings ~/.dotfiles/tools/claude/settings.sandbox.json --permission-mode auto'
-
-claude-memory-init() {
-    local dotfiles_dir="${HOME}/.dotfiles"
-    [[ ! -d "$dotfiles_dir" ]] && dotfiles_dir="${HOME}/dotfiles"
-    "${dotfiles_dir}/tools/claude/custom/setup.sh" "${1:-$(basename "$PWD")}" "$PWD"
-}
-
-claude-memory-push() {
-    local dotfiles_dir="${HOME}/.dotfiles"
-    [[ ! -d "$dotfiles_dir" ]] && dotfiles_dir="${HOME}/dotfiles"
-    local submodule_dir="${dotfiles_dir}/tools/claude/custom"
-
-    local project="$1"
-    if [[ -z "$project" ]]; then
-        local encoded_path
-        encoded_path="$(pwd | sed 's|[/.]|-|g')"
-        local memory_link="$HOME/.claude/projects/${encoded_path}/memory"
-        if [[ -L "$memory_link" ]]; then
-            project="$(basename "$(dirname "$(readlink "$memory_link")")")"
-        else
-            project="$(basename "$PWD" | sed 's/^\.//')"
-        fi
-    fi
-
-    local memory_path="knowledge/${project}/memory"
-
-    if [[ ! -d "${submodule_dir}/${memory_path}" ]]; then
-        echo "Memory not found: ${memory_path}" >&2
-        return 1
-    fi
-
-    git -C "$submodule_dir" add "knowledge/${project}"
-    git -C "$submodule_dir" diff --cached --quiet && {
-        echo "No changes for ${project}"
-        return 0
-    }
-    git -C "$submodule_dir" commit -m "docs(${project}): update knowledge"
-    git -C "$submodule_dir" push
-}
 
 # Repoints ~/.claude/themes/solarized.json at the dark or light file. settings.json keeps
 # `"theme": "custom:solarized"`, so the slug never changes — only what the file holds.
