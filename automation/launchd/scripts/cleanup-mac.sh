@@ -2,7 +2,7 @@
 set -uo pipefail
 
 # Reusable, non-sudo macOS cache cleanup. Safe to run by hand (alias: clean) or from
-# launchd. System nix generations are retained — pruning them requires explicit sudo.
+# launchd. This job leaves the system profile to the privileged upd step.
 #
 # Usage: ./cleanup-mac.sh [--dry-run] [--deep]
 #   --dry-run  show what would be removed, touch nothing
@@ -92,7 +92,7 @@ run_tool "Homebrew" brew cleanup --prune=all
 run_tool "npm" npm cache clean --force
 command -v bun >/dev/null && run_tool "bun" bun pm cache rm
 UV_LOCK_TIMEOUT=10 run_tool "uv" uv cache prune
-# NOTE: upd keeps generations; this separate cleanup expires only user profiles.
+# NOTE: upd bounds the system history; this separate cleanup expires only user profiles.
 # This used to be `-d`, which removes every old generation of every profile ("makes
 # rollbacks impossible"). Harmless today — without root the system profile is out of reach
 # — but the moment this script moves into a launchd daemon that `-d` would silently

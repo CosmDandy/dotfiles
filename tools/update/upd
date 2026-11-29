@@ -84,7 +84,8 @@ _upd_main() {
     print 'Usage: upd [install]
   upd          Update dependencies, apply configuration, and update apps and tools.
   upd install  Apply local configuration using the existing lock; no upgrades.
-No Git pull/reset, app cleanup, or generation pruning is performed.'
+On macOS, keep the active Nix system generation and three previous ones.
+No Git pull/reset or app cleanup is performed.'
     return 0
   fi
   local _upd_system
@@ -115,6 +116,10 @@ No Git pull/reset, app cleanup, or generation pruning is performed.'
     darwin)
       _upd_step 'Apply configuration' sudo darwin-rebuild switch --option warn-dirty false \
         --no-update-lock-file --flake "$target" || return
+      _upd_step 'Preview system generation pruning' sudo nix-env -p /nix/var/nix/profiles/system \
+        --delete-generations --dry-run +4 || return
+      _upd_step 'Prune old system generations' sudo nix-env -p /nix/var/nix/profiles/system \
+        --delete-generations +4 || return
       ;;
     nixos)
       _upd_step 'Apply configuration' sudo nixos-rebuild switch --no-update-lock-file --flake "$target" || return
@@ -140,7 +145,7 @@ No Git pull/reset, app cleanup, or generation pruning is performed.'
     _upd_step 'Neovim plugins, parsers, and Mason tools' _upd_nvim || return
     _upd_step 'zinit plugins' _upd_zinit || return
   fi
-  print 'Done. Previous Nix generations have been kept.'
+  print 'Done.'
 }
 
 if [[ $ZSH_EVAL_CONTEXT == toplevel ]]; then

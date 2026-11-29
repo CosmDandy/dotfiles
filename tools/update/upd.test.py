@@ -43,7 +43,7 @@ class UpdateTest(unittest.TestCase):
         self.home = Path(self.tmp.name).resolve()
         self.bin = self.home / 'bin'
         self.bin.mkdir()
-        for name in ['sudo', 'nix', 'darwin-rebuild', 'nixos-rebuild', 'home-manager',
+        for name in ['sudo', 'nix', 'nix-env', 'darwin-rebuild', 'nixos-rebuild', 'home-manager',
                      'brew', 'mas', 'softwareupdate', 'claude', 'npm', 'uv', 'launchctl',
                      'nvim', 'determinate-nixd', 'apt-get', 'uname', 'whoami', 'hostname', 'zinit']:
             p = self.bin / name
@@ -73,14 +73,17 @@ class UpdateTest(unittest.TestCase):
         calls = [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
         return result, calls
 
-    def test_install_only_checks_and_activates_on_each_platform(self):
+    def test_install_only_applies_configuration_and_platform_retention(self):
         for system, rebuild in [('darwin', 'darwin-rebuild'), ('linux', 'home-manager'), ('nixos', 'nixos-rebuild')]:
             with self.subTest(system=system):
                 self.log.unlink(missing_ok=True)
                 result, calls = self.run_upd('install', system=system)
                 self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
                 operations = [c for c in calls if c[0] not in ['uname', 'whoami', 'hostname', 'sudo']]
-                self.assertEqual([c[0] for c in operations], ['nix', rebuild])
+                expected = ['nix', rebuild]
+                if system == 'darwin':
+                    expected += ['nix-env', 'nix-env']
+                self.assertEqual([c[0] for c in operations], expected)
                 self.assertIn('--no-update-lock-file', operations[0])
                 self.assertIn('--no-update-lock-file', operations[1])
 
@@ -102,8 +105,21 @@ class UpdateTest(unittest.TestCase):
         self.assertIn(['claude', 'update'], default)
         self.assertIn(['zinit', 'update'], default)
         self.assertTrue(any(c[0] == 'nvim' and '+MasonToolsUpdateSync' in c for c in default))
-        forbidden = ['git', 'nix-collect-garbage', 'nix-env', 'uv', 'npm']
+        forbidden = ['git', 'nix-collect-garbage', 'uv', 'npm']
         self.assertFalse(any(c[0] in forbidden or '--zap' in c or 'cleanup' in c for c in default))
+        rebuild = next(i for i, c in enumerate(default) if c[0] == 'darwin-rebuild')
+        prune = ['nix-env', '-p', '/nix/var/nix/profiles/system', '--delete-generations']
+        preview = [*prune, '--dry-run', '+4']
+        apply = [*prune, '+4']
+        self.assertEqual(default[rebuild + 1:rebuild + 5], [
+            ['sudo', *preview], preview, ['sudo', *apply], apply
+        ])
+
+    def test_failed_darwin_activation_does_not_prune(self):
+        self.env['UPD_FAIL'] = 'darwin-rebuild switch --option'
+        result, calls = self.run_upd('install')
+        self.assertEqual(result.returncode, 7, result.stdout + result.stderr)
+        self.assertFalse(any(c[0] == 'nix-env' for c in calls))
 
     def test_linux_detects_profile_and_uses_apt(self):
         self.env['MOCK_OS'] = 'Linux'
