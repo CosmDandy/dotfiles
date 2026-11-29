@@ -1193,8 +1193,8 @@ export default function compactTools(pi: ExtensionAPI) {
           const meta = !metadata || available < 16 ? "" : failed && status
             ? truncateToWidth(theme.style(status, toolStatusStyle(theme, "error")) + (timing ? quietMetadata(theme, ` · ${timing}`, expanded) : ""), metaWidth)
             : quietMetadata(theme, truncateToWidth(metadata, metaWidth), expanded);
-          const compactWidth = compactToolWidth(width);
-          const titleWidth = meta ? Math.min(compactWidth, available - visibleWidth(meta) - 1) : expanded && !codemode ? width : compactWidth;
+          const titleLimit = expanded && codemode ? width : compactToolWidth(width);
+          const titleWidth = meta ? Math.min(titleLimit, available - visibleWidth(meta) - 1) : expanded ? width : titleLimit;
           const animate = (text: string, boldLength = 0) => running
             ? runningPulse(text, theme, pulseStep, codemode && theme.appearance === "light", boldLength) : text;
           const withMeta = (left: string) => withRightMetadata(left, meta, width);
@@ -1220,7 +1220,7 @@ export default function compactTools(pi: ExtensionAPI) {
             const room = titleWidth - visibleWidth(title) - 1;
             const text = room > 2 ? truncateToWidth(theme.fg("toolOutput", "· ") + summary.text, room) : "";
             const left = truncateToWidth(title + (text ? " " + (summary.failure ? text : animate(text)) : ""), titleWidth);
-            return expandedRows([withMeta(left)], expanded, meta ? width : compactWidth, theme);
+            return paint([withMeta(left)]);
           }
           if (devops) {
             const devopsLabel = "DEVOPS";
@@ -1320,7 +1320,7 @@ export default function compactTools(pi: ExtensionAPI) {
             block.type === "text" ? (expanded ? shellLog(block.text) : clean(block.text))
               : block.type === "image" ? `[image: ${clean(block.mimeType)}]` : `[${clean(block.type)}]`).join("\n") : "";
           const render = (available: number) => {
-            const width = compactToolWidth(available);
+            const width = expanded ? available : compactToolWidth(available);
             const elapsed = isPartial && interactive && active && typeof startedAt === "number" ? Math.max(0, Date.now() - startedAt) : undefined;
             const live = elapsed !== undefined && elapsed >= livePreviewDelayMs;
             const eligible = expanded ? calls : calls.filter(call => {

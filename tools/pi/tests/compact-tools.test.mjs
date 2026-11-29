@@ -612,9 +612,11 @@ try {
   const partialArgs = tool("read", {});
   partialArgs.updateArgs({ path: "file.ts" });
   assert.match(body(partialArgs), /file.ts/);
-  const code = tool("codemode", { code: `text('${"long script ".repeat(12)}TAIL');\ntext('second line');` });
+  const scriptLine = `text('${"long script ".repeat(6)}TAIL');`;
+  const outputLine = "script result " + "y".repeat(70);
+  const code = tool("codemode", { code: `${scriptLine}\ntext('second line');` });
   code.updateResult({ content: [{ type: "text", text: "Script completed\nWall time 1.25 seconds\nOutput:\n" },
-    { type: "text", text: "script result" }], details: { calls: [] }, durationMs: 1250 }, false);
+    { type: "text", text: outputLine }], details: { calls: [] }, durationMs: 1250 }, false);
   assert.equal(rows(code).length, 1);
   assert.match(body(code), /^ codemode · No tool calls$/);
   assert.doesNotMatch(body(code), /TAIL|second line|script result/);
@@ -623,9 +625,12 @@ try {
   assert.match(body(code), /TAIL[\s\S]*second line[\s\S]*script result/);
   assert.doesNotMatch(body(code), /Wall time|Output:/);
   for (const width of [1, 2, 24, 55, 100]) {
-    assert.ok(code.render(width).every(row => visibleWidth(row) <= Math.max(1, Math.floor(width * 0.7))),
-      `expanded Codemode uses the compact width at ${width} columns`);
+    const expanded = rows(code, width);
+    assert.equal(visibleWidth(expanded[0]), width, "the expanded header paints the full width");
+    assert.ok(expanded.every(row => visibleWidth(row) <= width), `expanded Codemode fits at ${width} columns`);
   }
+  assert.ok(rows(code).some(row => row.trim() === scriptLine), "expanded script uses columns beyond the compact width");
+  assert.ok(rows(code).some(row => row.trim() === outputLine), "expanded output uses columns beyond the compact width");
 
   const trace = tool("codemode", { code: 'const calls = await Promise.allSettled([]);' }, "codemode-trace");
   const child = (name, args, status, details) => ({ id: "codemode-trace/?", name, args, status, ...details });
@@ -684,6 +689,7 @@ try {
   ]);
   assert.doesNotMatch(body(trace), /script answer|Search failed|const calls/);
   trace.setExpanded(true);
+  assert.match(rows(trace)[0], /1 search · codex +10\.5 s {3}$/, "the expanded summary shares the full width with its timer");
   assert.match(body(trace), /✓ read[\s\S]*✓ shell ·[\s\S]*✓ edit[\s\S]*Search failed[\s\S]*const calls[\s\S]*script answer/);
   assert.doesNotMatch(body(trace), /Wall time|Output:/);
 
@@ -882,7 +888,7 @@ try {
   assert.match(body(fullTrace), /✗ shell · printf beta && wc · env/);
   assert.doesNotMatch(body(fullTrace), /printf alpha/);
   fullTrace.setExpanded(true);
-  assert.match(body(fullTrace), /TOKEN="x{18,}[\s\S]*printf alpha \| head[\s\S]*printf beta && wc/);
+  assert.match(body(fullTrace), /TOKEN="x{70,}[\s\S]*printf alpha \| head[\s\S]*printf beta && wc/);
 
   sessionEntries = [{ type: "message", message: { role: "toolResult", toolName: "codemode", toolCallId: "restored",
     nestedCalls: { calls: [{ id: "restored/1", name: "bash", arguments: fullTwo }] } } }];
