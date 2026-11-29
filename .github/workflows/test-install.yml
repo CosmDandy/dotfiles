@@ -27,6 +27,8 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y zsh shellcheck yamllint
       - name: Check prebuilt image compatibility and provisioning policy
         run: python3 platform/linux/tests/image-policy.py
+      - name: Claude resource installation and migration
+        run: bash tools/claude/test-resources.sh
       - name: Syntax-check all shell scripts
         run: |
           fail=0

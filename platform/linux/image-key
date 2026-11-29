@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Hash committed build inputs, including modes, filenames and the private gitlink.
+# Hash committed build inputs, including modes, filenames and contents.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 specs=()

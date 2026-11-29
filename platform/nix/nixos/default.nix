@@ -139,9 +139,8 @@ in
   # the nvim/mason hooks skip themselves (they guard on ~/.config/nvim/init.lua).
   # On Ubuntu the user clones by hand and then runs install.sh; here there is no
   # install.sh, so the system does it.
-  # NOTE: https, not ssh — the stand holds no key to github. The `private` and
-  # `tools/claude/custom` submodules therefore stay uninitialised until someone
-  # forwards an agent in and runs `git submodule update --init`.
+  # NOTE: https, not ssh — the stand holds no key to github. The private submodule needs a forwarded agent
+  # and an explicit `git submodule update --init private`.
   systemd.services.dotfiles-clone = {
     description = "Working copy of the dotfiles repo for ${user}";
     wantedBy = [ "multi-user.target" ];

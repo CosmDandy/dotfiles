@@ -167,27 +167,7 @@ HM_CONFIG="$(whoami)-${PROFILE}-$(uname -m)-linux"
 
 if $use_image; then
   print_section "Prebuilt generation matches — skipping home-manager switch"
-  # The one thing the skipped hooks still owe us: the custom submodule, which
-  # cannot live in a public image. Shallow — only its working tree is ever read.
-  # Soft-fail like the hook it replaces: a missing ssh key must not break the
-  # whole setup.
-  # NOTE: SYNCHRONOUS on purpose. Backgrounding the clone saves ~3s and the
-  # content is only needed once claude starts — but the clone goes over ssh and
-  # the forwarded agent belongs to the provisioning session. With one
-  # agent-forwarding arrangement the directory came out created and EMPTY: no
-  # error, no warn, just Claude's skills, rules and knowledge missing.
-  # Intermittent silent loss is worse than a steady cost.
-  BAKED_CUSTOM="$(cat "$HOME/.claude/.mcp-baked-from" 2>/dev/null || echo none)"
-  PINNED_CUSTOM="$(git -C "$DOTFILES_ROOT" ls-tree HEAD tools/claude/custom | awk '{print $3}')"
-
-  if [[ ! -f "$DOTFILES_ROOT/tools/claude/custom/install.sh" ]]; then
-    submodule_init tools/claude/custom \
-      || echo "warn: claude custom submodule skipped (нет ssh-агента или ключа)"
-  fi
-  if [[ "$BAKED_CUSTOM" != "$PINNED_CUSTOM" || ! -L "$HOME/.claude/skills" ]]; then
-    echo "Incomplete prebuilt Claude setup. Recreate with ghcr.io/cosmdandy/devcontainer:${PROFILE}-env-${key}" >&2
-    exit 1
-  fi
+  bash "$DOTFILES_ROOT/tools/claude/install-resources.sh"
 else
   print_section "Activating home-manager configuration: ${HM_CONFIG}"
   # NOTE: prefer the home-manager CLI from the profile. It is a thin wrapper

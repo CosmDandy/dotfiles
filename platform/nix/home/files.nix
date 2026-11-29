@@ -36,8 +36,7 @@ in
     ".claude/CLAUDE.md".source = link "tools/claude/CLAUDE.md";
     ".claude/settings.json".source = link "tools/claude/settings.json";
     ".claude/keybindings.json".source = link "tools/claude/keybindings.json";
-    # NOTE: ~/.claude/{agents,commands,skills,rules} are not here — the custom submodule
-    # owns them, and it may be absent at linkGeneration time.
+
   };
 
   xdg.configFile = {

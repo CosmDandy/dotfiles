@@ -10,7 +10,12 @@ tools/claude/guard/*.go
 tools/claude/guard/go.*
 tools/claude/cli/*.go
 tools/claude/cli/go.*
-tools/claude/custom
+tools/claude/install-resources.sh
+tools/claude/agents/*.md
+tools/claude/rules/*.md
+tools/claude/skills/**/*.md
+tools/claude/skills/**/*.yml
+tools/pi/skills/ops-*/SKILL.md
 tools/pi/statusline/*.go
 tools/pi/statusline/go.*
 tools/pi/patches/*.patch

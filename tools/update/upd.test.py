@@ -16,8 +16,6 @@ with open(os.environ['UPD_LOG'], 'a') as out:
     out.write(json.dumps([name, *args]) + '\\n')
 if os.environ.get('UPD_FAIL') == ' '.join([name, *args[:2]]):
     sys.exit(7)
-if name == 'claude' and args[:2] == ['mcp', 'get']:
-    sys.exit(1 if os.environ.get('MOCK_MCP_MISSING') else 0)
 if name == 'sudo':
     sys.exit(0 if args == ['-v'] else subprocess.call(args))
 if name == 'uname':
@@ -104,7 +102,7 @@ class UpdateTest(unittest.TestCase):
         self.assertIn(['claude', 'update'], default)
         self.assertIn(['zinit', 'update'], default)
         self.assertTrue(any(c[0] == 'nvim' and '+MasonToolsUpdateSync' in c for c in default))
-        forbidden = ['git', 'nix-collect-garbage', 'nix-env']
+        forbidden = ['git', 'nix-collect-garbage', 'nix-env', 'uv', 'npm']
         self.assertFalse(any(c[0] in forbidden or '--zap' in c or 'cleanup' in c for c in default))
 
     def test_linux_detects_profile_and_uses_apt(self):
@@ -150,7 +148,7 @@ class UpdateTest(unittest.TestCase):
         self.assertIn('+Lazy! install', hooks)
         self.assertNotIn('+Lazy! sync', hooks)
         self.assertNotIn('nvim-treesitter").update()', hooks)
-        self.assertIn('install.sh" --install-only', hooks)
+        self.assertIn('tools/claude/install-resources.sh', hooks)
         self.assertNotIn('submodule update', hooks)
 
     def test_homebrew_activation_uninstalls_without_zap(self):
@@ -172,83 +170,6 @@ class UpdateTest(unittest.TestCase):
         result, calls = self.run_upd()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn(['zinit', 'update'], calls)
-
-    def test_timing_service_does_not_sync_dependencies_on_start(self):
-        start = (ROOT / 'tools/claude/custom/mcp/timing/start.sh').read_text()
-        self.assertIn('uv run --no-sync', start)
-
-    def installer_fixture(self):
-        root = self.home / 'custom'
-        root.mkdir()
-        (root / 'install.sh').write_text((ROOT / 'tools/claude/custom/install.sh').read_text())
-        for directory in ['skills', 'agents', 'mcp/timing/.venv']:
-            (root / directory).mkdir(parents=True)
-        (root / 'mcp/timing/pyproject.toml').touch()
-        for directory, tools in [('uv-bin', ['mcp-atlassian', 'things-mcp']),
-                                 ('npm/bin', ['context7-mcp'])]:
-            dest = self.home / directory
-            dest.mkdir(parents=True)
-            for tool in tools:
-                (dest / tool).write_text('#!/bin/sh\nexit 0\n')
-                (dest / tool).chmod(0o755)
-        self.env['UV_TOOL_BIN_DIR'] = str(self.home / 'uv-bin')
-        self.env['NPM_CONFIG_PREFIX'] = str(self.home / 'npm')
-        return root
-
-    def run_installer(self, root, mode='--install-only'):
-        result = subprocess.run(['bash', str(root / 'install.sh'), mode], env=self.env,
-                                capture_output=True, text=True, timeout=15)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        return [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
-
-    def test_installer_preserves_existing_mcp_and_venv(self):
-        root = self.installer_fixture()
-        calls = self.run_installer(root)
-        self.assertFalse(any(c[0] == 'uv' for c in calls))
-        self.assertFalse(any(c[:3] in [['claude', 'mcp', 'add'], ['claude', 'mcp', 'remove']] for c in calls))
-        self.assertEqual((self.home / '.claude/skills').resolve(), root / 'skills')
-
-    def test_installer_installs_missing_mcp_without_removing_any(self):
-        root = self.installer_fixture()
-        self.env['MOCK_MCP_MISSING'] = '1'
-        calls = self.run_installer(root)
-        self.assertEqual(sum(c[:3] == ['claude', 'mcp', 'add'] for c in calls), 4)
-        self.assertFalse(any(c[:3] == ['claude', 'mcp', 'remove'] for c in calls))
-
-    def test_installer_uses_locked_dependencies_only_for_missing_venv(self):
-        root = self.installer_fixture()
-        (root / 'mcp/timing/.venv').rmdir()
-        calls = self.run_installer(root)
-        self.assertIn(['uv', 'sync', '--locked', '--quiet'], calls)
-
-    def test_installer_backs_up_real_directories(self):
-        root = self.installer_fixture()
-        skills = self.home / '.claude/skills'
-        skills.mkdir(parents=True)
-        (skills / 'personal.txt').write_text('keep me')
-        self.run_installer(root)
-        backups = list(skills.parent.glob('skills.backup.*'))
-        self.assertEqual(len(backups), 1)
-        self.assertEqual((backups[0] / 'personal.txt').read_text(), 'keep me')
-        self.assertEqual(skills.resolve(), root / 'skills')
-
-    def test_installer_replaces_symlink_not_its_target(self):
-        root = self.installer_fixture()
-        old = self.home / 'old-skills'
-        old.mkdir()
-        skills = self.home / '.claude/skills'
-        skills.parent.mkdir()
-        skills.symlink_to(old)
-        self.run_installer(root)
-        self.assertEqual(skills.resolve(), root / 'skills')
-        self.assertEqual(list(old.iterdir()), [])
-
-    def test_installer_check_does_not_create_claude_directory(self):
-        root = self.installer_fixture()
-        calls = self.run_installer(root, '--check')
-        self.assertEqual(calls, [])
-        self.assertFalse((self.home / '.claude').exists())
-
 
 if __name__ == '__main__':
     unittest.main()

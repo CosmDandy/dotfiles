@@ -1,11 +1,6 @@
 #!/usr/bin/env bash
 # Behaviour tests for sessionstart-state.sh.
 #
-# The hook reads several fixed $HOME paths (tools/claude/custom, ~/.claude/projects,
-# ~/.claude/.knowledge-last-harvest), so every case runs under a private HOME from mktemp —
-# otherwise it would report on this machine's real submodule and real harvest history.
-# Anything the hook reaches through .cwd is a throwaway git repo from mktemp too.
-#
 # Usage: bash tools/claude/hooks/sessionstart-state.test.sh
 # Needs jq (so does the hook).
 # NOTE: no `set -e` — the test counts failures and must reach the end.
@@ -27,11 +22,6 @@ newrepo() {
   printf '%s' "$r"
 }
 
-# ts_for <epoch> -> a touch -t timestamp for that epoch, BSD or GNU date.
-ts_for() {
-  date -r "$1" +%Y%m%d%H%M.%S 2>/dev/null || date -d "@$1" +%Y%m%d%H%M.%S
-}
-
 # run_hook <sid> <source> <cwd> -> sets OUT (raw stdout) and CTX (additionalContext, or "").
 # NOTE: the hook derives its repo root from `git rev-parse --show-toplevel` with no -C, i.e.
 # from its OWN process cwd — the JSON .cwd field is only used for the worktree "where" line.
@@ -51,7 +41,7 @@ printf '\n== ничего не сообщить — хук молчит ==\n'
 HOME="$(mktemp -d)"; export HOME
 R="$(newrepo)"
 run_hook "" "startup" "$R"
-[[ -z $OUT ]] && ok "нет sid, submodule, PROGRESS.md, harvest-истории — тишина" \
+[[ -z $OUT ]] && ok "нет sid и PROGRESS.md — тишина" \
   || bad "тишина при отсутствии данных" "$OUT"
 rm -rf "$R" "$HOME"
 
@@ -87,44 +77,6 @@ if [[ -d "$R/.claude/worktrees/wt-start" ]]; then
 else
   printf '  SKIP  git worktree недоступен\n'
 fi
-rm -rf "$R" "$HOME"
-
-printf '\n== грязный tools/claude/custom — предупреждение о сабмодуле ==\n'
-HOME="$(mktemp -d)"; export HOME
-SUB="$HOME/.dotfiles/tools/claude/custom"
-mkdir -p "$SUB"
-git -C "$SUB" init -q
-git -C "$SUB" config user.email t@example.invalid
-git -C "$SUB" config user.name t
-printf 'v1\n' > "$SUB/f.txt"
-git -C "$SUB" add f.txt
-git -C "$SUB" commit -q -m init >/dev/null 2>&1
-printf 'v2\n' > "$SUB/f.txt"
-printf 'new\n' > "$SUB/g.txt"
-R="$(newrepo)"
-run_hook "" "startup" "$R"
-[[ $CTX == *"tools/claude/custom"* && $CTX == *"uncommitted path"* ]] \
-  && ok "грязный сабмодуль — предупреждение присутствует" \
-  || bad "предупреждение о сабмодуле" "$CTX"
-[[ $CTX == *"2 uncommitted"* ]] && ok "число незакоммиченных путей верное (2)" \
-  || bad "число незакоммиченных путей" "$CTX"
-rm -rf "$R" "$HOME"
-
-printf '\n== чистый tools/claude/custom — предупреждения нет ==\n'
-HOME="$(mktemp -d)"; export HOME
-SUB="$HOME/.dotfiles/tools/claude/custom"
-mkdir -p "$SUB"
-git -C "$SUB" init -q
-git -C "$SUB" config user.email t@example.invalid
-git -C "$SUB" config user.name t
-printf 'v1\n' > "$SUB/f.txt"
-git -C "$SUB" add f.txt
-git -C "$SUB" commit -q -m init >/dev/null 2>&1
-R="$(newrepo)"
-printf '# PROGRESS\n\n## Next\n- пункт\n' > "$R/PROGRESS.md"
-run_hook "" "startup" "$R"
-[[ $CTX != *"tools/claude/custom"* ]] && ok "чистый сабмодуль — предупреждения нет" \
-  || bad "предупреждения о сабмодуле не должно быть" "$CTX"
 rm -rf "$R" "$HOME"
 
 printf '\n== PROGRESS.md ## Next и чужие фрагменты попадают в вывод, свои — нет ==\n'
@@ -163,71 +115,6 @@ run_hook "$SID" "compact" "$R"
 run_hook "$SID" "startup" "$R"
 [[ $CTX != *"находка до компакта"* ]] && ok "startup: хвоста фрагмента нет" \
   || bad "startup: хвоста быть не должно" "$CTX"
-rm -rf "$R" "$HOME"
-
-printf '\n== knowledge harvest: маркера нет — "never" при достаточном числе сессий ==\n'
-HOME="$(mktemp -d)"; export HOME
-mkdir -p "$HOME/.claude/projects/proj1"
-for i in 1 2 3; do
-  dd if=/dev/zero of="$HOME/.claude/projects/proj1/s$i.jsonl" bs=1024 count=600 status=none
-done
-R="$(newrepo)"
-run_hook "" "startup" "$R"
-[[ $CTX == *"Last /knowledge harvest: never"* ]] && ok "маркер отсутствует — 'never'" \
-  || bad "'never' при отсутствии маркера" "$CTX"
-[[ $CTX == *"3 substantial sessions"* ]] && ok "число сессий с момента (никогда не было) верное" \
-  || bad "число сессий верное" "$CTX"
-rm -rf "$R" "$HOME"
-
-printf '\n== knowledge harvest: маркер 5 дней назад, 3 новых сессии — "5d ago" ==\n'
-HOME="$(mktemp -d)"; export HOME
-mkdir -p "$HOME/.claude"
-marker="$HOME/.claude/.knowledge-last-harvest"
-: > "$marker"
-epoch5="$(( $(date +%s) - 5 * 86400 ))"
-touch -t "$(ts_for "$epoch5")" "$marker"
-mkdir -p "$HOME/.claude/projects/proj1"
-for i in 1 2 3; do
-  dd if=/dev/zero of="$HOME/.claude/projects/proj1/t$i.jsonl" bs=1024 count=600 status=none
-done
-R="$(newrepo)"
-run_hook "" "startup" "$R"
-[[ $CTX == *"Last /knowledge harvest: 5d ago"* ]] && ok "маркер 5 дней назад — '5d ago'" \
-  || bad "'5d ago' в выводе" "$CTX"
-[[ $CTX == *"3 substantial sessions"* ]] && ok "число сессий после маркера верное (3)" \
-  || bad "число сессий после маркера" "$CTX"
-rm -rf "$R" "$HOME"
-
-printf '\n== knowledge harvest: свежий маркер (1 день) — строка не показывается ==\n'
-HOME="$(mktemp -d)"; export HOME
-mkdir -p "$HOME/.claude"
-marker="$HOME/.claude/.knowledge-last-harvest"
-: > "$marker"
-epoch1="$(( $(date +%s) - 1 * 86400 ))"
-touch -t "$(ts_for "$epoch1")" "$marker"
-mkdir -p "$HOME/.claude/projects/proj1"
-for i in 1 2 3; do
-  dd if=/dev/zero of="$HOME/.claude/projects/proj1/u$i.jsonl" bs=1024 count=600 status=none
-done
-R="$(newrepo)"
-run_hook "" "startup" "$R"
-[[ $CTX != *"Last /knowledge harvest"* ]] && ok "маркер младше 2 дней — строка не показана" \
-  || bad "строка не должна показываться при days<2" "$CTX"
-rm -rf "$R" "$HOME"
-
-printf '\n== knowledge harvest: маркер старый, но новых сессий меньше 3 — строка не показывается ==\n'
-HOME="$(mktemp -d)"; export HOME
-mkdir -p "$HOME/.claude"
-marker="$HOME/.claude/.knowledge-last-harvest"
-: > "$marker"
-epoch5="$(( $(date +%s) - 5 * 86400 ))"
-touch -t "$(ts_for "$epoch5")" "$marker"
-mkdir -p "$HOME/.claude/projects/proj1"
-dd if=/dev/zero of="$HOME/.claude/projects/proj1/only.jsonl" bs=1024 count=600 status=none
-R="$(newrepo)"
-run_hook "" "startup" "$R"
-[[ $CTX != *"Last /knowledge harvest"* ]] && ok "меньше 3 сессий с маркера — строка не показана" \
-  || bad "строка не должна показываться при since<3" "$CTX"
 rm -rf "$R" "$HOME"
 
 printf '\n%d ok, %d fail\n' "$pass" "$fail"

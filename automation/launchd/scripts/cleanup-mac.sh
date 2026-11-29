@@ -91,9 +91,7 @@ log "Пакетные менеджеры..."
 run_tool "Homebrew" brew cleanup --prune=all
 run_tool "npm" npm cache clean --force
 command -v bun >/dev/null && run_tool "bun" bun pm cache rm
-# NOTE: --force gets past the lock held by the always-running timing-mcp. prune only
-# removes unused archives, which is safe for a running server.
-UV_LOCK_TIMEOUT=10 run_tool "uv" uv cache prune --force
+UV_LOCK_TIMEOUT=10 run_tool "uv" uv cache prune
 # NOTE: upd keeps generations; this separate cleanup expires only user profiles.
 # This used to be `-d`, which removes every old generation of every profile ("makes
 # rollbacks impossible"). Harmless today — without root the system profile is out of reach

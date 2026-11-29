@@ -5,8 +5,7 @@
 #
 # One row per session: a resumed session ends several times, so its earlier row is
 # dropped before the new one is appended (the last run sees the whole transcript).
-# Weekly summaries are a jq over that file; the A/B check in
-# tools/claude/custom/research/research-autonomy-audit-2026-10.md reads it.
+# Weekly summaries can be extracted with jq.
 # NOTE: no `set -e` — a missing python3 or transcript must not kill the SessionEnd chain.
 set -uo pipefail
 
