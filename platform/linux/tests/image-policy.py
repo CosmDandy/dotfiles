@@ -67,6 +67,13 @@ with tempfile.TemporaryDirectory() as directory:
     workflow = (ROOT/'.github/workflows/devcontainer-image.yml').read_text()
     paths = re.findall(r"^      - '([^']+)'$", workflow.split('  schedule:')[0], re.M)
     assert paths == [*manifest, '.github/workflows/devcontainer-image.yml']
+    file_pattern = r'tools/pi/subagents/[\w.-]+'
+    flake = (ROOT/'platform/nix/flake.nix').read_text()
+    dockerfile = (repo/LINUX/'Dockerfile').read_text()
+    required = set(re.findall(r'\.\./\.\./(' + file_pattern + r')', flake))
+    copied = set(re.findall(file_pattern, '\n'.join(re.findall(r'^COPY .+$', dockerfile, re.M))))
+    assert required <= copied, f'Subagent files missing from Docker COPY: {sorted(required - copied)}'
+    assert required <= set(manifest), f'Subagent files missing from image inputs: {sorted(required - set(manifest))}'
     key = run(repo/LINUX/'image-key', cwd=repo)
     for path in ('tools/pi/AGENTS.md', 'tools/pi/extensions/work-mode.ts', 'tools/pi/themes/theme.json',
                  'tools/pi/README.md', 'tools/pi/statusline/statusline_test.go', 'tools/zsh/.zshrc',
@@ -96,7 +103,8 @@ with tempfile.TemporaryDirectory() as directory:
     for path in ('tools/claude/rules/git.md', 'platform/nix/flake.lock', 'platform/nix/home/pi.nix', 'tools/pi/statusline/main.go',
                  'tools/pi/patches/vim-transcript.patch', 'tools/pi/patches/pi-runtime-policy.patch',
                  'tools/pi/patches/subagents-fingerprints.patch',
-                 'tools/pi/subagents/batch-fingerprints.mjs', 'tools/pi/mcp.json',
+                 'tools/pi/subagents/batch-fingerprints.mjs', 'tools/pi/subagents/fleet-roster.mjs',
+                 'tools/pi/mcp.json',
                  'tools/pi/install-subagents-settings.sh', 'tools/pi/subagents/package.json',
                  'tools/pi/subagents/package-lock.json', 'tools/nvim/lua/plugins/editor/blink-cmp.lua',
                  'tools/zsh/plugins.zsh'):
