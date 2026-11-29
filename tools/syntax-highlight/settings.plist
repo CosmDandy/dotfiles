@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>about</key>
+    <false/>
+    <key>format</key>
+    <string>html</string>
+    <key>theme-dark</key>
+    <string>solarized-dark</string>
+    <key>theme-light</key>
+    <string>solarized-light</string>
+</dict>
+</plist>

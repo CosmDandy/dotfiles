@@ -273,6 +273,7 @@ in
     deadnix # unused args and let-bindings
     yt-dlp
     ffmpeg
+    syntax-highlight
   ];
 
   system = {
@@ -564,6 +565,14 @@ in
   };
 
   system.defaults = {
+    # The render service reads the user plist, not the app's sandbox container.
+    CustomUserPreferences."~${config.system.primaryUser}/Library/Preferences/org.sbarex.SourceCodeSyntaxHighlight" =
+      {
+        format = "html";
+        theme-dark = "solarized-dark";
+        theme-light = "solarized-light";
+        about = false;
+      };
     dock = {
       autohide = true;
       autohide-delay = 0.0;
