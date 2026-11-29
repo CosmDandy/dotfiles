@@ -89,7 +89,8 @@ try {
     progress: { status: "completed", tokens: 6200, durationMs: 2300 } };
   agents.updateResult({ content: [{ type: "text", text: "RAW STDOUT" }], details: { results: [settled, {
     agent: "reviewer", index: 1, context: "fork", model: "openai-codex/gpt-6.2-astra", thinking: "xhigh",
-    progress: { status: "running", tokens: 8420, durationMs: 1300, currentTool: "bash", currentToolArgs: '{"command":"rg -n needle tools/pi"}' },
+    progress: { status: "running", tokens: 8420, durationMs: 1300, currentTool: "bash",
+      currentToolArgs: JSON.stringify({ command: "rg -n needle tools/pi\npwd\ngit status" }) },
   }] } }, true);
   const liveAgentRows = rows(agents);
   assert.equal(liveAgentRows[0], " subagents · scout, reviewer");
@@ -121,7 +122,8 @@ try {
     const metadata = metadataStyle(theme);
     const previewStyle = tone => ({ fg: mixColors(theme.colors[tone], metadata.fg, .5, "srgb") });
     assert.ok(command.includes(theme.style("shell", previewStyle("toolTitle"))
-      + theme.style(" · rg -n needle tools/pi", previewStyle("toolOutput"))), `${appearance}: command preview sits between tool text and elapsed time`);
+      + theme.style(" · rg -n needle tools/pi ; pwd", previewStyle("toolOutput"))), `${appearance}: command preview uses the full Bash chain`);
+    assert.ok(command.endsWith(theme.style(" · +1 step", metadata)), `${appearance}: the hidden step count stays subdued and last`);
     assert.ok(reviewer.includes(theme.style("1 s", metadata)), `${appearance}: elapsed time stays subdued`);
     const dot = theme.style(" · ", metadata);
     const medium = theme.style("medium", { fg: mixColors(theme.colors.muted, theme.colors.thinkingLow, .35, "srgb") });
@@ -318,15 +320,16 @@ try {
 
   const edit = tool("edit", { path: "src/app.ts", edits: [{ oldText: "old", newText: "new" }] });
   const editDiff = ["-1 const count = 1;", "+1 const count = 2;", " 2 // context", ...Array.from({ length: 12 }, (_, i) => `+${i + 3} // line ${i + 3}`)].join("\n");
-  finish(edit, "Applied", false, { diff: editDiff });
+  finish(edit, "Applied", false, { diff: editDiff }, 10_000);
   await Promise.resolve();
-  assert.match(body(edit), /\+13 −1/);
+  assert.match(rows(edit)[0], /10\.0 s · \+13 −1 {3}$/);
   assert.match(body(edit), /^ {2}1 {2}- const count = 1/m);
   assert.match(body(edit), /^ {2}1 {2}\+ const count = 2/m);
   assert.match(body(edit), /^ {2}10 \+ \/\/ line 10/m);
   assert.match(body(edit), /… 3 more lines/);
   assert.doesNotMatch(body(edit), /line 14/);
   const diffAnsi = edit.render(100).join("\n");
+  assert.ok(diffAnsi.includes(themes.theme.style(" · +13 −1", darkMetadata)));
   assert.ok(diffAnsi.includes(themes.theme.style("… 3 more lines", darkMetadata)));
   for (const [color, sign, value] of [["toolDiffAdded", "+", "2"], ["toolDiffRemoved", "-", "1"]]) {
     assert.ok(diffAnsi.includes(themes.theme.fg(color, sign) + " const count = " + themes.theme.fg(color, value) + ";"));
@@ -448,7 +451,7 @@ try {
   assert.match(body(write), /line one/);
   assert.doesNotMatch(body(write), /^ +\d+ (?:\+ )?line one/m);
   const grep = tool("grep", { path: "src", pattern: "needle" });
-  finish(grep, "a.ts:1: needle\na.ts-2- context\nb.ts:3: needle");
+  finish(grep, "a.ts:1: needle\na.ts-2- context\nb.ts:3: needle", false, undefined, 10_000);
   const find = tool("find", { pattern: "*.ts" });
   finish(find, "a.ts\nb.ts\n\n[limit reached]", false, { resultLimitReached: 2 });
   const ls = tool("ls", { path: "src" });
@@ -456,7 +459,8 @@ try {
   const mcp = tool("mcp__docs__search", { query: "日本語 😀" });
   finish(mcp, '{"results":["first","second"]}');
   await Promise.resolve();
-  assert.match(body(grep), /grep needle · src · 2 matches/);
+  assert.match(body(grep), /grep needle · src +10\.0 s · 2 matches {3}$/);
+  assert.ok(grep.render(100).join("").includes(themes.theme.style(" · 2 matches", darkMetadata)));
   assert.doesNotMatch(body(grep), /context/);
   grep.setExpanded(true);
   assert.match(body(grep), /a\.ts-2- context/);
@@ -618,6 +622,10 @@ try {
   code.setExpanded(true);
   assert.match(body(code), /TAIL[\s\S]*second line[\s\S]*script result/);
   assert.doesNotMatch(body(code), /Wall time|Output:/);
+  for (const width of [1, 2, 24, 55, 100]) {
+    assert.ok(code.render(width).every(row => visibleWidth(row) <= Math.max(1, Math.floor(width * 0.7))),
+      `expanded Codemode uses the compact width at ${width} columns`);
+  }
 
   const trace = tool("codemode", { code: 'const calls = await Promise.allSettled([]);' }, "codemode-trace");
   const child = (name, args, status, details) => ({ id: "codemode-trace/?", name, args, status, ...details });
@@ -666,8 +674,10 @@ try {
   assert.ok(childFrame('✗ search · codex').includes(themes.theme.style("search · codex", { ...failedStyle, bold: true })));
   assert.ok(childFrame('⊘ shell').includes(themes.theme.fg("muted", "⊘")));
   assert.deepEqual(rows(trace).slice(1).map(line => line.trim()), [
-    '✗ search · codex Long query with "quotes" and a cut escape ... 10.0 s',
+    '✓ shell · printf "hello" ; sleep 2',
+    '✗ search · codex Long query with "quotes" and a cut escape... 10.0 s',
     '⊘ shell · sleep 99',
+    '… 2 more calls',
   ]);
   assert.doesNotMatch(body(trace), /script answer|Search failed|const calls/);
   trace.setExpanded(true);
@@ -690,15 +700,32 @@ try {
   crowded.setExpanded(false);
   finish(crowded, "done", false, { calls: [missing] });
   assert.match(rows(crowded, 55)[1], /✗ read ….*missing\.json/);
+  finish(crowded, "done", false, { calls: [missing, ...Array.from({ length: 9 }, (_, i) => ({
+    ...nestedBash, args: JSON.stringify({ command: `printf shell-${i}` }), status: "ok",
+  }))] });
+  assert.equal(rows(crowded).length, 10, "completed shell summaries also share the eight-row budget");
+  assert.match(body(crowded), /✗ read .*missing\.json[\s\S]*✓ shell · printf shell-2[\s\S]*shell-8[\s\S]*2 more calls/);
+  assert.doesNotMatch(body(crowded), /shell-[01]/);
 
   const fast = tool("codemode", { code: "const value = 1;" }, "codemode-fast");
   fast.markExecutionStarted();
-  finish(fast, "hidden output", false, { calls: [nestedRead, { ...nestedBash, status: "ok" }, { ...nestedRead, args: '{"path":"package.json"}' }] }, 210);
-  assert.match(body(fast), /^ codemode · 2 read, 1 shell$/);
+  const nestedChain = { ...nestedBash, args: JSON.stringify({ command: "set -e; printf alpha; printf beta; printf gamma" }),
+    status: "ok", durationMs: 10_000 };
+  finish(fast, "hidden output", false, { calls: [{ ...nestedBash, status: "ok" }, nestedChain, nestedRead] }, 210);
+  assert.deepEqual(rows(fast), [" codemode · 2 shell, 1 read", '  ✓ shell · printf "hello" ; sleep 2',
+    "  ✓ shell · printf alpha ; printf beta · setup 10.0 s · +1 step", "  … 1 more call"]);
+  const fastAnsi = fast.render(100).join("\n");
+  assert.ok(fastAnsi.includes(themes.theme.style("… 1 more call", darkMetadata)));
+  assert.ok(fastAnsi.includes(themes.theme.style(" · +1 step", darkMetadata)));
   assert.equal(fast.handleMouse({ type: "click", button: "left", x: 5, y: 1, width: 100, height: 2 })?.handled, true);
-  assert.match(body(fast), /✓ read src\/app\.ts[\s\S]*✓ shell ·[\s\S]*✓ read package\.json[\s\S]*const value[\s\S]*hidden output/);
+  assert.match(body(fast), /✓ shell ·[\s\S]*printf gamma[\s\S]*✓ read src\/app\.ts[\s\S]*const value[\s\S]*hidden output/);
   fast.setExpanded(false);
-  assert.equal(rows(fast).length, 1);
+  assert.equal(rows(fast).length, 4, "successful shell summaries stay visible without expanding the script");
+  const onlyRead = tool("codemode", { code: "await task();" }, "single-hidden-read");
+  finish(onlyRead, "done", false, { calls: [nestedRead] });
+  assert.deepEqual(rows(onlyRead), [" codemode · 1 read", "  … 1 more call"]);
+  onlyRead.setExpanded(true);
+  assert.doesNotMatch(body(onlyRead), /more call/);
   const codeError = tool("codemode", { code: 'text("test");' }, "code-error");
   finish(codeError, "\x1b[38:2::255:0:0mscript failed\x1b[0m", true);
   assert.match(body(codeError), /codemode · Failed[\s\S]*script failed/);
@@ -768,7 +795,7 @@ try {
   assert.match(body(guarded), /· guarded/);
   assert.doesNotMatch(body(guarded), /test -f|dir=/);
   const fallback = shellCase("test -f target && mv target saved || echo missing", "shell-boolean-fallback");
-  assert.match(body(fallback), /shell · test -f target && mv target saved · \+1/);
+  assert.match(body(fallback), /shell · test -f target && mv target saved · \+1 step$/);
   assert.doesNotMatch(body(fallback), /guarded/);
   const conditionalCwd = shellCase("test -d subdir && cd subdir; pwd", "shell-conditional-cwd");
   assert.match(body(conditionalCwd), /shell · test -d subdir && cd subdir · \+1/);
@@ -776,8 +803,10 @@ try {
   assert.match(body(shellCase("set -- arg; printf '%s' \"$1\"", "shell-set-args")), /shell · set -- arg ; printf/);
 
   const chain = shellCase("git status; git diff; git log; git branch", "shell-chain");
-  assert.match(body(chain), /shell · git status ; git diff · \+2/);
+  assert.match(body(chain), /shell · git status ; git diff · \+2 steps$/);
   assert.doesNotMatch(body(chain), /git log|git branch|[✓✗]/);
+  finish(chain, "done", false, undefined, 10_000);
+  assert.match(body(chain), /git diff +10\.0 s · \+2 steps {3}$/);
   const pipeline = shellCase("rg -n needle src |\n head -n 5", "shell-pipe");
   assert.match(body(pipeline), /shell · rg -n needle src \| head -n 5/);
   assert.doesNotMatch(body(pipeline), /match lines/);
@@ -787,14 +816,15 @@ try {
   assert.match(body(shellCase("show \\#not-comment | head # comment", "shell-comment")), /show \\#not-comment \| head/);
 
   const hdoc = shellCase("uv run - <<'PY' | head\nprint('do not render fake | head')\nPY\nprintf 'after'\n", "shell-heredoc");
-  assert.match(body(hdoc), /shell · uv run - \| head · \+1 · heredoc/);
+  assert.match(body(hdoc), /shell · uv run - \| head · heredoc · \+1 step$/);
+  assert.ok(hdoc.render(100).join("\n").includes(themes.theme.style(" · +1 step", darkMetadata)));
   assert.doesNotMatch(body(hdoc), /do not render|<<|after/);
   hdoc.setExpanded(true);
   assert.match(body(hdoc), /<<'PY' \| head[\s\S]*print\('do not render fake \| head'\)[\s\S]*\bPY\b[\s\S]*printf 'after'/);
   assert.match(body(shellCase("node <<-'JS'\n\tA\n\tJS\ntrue", "shell-tab-heredoc")), /node ; true · heredoc/);
   assert.match(body(shellCase("<<'EOF'\nstdin only\nEOF\nprintf done", "shell-heredoc-only")), /shell · <<'EOF'.*\+3 lines/);
   const fdContinuation = shellCase("printf '%s\\n' OK 2\\\n>/dev/null; printf after", "shell-fd-continuation");
-  assert.match(body(fdContinuation), /2\\.*\+1 lines/);
+  assert.match(body(fdContinuation), /2\\.*\+1 line$/);
   assert.doesNotMatch(body(fdContinuation), /2 >|printf after/);
   const nestedQuotes = shellCase('printf %s "${v:-"a|b"}" && printf done', "shell-nested-quoting");
   assert.match(body(nestedQuotes), /"a\|b"}" && printf done/);
@@ -822,7 +852,7 @@ try {
   const fullOne = { command: prefix + "printf alpha | head" };
   const fullTwo = { command: prefix + "printf beta && wc" };
   const childResult = (id, status) => ({ name: "bash", id, args: truncated, status });
-  const precedingRead = { ...nestedRead, id: "full-trace/1" };
+  const precedingRead = { ...nestedRead, id: "full-trace/1", args: JSON.stringify({ path: "deep/".repeat(20) + "file.ts" }) };
   const modelRow = { ...nestedRead, name: "models.classify", id: "full-trace/models.classify/1", args: "test/fixture" };
   fullTrace.updateResult({ content: [], details: { calls: [modelRow, precedingRead, childResult("full-trace/?", "running"), childResult("full-trace/?", "running")] } }, true);
   for (const [n, args] of [[3, fullTwo], [2, fullOne]]) {
@@ -832,8 +862,13 @@ try {
   for (const tick of timers.values()) tick();
   assert.match(body(fullTrace), /… shell · printf alpha \| head · env[\s\S]*… shell · printf beta && wc · env/);
   assert.doesNotMatch(body(fullTrace), /TOKEN|xxxxx/);
+  for (const width of [1, 2, 8, 55, 100]) {
+    assert.ok(fullTrace.render(width).every(row => visibleWidth(row) <= Math.max(1, Math.floor(width * 0.7))),
+      `live Codemode trace uses the compact width at ${width} columns`);
+  }
+  assert.ok(rows(fullTrace, 55).some(row => /✓ read ….*file\.ts$/.test(row)));
   finish(fullTrace, "done", false, { calls: [modelRow, precedingRead, childResult("full-trace/2", "ok"), childResult("full-trace/3", "error")] }, 1900);
-  assert.match(body(fullTrace), /✗ shell · printf beta && wc · env/);
+  assert.match(body(fullTrace), /✓ shell · printf alpha \| head · env[\s\S]*✗ shell · printf beta && wc · env/);
   fullTrace.setExpanded(true);
   assert.match(body(fullTrace), /TOKEN="x{18,}[\s\S]*printf alpha \| head[\s\S]*printf beta && wc/);
 
@@ -847,6 +882,19 @@ try {
   restored.setExpanded(true);
   assert.match(body(restored), /TOKEN="x{18,}[\s\S]*printf beta && wc/);
   sessionEntries = [];
+
+  const fallbackCommand = "set -e\nif true; then printf '%s' x; fi";
+  const fallbackTrace = tool("codemode", { code: "await launch();" }, "fallback-trace");
+  finish(fallbackTrace, "界".repeat(60), true, { calls: [{ ...childResult("fallback-trace/1", "error"),
+    args: JSON.stringify({ command: fallbackCommand }) }] }, 12_000);
+  assert.match(rows(fallbackTrace)[0], /12\.0 s {3}$/, "the parent timer stays at the right edge");
+  assert.match(rows(fallbackTrace)[1], /✗ shell · set -e · \+1 line$/);
+  assert.ok(fallbackTrace.render(100).join("\n").includes(themes.theme.style(" · +1 line", darkMetadata)));
+  assert.ok(rows(fallbackTrace).slice(1).every(row => visibleWidth(row) <= 70), "errors also wrap at the compact width");
+  assert.equal(rows(fallbackTrace).slice(2).join("").trim().replaceAll(" ", ""), "界".repeat(60));
+  fallbackTrace.setExpanded(true);
+  assert.match(body(fallbackTrace), /if true; then printf '%s' x; fi/);
+  assert.doesNotMatch(body(fallbackTrace), /\+1 line/);
 
   const missingArgs = tool("codemode", { code: "await launch();" }, "missing-args");
   const fragment = '{"command":"set -e\\nprintf second\\nprintf \\' + "u0...";
@@ -875,7 +923,7 @@ try {
   ssh.markExecutionStarted();
   assert.match(body(ssh), /^ *shell · ssh -o BatchMode=yes -o ConnectTimeout=5 -T lab\.example up\.\.\.$/);
   const sshOutput = Array.from({ length: 12 }, (_, i) => `\x1b[32mremote line ${i + 1}\x1b[0m`).join("\n");
-  const sshTail = ["… 3 earlier lines", ...Array.from({ length: 9 }, (_, i) => `remote line ${i + 4}`)];
+  const sshTail = [...Array.from({ length: 9 }, (_, i) => `remote line ${i + 4}`), "… 3 earlier lines"];
   ssh.updateResult({ content: [{ type: "text", text: sshOutput }] }, true);
   assert.equal(rows(ssh).length, 1);
   now += 600;
@@ -914,7 +962,8 @@ try {
   const piped = tool("bash", { command: "rg -n needle src | head" }, "shell-piped");
   finish(piped, "a.ts:1: needle", false, undefined, 25);
   await Promise.resolve();
-  assert.match(body(shellGrep), /rg -n 'needle' src · src · 2 match lines +10\.0 s {3}$/);
+  assert.match(body(shellGrep), /rg -n 'needle' src · src +10\.0 s · 2 match lines {3}$/);
+  assert.ok(shellGrep.render(100).join("").includes(themes.theme.style(" · 2 match lines", darkMetadata)));
   assert.match(body(shellFind), /src · 2 paths$/);
   assert.ok(shellGrep.render(100).join("").includes(themes.theme.style("10.0 s", darkMetadata)));
   const pending = tool("bash", { command: "job", timeout: 60 }, "pending-timeout");
@@ -1048,6 +1097,9 @@ try {
     const openStyle = light
       ? { fg: mixColors(themes.theme.colors.borderMuted, rgbColor(241, 234, 215), 0.12, "srgb"), dim: false }
       : darkMetadata;
+    fast.invalidate();
+    assert.ok(fast.render(100).join("\n").includes(themes.theme.style("… 1 more call", closedStyle)));
+    assert.ok(fast.render(100).join("\n").includes(themes.theme.style(" · +1 step", closedStyle)));
     read.setExpanded(false);
     assert.ok(read.render(100).join("\n").includes(themes.theme.style(":2-31", closedStyle)));
     read.setExpanded(true);
@@ -1112,13 +1164,13 @@ try {
   const mixedLog = "ascii\n".repeat(2000) + "長い行".repeat(80) + "\n\tindented\n\n1\n2\n3\n4\n5\n";
   live.updateResult({ content: [{ type: "text", text: mixedLog }] }, true);
   const reference = wrapTextWithAnsi(mixedLog.trimEnd(), 98);
-  assert.deepEqual(rows(live).slice(1).map(line => line.trim()), [`… ${reference.length - 4} earlier lines`, "2", "3", "4", "5"]);
+  assert.deepEqual(rows(live).slice(1).map(line => line.trim()), ["2", "3", "4", "5", `… ${reference.length - 4} earlier lines`]);
   live.updateResult({ content: [{ type: "text", text: "1\n2\n3\n4\n5" }] }, true);
   assert.deepEqual(rows(live).slice(1).map(line => line.trim()), ["1", "2", "3", "4", "5"]);
   live.updateResult({ content: [{ type: "text", text: "1\n2\n3\n4\n5\n6" }] }, true);
-  assert.deepEqual(rows(live).slice(1).map(line => line.trim()), ["… 2 earlier lines", "3", "4", "5", "6"]);
+  assert.deepEqual(rows(live).slice(1).map(line => line.trim()), ["3", "4", "5", "6", "… 2 earlier lines"]);
   live.updateResult({ content: [{ type: "text", text: "line 1\nline 2\nline 3\nline 4\nline 5\nline 6\n\x1b[32mok: [host]\x1b[0m\x1b[2J\n" }] }, true);
-  assert.deepEqual(rows(live).slice(1).map(line => line.trim()), ["… 3 earlier lines", "line 4", "line 5", "line 6", "ok: [host]"]);
+  assert.deepEqual(rows(live).slice(1).map(line => line.trim()), ["line 4", "line 5", "line 6", "ok: [host]", "… 3 earlier lines"]);
   assert.doesNotMatch(live.render(100).join("\n"), /\x1b\[(?:32m|2J)/);
   live.setExpanded(true);
   assert.match(live.render(100).join("\n"), /\x1b\[32mok:/);
@@ -1126,7 +1178,7 @@ try {
   live.setExpanded(false);
   live.updateResult({ content: [{ type: "text", text: "x".repeat(150) + " latest" }] }, true);
   assert.equal(live.render(20).length, idleHeight + 5, "wrapped output also fits the hint inside the cap");
-  assert.match(plain(live.render(20)[idleHeight]), /earlier/);
+  assert.match(rows(live, 20).at(-1), /earlier/);
   assert.match(body(live), /latest/);
   assert.doesNotMatch(body(live), /ok: \[host\]/);
   finish(live, "completed");

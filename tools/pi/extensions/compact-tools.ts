@@ -25,6 +25,10 @@ const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 const expandedBackgrounds = { dark: rgbColor(10, 51, 62), light: rgbColor(241, 234, 215) };
 const lightTimingBackground = rgbColor(255, 249, 234);
 
+function compactToolWidth(width: number): number {
+  return Math.max(1, Math.floor(width * 0.7));
+}
+
 function expandedRows(rows: string[], expanded: boolean, width: number, theme: Theme): string[] {
   if (!expanded) return rows;
   const bg = expandedBackgrounds[theme.appearance];
@@ -357,25 +361,30 @@ function bashPreview(command: string): BashPreview | undefined {
   return { steps: summarized, badges };
 }
 
-function bashPreviewLine(preview: BashPreview, width: number): string {
+function bashPreviewLine(preview: BashPreview, width: number): { text: string; more: string } {
   const [first, second] = preview.steps;
   const link = second?.link === ";" ? " ; " : " " + second?.link + " ";
   const guarded = preview.badges.includes("guarded") ? width >= 22 ? " · guarded" : " · ?" : "";
-  const essential = (n: number) => (preview.steps.length > n ? " · +" + (preview.steps.length - n) : "") + guarded;
+  const extra = (shown: number) => {
+    const count = preview.steps.length - shown;
+    return count > 0 ? ` · +${count} ${count === 1 ? "step" : "steps"}` : "";
+  };
   const minimum = (step: typeof first) => Math.min(visibleWidth(step.text), Math.max(8, visibleWidth(step.head)));
-  const pair = second && minimum(first) + minimum(second) + link.length + essential(2).length <= width;
-  let badges = essential(pair ? 2 : 1);
+  const one = minimum(first) + guarded.length;
+  const pair = second && one + minimum(second) + link.length + extra(2).length <= width;
+  const more = pair ? extra(2) : one + extra(1).length <= width ? extra(1) : "";
+  let badges = guarded;
   for (const badge of preview.badges) {
     if (badge === "guarded") continue;
     const next = badges + " · " + badge;
-    if (visibleWidth(next) + minimum(first) + (pair ? minimum(second) + link.length : 0) <= width) badges = next;
+    if (visibleWidth(next) + minimum(first) + (pair ? minimum(second) + link.length : 0) + more.length <= width) badges = next;
   }
-  const available = Math.max(0, width - visibleWidth(badges));
-  if (!pair) return truncateToWidth(truncateToWidth(first.text, available) + badges, width);
+  const available = Math.max(0, width - visibleWidth(badges) - more.length);
+  if (!pair) return { text: truncateToWidth(truncateToWidth(first.text, available) + badges, width - more.length), more };
   const room = available - link.length;
   const right = Math.min(visibleWidth(second.text), Math.max(minimum(second), Math.floor(room / 2)), room - minimum(first));
   const left = Math.min(visibleWidth(first.text), room - right);
-  return truncateToWidth(first.text, left) + link + truncateToWidth(second.text, room - left) + badges;
+  return { text: truncateToWidth(first.text, left) + link + truncateToWidth(second.text, room - left) + badges, more };
 }
 
 function devopsCommandLines(words: string[], width: number): string[] {
@@ -750,6 +759,17 @@ function storedBashPreview(input: BashInput): BashPreview | null {
   return input.summary === undefined ? input.summary = bashPreview(input.command) ?? null : input.summary;
 }
 
+function bashExtraLines(count: number, width: number): string {
+  return count > 1 && width >= 18 ? ` · +${count - 1} ${count === 2 ? "line" : "lines"}` : "";
+}
+
+function bashCommandFromArgs(args: string): string | undefined {
+  try {
+    const command = JSON.parse(args)?.command;
+    if (typeof command === "string") return command;
+  } catch { /* A truncated preview is not a complete shell command. */ }
+}
+
 function nestedBashInputs(calls: readonly CodemodeCall[], parentId: string, recorded?: Map<string, BashInput>): Map<CodemodeCall, BashInput> {
   const inputs = new Map<CodemodeCall, BashInput>();
   let slot = 0;
@@ -763,10 +783,8 @@ function nestedBashInputs(calls: readonly CodemodeCall[], parentId: string, reco
     const pending = preview && candidate?.argsHead?.startsWith(preview) ? candidate : undefined;
     const known = recorded?.get(call.id) ?? pending;
     if (known) { inputs.set(call, known); continue; }
-    try {
-      const command = JSON.parse(call.args)?.command;
-      if (typeof command === "string") inputs.set(call, bashInput(command));
-    } catch { /* A truncated preview is not a complete shell command. */ }
+    const command = bashCommandFromArgs(call.args);
+    if (command !== undefined) inputs.set(call, bashInput(command));
   }
   return inputs;
 }
@@ -802,19 +820,29 @@ function subagentToolPreview(name: string, args: string | undefined, target: str
   const separator = name === "bash" ? shellSeparator : " ";
   const room = width - visibleWidth(label) - visibleWidth(separator);
   let preview = target ?? "";
+  let more = "";
   if (args) {
     if (name === "bash") {
-      let command = args;
-      if (args.startsWith("{")) command = codemodeTarget({ name, args }, false);
-      const summary = bashPreview(command);
-      preview = summary ? bashPreviewLine(summary, Math.max(0, room)) : command.split("\n", 1)[0];
+      const raw = args.startsWith("{") ? bashCommandFromArgs(args) : args;
+      if (raw === undefined) preview = codemodeTarget({ name, args }, false) || preview;
+      else {
+        const command = bashInput(raw).command;
+        const summary = bashPreview(command);
+        if (summary) {
+          ({ text: preview, more } = bashPreviewLine(summary, Math.max(0, room)));
+        } else {
+          const lines = command.split("\n");
+          more = bashExtraLines(lines.length, room);
+          preview = truncateToWidth(lines[0], Math.max(0, room - more.length));
+        }
+      }
     } else preview = codemodeTarget({ name, args }, false) || preview;
   }
   const metadata = metadataColor(theme);
   const title = theme.style(label, { fg: mixColors(theme.colors.toolTitle, metadata, 0.5, "srgb") });
   const detail = preview && room > 0 ? theme.style(separator + clean(preview).replace(/[\p{Cc}\p{Cf}]/gu, " "),
     { fg: mixColors(theme.colors.toolOutput, metadata, 0.5, "srgb") }) : "";
-  return truncateToWidth(title + detail, width);
+  return truncateToWidth(title + detail + (more ? quietMetadata(theme, more) : ""), width);
 }
 
 function codemodeProblem(call: CodemodeCall): boolean {
@@ -841,8 +869,9 @@ function codemodeSummary(calls: readonly CodemodeCall[], partial: boolean, start
 
 function codemodeCallLines(call: CodemodeCall, theme: Theme, padding: string, width: number, expanded: boolean, step: number | undefined, bash?: BashInput): string[] {
   const title = clean(codemodeLabel(call.name));
-  const target = bash ? expanded ? bash.command : bash.command.split("\n", 1)[0] : codemodeTarget(call, expanded);
   const summary = bash && !expanded && storedBashPreview(bash);
+  const bashLines = bash && !expanded && !summary ? bash.command.split("\n") : undefined;
+  const target = summary ? "" : bash ? bashLines?.[0] ?? bash.command : codemodeTarget(call, expanded);
   const failed = call.status === "error";
   const status = call.status === "ok" ? theme.style("✓", toolStatusStyle(theme, "success"))
     : failed ? theme.style("✗", toolStatusStyle(theme, "error"))
@@ -857,26 +886,27 @@ function codemodeCallLines(call: CodemodeCall, theme: Theme, padding: string, wi
   const limit = Math.max(1, room - visibleWidth(suffix));
   const separator = call.name === "bash" ? shellSeparator : " ";
   const targetRoom = limit - visibleWidth(title) - separator.length;
-  const display = summary ? bashPreviewLine(summary, Math.max(0, targetRoom))
-    : !expanded && targetRoom > 0 && (call.name === "read" || call.name === "edit" || call.name === "write")
+  const preview = summary && bashPreviewLine(summary, Math.max(0, targetRoom));
+  const more = preview ? preview.more : bashLines ? bashExtraLines(bashLines.length, targetRoom) : "";
+  const display = preview ? preview.text : !expanded && targetRoom > 0 && (call.name === "read" || call.name === "edit" || call.name === "write")
     ? shortenPath(target, "", 0, targetRoom) : target;
   const label = failed ? theme.style(title, toolStatusStyle(theme, "error", true)) : theme.fg("toolTitle", theme.bold(title));
   const heading = label + (display ? failed ? theme.style(separator + display, toolStatusStyle(theme, "error"))
     : theme.fg("toolOutput", separator + display) : "");
-  const short = expanded ? heading : truncateToWidth(heading, limit);
+  const short = expanded ? heading : truncateToWidth(heading, limit - more.length);
   const text = call.status === "running" && step !== undefined ? runningPulse(short, theme, step, theme.appearance === "light", title.length) : short;
   const rows = expanded ? wrapTextWithAnsi(text, limit) : [text];
-  rows[rows.length - 1] += suffix;
+  rows[rows.length - 1] += suffix + (more ? quietMetadata(theme, more) : "");
   const lines = rows.map((row, i) => truncateToWidth((i === 0 ? prefix : " ".repeat(prefixWidth)) + row, width));
   if (expanded && call.error) lines.push(...indentedLines(theme.style(clean(call.error), toolStatusStyle(theme, "error")), padding + "  ", width));
   return lines;
 }
 
-function shownCodemodeCalls(calls: readonly CodemodeCall[], live: boolean): readonly CodemodeCall[] {
+function shownCodemodeCalls(calls: readonly CodemodeCall[]): readonly CodemodeCall[] {
   if (calls.length <= codemodePreviewRows) return calls;
   // Keep trouble and in-flight work visible, but preserve start order when drawing the selection.
-  const prioritized = live ? [...calls.filter(codemodeProblem), ...calls.filter(call => call.status === "running"),
-    ...calls.filter(call => call.status === "ok").reverse()] : calls;
+  const prioritized = [...calls.filter(codemodeProblem), ...calls.filter(call => call.status === "running"),
+    ...calls.filter(call => call.status === "ok").reverse()];
   const shown = new Set(prioritized.slice(0, codemodePreviewRows));
   return calls.filter(call => shown.has(call));
 }
@@ -893,7 +923,8 @@ function bashTail(output: string, columns: number, limit: number): string[] {
   const rows = wrapTextWithAnsi(lines.slice(start).join("\n"), columns);
   if (earlier + rows.length <= limit) return rows;
   const visible = limit - 1;
-  return [`… ${earlier + rows.length - visible} earlier lines`, ...rows.slice(-visible)];
+  const hidden = earlier + rows.length - visible;
+  return [...rows.slice(-visible), `… ${hidden} earlier ${hidden === 1 ? "line" : "lines"}`];
 }
 
 function cacheLines(render: (width: number) => string[]) {
@@ -1129,6 +1160,7 @@ export default function compactTools(pi: ExtensionAPI) {
         const outcome = !context.isPartial && !context.isError
           ? toolName === "write" ? writeKinds.get(context.toolCallId) ?? "Written" : context.state.outcome as string | undefined
           : undefined;
+        const searchScope = context.state.shellSearchScope as string | undefined;
         const padding = " ".repeat(context.outputPad);
         const rawCommand = bash && typeof args?.command === "string" ? args.command : "";
         let shell = context.state.bashInput as { raw: string; input: BashInput } | undefined;
@@ -1161,16 +1193,20 @@ export default function compactTools(pi: ExtensionAPI) {
           const meta = !metadata || available < 16 ? "" : failed && status
             ? truncateToWidth(theme.style(status, toolStatusStyle(theme, "error")) + (timing ? quietMetadata(theme, ` · ${timing}`, expanded) : ""), metaWidth)
             : quietMetadata(theme, truncateToWidth(metadata, metaWidth), expanded);
-          const compactWidth = Math.max(1, Math.floor(width * 0.7));
-          const titleWidth = meta ? Math.min(compactWidth, available - visibleWidth(meta) - 1) : expanded ? width : compactWidth;
+          const compactWidth = compactToolWidth(width);
+          const titleWidth = meta ? Math.min(compactWidth, available - visibleWidth(meta) - 1) : expanded && !codemode ? width : compactWidth;
           const animate = (text: string, boldLength = 0) => running
             ? runningPulse(text, theme, pulseStep, codemode && theme.appearance === "light", boldLength) : text;
           const withMeta = (left: string) => withRightMetadata(left, meta, width);
-          const withLastMeta = (rows: string[]) => {
-            if (meta) {
+          const withCount = (left: string, count: string) => {
+            const suffix = count ? quietMetadata(theme, count, expanded) : "";
+            return meta ? withRightMetadata(left, meta + suffix, width) : left + suffix;
+          };
+          const withLastMeta = (rows: string[], right = meta) => {
+            if (right) {
               const last = rows.length - 1;
-              if (visibleWidth(rows[last]) + visibleWidth(meta) < available) rows[last] = withMeta(rows[last]);
-              else rows.push(withMeta(""));
+              if (visibleWidth(rows[last]) + visibleWidth(right) < available) rows[last] = withRightMetadata(rows[last], right, width);
+              else rows.push(withRightMetadata("", right, width));
             }
             return rows;
           };
@@ -1183,7 +1219,8 @@ export default function compactTools(pi: ExtensionAPI) {
               : theme.fg("toolOutput", theme.bold("codemode")));
             const room = titleWidth - visibleWidth(title) - 1;
             const text = room > 2 ? truncateToWidth(theme.fg("toolOutput", "· ") + summary.text, room) : "";
-            return paint([truncateToWidth(withMeta(title + (text ? " " + (summary.failure ? text : animate(text)) : "")), width)]);
+            const left = truncateToWidth(title + (text ? " " + (summary.failure ? text : animate(text)) : ""), titleWidth);
+            return expandedRows([withMeta(left)], expanded, meta ? width : compactWidth, theme);
           }
           if (devops) {
             const devopsLabel = "DEVOPS";
@@ -1225,48 +1262,47 @@ export default function compactTools(pi: ExtensionAPI) {
               }
               return paint(withLastMeta(rows).map(row => truncateToWidth(row, width)));
             }
-            const extra = !shellSummary && lines.length > 1 && titleWidth >= 18
-              ? " " + quietMetadata(theme, `+${lines.length - 1} lines`) : "";
-            const search = outcome ? theme.fg("muted", ` · ${outcome}`) : "";
-            const availableTitle = titleWidth - visibleWidth(extra);
-            const badge = availableTitle - visibleWidth(search) >= 12 ? search : "";
-            const room = availableTitle - visibleWidth(badge);
+            const search = outcome ? ` · ${outcome}` : "";
+            const more = !shellSummary && complete ? bashExtraLines(lines.length, titleWidth - padding.length - shellLabel.length - shellSeparator.length) : "";
+            const scope = searchScope ? ` · ${searchScope}` : "";
+            const count = titleWidth - visibleWidth(scope + search) >= 12 ? search : "";
+            const room = titleWidth - visibleWidth(count ? scope + count : more);
             const prefix = padding + prompt(room);
             const commandRoom = Math.max(0, room - visibleWidth(prefix));
-            const text = shellSummary ? shellPreviewText(bashPreviewLine(shellSummary, commandRoom)) : truncateToWidth(title, commandRoom);
-            const header = prefix + animate(text) + extra + badge;
-            return paint([truncateToWidth(withMeta(header), width)]);
+            const preview = shellSummary && bashPreviewLine(shellSummary, commandRoom);
+            const text = preview ? shellPreviewText(preview.text) : truncateToWidth(title, commandRoom);
+            const header = prefix + animate(text) + (count ? theme.fg("muted", scope) : "");
+            return paint([truncateToWidth(withCount(header, count || (preview ? preview.more : more)), width)]);
           }
           const prefix = theme.style(label, context.isError ? toolStatusStyle(theme, "error", true)
             : { fg: quiet ? "muted" : "toolTitle", bold: true });
-          const counts = stats ? [
-            stats.added ? theme.fg(quiet ? "muted" : "success", `+${stats.added}`) : "",
-            stats.removed ? theme.fg(quiet ? "muted" : "error", `−${stats.removed}`) : "",
-            stats.modified ? theme.fg(quiet ? "muted" : "warning", `~${stats.modified}`) : "",
-          ].filter(Boolean).join(" ") : "";
-          const badge = outcome && !friendlyMcp ? theme.fg("muted", ` · ${outcome}`) : "";
+          const counts = stats ? [stats.added && `+${stats.added}`, stats.removed && `−${stats.removed}`,
+            stats.modified && `~${stats.modified}`].filter(Boolean).join(" ") : list ? outcome ?? "" : "";
+          const count = counts ? (meta || list ? " · " : " ") + counts : "";
+          const badge = outcome && !friendlyMcp && !list ? theme.fg("muted", ` · ${outcome}`) : "";
           const title = padding + prefix;
           const compactPath = !expanded && fileCall && argsPreview;
           const minPathWidth = compactPath ? Math.min(visibleWidth(argsPreview), visibleWidth(basename(argsPreview)) + 1) : 0;
           const shownBadge = titleWidth - visibleWidth(title) - visibleWidth(badge) > minPathWidth ? badge : "";
           const room = titleWidth - visibleWidth(shownBadge);
           const pathRoom = room - visibleWidth(title) - 1;
-          const suffix = counts && (expanded || pathRoom - visibleWidth(counts) - 1 >= minPathWidth) ? " " + counts : "";
+          const suffix = count && (pathRoom - visibleWidth(count) >= minPathWidth || expanded && !meta) ? count : "";
           const argsRoom = pathRoom - visibleWidth(suffix);
           const range = expanded || argsRoom >= minPathWidth + readRange.length ? readRange : "";
           const rangeLabel = range ? quietMetadata(theme, range, expanded) : "";
           const displayArgs = compactPath && argsRoom > 0
             ? shortenPath(argsPreview, pathMarker, minPathWidth, argsRoom - range.length) : pathMarker + argsPreview;
-          const summary = (argsPreview ? " " + theme.fg(pathColor, displayArgs) : "") + suffix;
-          const line = title + summary;
+          const line = title + (argsPreview ? " " + theme.fg(pathColor, displayArgs) : "");
+          const paintedCount = expanded && fileCall && suffix ? quietMetadata(theme, suffix, expanded) : "";
           const header = expanded && fileCall
-            ? withLastMeta(wrapTextWithAnsi(animate(line + badge, label.length) + rangeLabel, Math.max(1, width)))
-            : [truncateToWidth(withMeta(animate(truncateToWidth(line, room - range.length) + shownBadge, label.length) + rangeLabel), width)];
+            ? withLastMeta(wrapTextWithAnsi(animate(line + badge, label.length) + rangeLabel + (meta ? "" : paintedCount), Math.max(1, width)),
+                meta && meta + paintedCount)
+            : [truncateToWidth(withCount(animate(truncateToWidth(line, room - range.length - suffix.length) + shownBadge, label.length) + rangeLabel, suffix), width)];
           return paint(argumentsText ? [...header, ...indentedLines(theme.fg("muted", argumentsText), padding, width)] : header);
         };
         if (context.isPartial || codemode || failed) return cacheLines(render);
         return finishedComponent(context.state, expanded ? "call:open" : "call:closed",
-          [theme.colors, scope, argsPreview, readRange, outcome, padding, command, elapsedMs, limit, argumentsText, context.isError,
+          [theme.colors, scope, argsPreview, readRange, outcome, searchScope, padding, command, elapsedMs, limit, argumentsText, context.isError,
             shellSummary, stats?.added, stats?.removed, stats?.modified], render);
       },
       renderResult(result, { expanded, isPartial }, theme, context) {
@@ -1283,16 +1319,15 @@ export default function compactTools(pi: ExtensionAPI) {
           const output = !isPartial && (expanded || context.isError) ? content.map(block =>
             block.type === "text" ? (expanded ? shellLog(block.text) : clean(block.text))
               : block.type === "image" ? `[image: ${clean(block.mimeType)}]` : `[${clean(block.type)}]`).join("\n") : "";
-          const render = (width: number) => {
+          const render = (available: number) => {
+            const width = compactToolWidth(available);
             const elapsed = isPartial && interactive && active && typeof startedAt === "number" ? Math.max(0, Date.now() - startedAt) : undefined;
             const live = elapsed !== undefined && elapsed >= livePreviewDelayMs;
-            const eligible = expanded || live ? calls : calls.filter(codemodeProblem);
-            const shown = expanded ? eligible : shownCodemodeCalls(eligible, live);
+            const eligible = expanded || live ? calls : calls.filter(call =>
+              codemodeProblem(call) || (!isPartial && call.name === "bash" && call.status === "ok"));
+            const shown = expanded ? eligible : shownCodemodeCalls(eligible);
             const step = elapsed === undefined ? undefined : Math.floor(elapsed / pulseInterval);
             const lines = shown.flatMap(call => codemodeCallLines(call, theme, padding, width, expanded, step, inputs.get(call)));
-            if (shown.length < eligible.length) {
-              lines.push(truncateToWidth(padding + " " + quietMetadata(theme, `… ${eligible.length - shown.length} more calls`), width));
-            }
             const section = (label: string, text: string) => {
               if (lines.length) lines.push("");
               lines.push(truncateToWidth(padding + " " + quietMetadata(theme, label, true), width), ...indentedLines(text, padding + " ", width));
@@ -1303,6 +1338,10 @@ export default function compactTools(pi: ExtensionAPI) {
                 + (output.includes("\x1b[") ? "\x1b[0m" : "");
               if (expanded) section("Output", log);
               else lines.push(...indentedLines(log, padding, width));
+            }
+            const hidden = calls.length - shown.length;
+            if (hidden && (!isPartial || live || shown.length > 0)) {
+              lines.push(truncateToWidth(padding + " " + quietMetadata(theme, `… ${hidden} more ${hidden === 1 ? "call" : "calls"}`), width));
             }
             return expandedRows(lines, expanded, width, theme);
           };
@@ -1371,7 +1410,8 @@ export default function compactTools(pi: ExtensionAPI) {
             const text = clean(typeof record?.output === "string" ? record.output : output.split("\n\n[Showing ")[0]);
             const count = text.trimEnd() ? text.trimEnd().split("\n").length : 0;
             const limited = Boolean((details && "truncation" in details) || record?.truncated);
-            context.state.outcome = `${clean(search.scope)} · ${count} ${search.noun}${count === 1 ? "" : "s"}${limited ? " (shown)" : ""}`;
+            context.state.shellSearchScope = clean(search.scope);
+            context.state.outcome = `${count} ${search.noun}${count === 1 ? "" : "s"}${limited ? " (shown)" : ""}`;
           } else {
             const matches = friendlyMcp && searchMcp ? matchesFor(output, result.structuredContent) : undefined;
             const page = service ? serviceItems(toolName, result) : undefined;

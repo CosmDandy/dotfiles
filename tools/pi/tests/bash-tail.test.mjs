@@ -45,7 +45,7 @@ for (const [label, unit] of [["ASCII", "a".repeat(19)], ["Cyrillic", "я".repeat
   function tail(width) { return c.render(width).map(plain).filter(Boolean).slice(1); }
   function expected(width) {
     const rows = wrapTextWithAnsi(result.content[0].text, width - 2);
-    return rows.length > 5 ? [`… ${rows.length - 4} earlier lines`, ...rows.slice(-4)] : rows;
+    return rows.length > 5 ? [...rows.slice(-4), `… ${rows.length - 4} earlier lines`] : rows;
   }
   const check = width => assert.deepEqual(tail(width), expected(width));
   check(80);
