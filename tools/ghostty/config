@@ -58,6 +58,8 @@ quick-terminal-position = top
 keybind = global:alt+f5=toggle_quick_terminal
 
 font-family = "JetBrainsMono Nerd Font"
+# At 19×40 px, Braille dot spacing stays even across row boundaries.
+adjust-cell-height = -2
 
 minimum-contrast = 1.1
 alpha-blending = linear-corrected
