@@ -145,6 +145,7 @@
                     patches = (args.patches or [ ]) ++ [
                       ../../tools/pi/patches/vim-transcript.patch
                       ../../tools/pi/patches/pi-runtime-policy.patch
+                      ../../tools/pi/patches/codex-ws-only.patch
                     ];
                   }
                 );

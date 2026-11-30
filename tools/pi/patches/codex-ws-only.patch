@@ -1,0 +1,81 @@
+diff --git a/packages/ai/src/api/openai-codex-responses.ts b/packages/ai/src/api/openai-codex-responses.ts
+--- a/packages/ai/src/api/openai-codex-responses.ts
++++ b/packages/ai/src/api/openai-codex-responses.ts
+@@ -311,8 +311,13 @@
+ 			const httpTimeoutMs = normalizeTimeoutMs(options?.timeoutMs);
+ 			const websocketConnectTimeoutMs = normalizeTimeoutMs(options?.websocketConnectTimeoutMs);
+ 			const transport = options?.transport || "auto";
++			const supportsSse = model.compat?.supportsCodexSse !== false;
++			if (!supportsSse && transport === "sse") {
++				throw new Error("This Codex endpoint does not support SSE; use WebSocket transport.");
++			}
+ 			let startEmitted = false;
+-			const websocketDisabledForSession = transport !== "sse" && isWebSocketSseFallbackActive(cacheSessionId);
++			const websocketDisabledForSession =
++				supportsSse && transport !== "sse" && isWebSocketSseFallbackActive(cacheSessionId);
+ 			if (websocketDisabledForSession) {
+ 				recordWebSocketSseFallback(cacheSessionId);
+ 			}
+@@ -376,14 +381,14 @@
+ 							output,
+ 							createAssistantMessageDiagnostic("provider_transport_failure", error, {
+ 								configuredTransport: transport,
+-								...(websocketStarted ? {} : { fallbackTransport: "sse" }),
++								...(!websocketStarted && supportsSse ? { fallbackTransport: "sse" } : {}),
+ 								eventsEmitted: websocketStarted,
+ 								phase: websocketStarted ? "after_message_stream_start" : "before_message_stream_start",
+ 								requestBytes: new TextEncoder().encode(bodyJson).byteLength,
+ 							}),
+ 						);
+-						recordWebSocketFailure(cacheSessionId, error);
+-						if (websocketStarted) {
++						recordWebSocketFailure(cacheSessionId, error, supportsSse);
++						if (websocketStarted || !supportsSse) {
+ 							throw error;
+ 						}
+ 						recordWebSocketSseFallback(cacheSessionId);
+@@ -995,14 +1000,13 @@
+ 	stats.websocketFallbackActive = isWebSocketSseFallbackActive(sessionId);
+ }
+ 
+-function recordWebSocketFailure(sessionId: string | undefined, error: unknown): void {
++function recordWebSocketFailure(sessionId: string | undefined, error: unknown, supportsSse: boolean): void {
+ 	if (!sessionId) return;
+-	websocketSseFallbackSessions.add(sessionId);
+-
++	if (supportsSse) websocketSseFallbackSessions.add(sessionId);
+ 	const stats = getOrCreateWebSocketDebugStats(sessionId);
+ 	stats.websocketFailures++;
+ 	stats.lastWebSocketError = formatThrownValue(error);
+-	stats.websocketFallbackActive = true;
++	stats.websocketFallbackActive = supportsSse;
+ }
+ 
+ type WebSocketConstructor = new (
+diff --git a/packages/ai/src/api/openai-responses.ts b/packages/ai/src/api/openai-responses.ts
+--- a/packages/ai/src/api/openai-responses.ts
++++ b/packages/ai/src/api/openai-responses.ts
+@@ -96,6 +96,7 @@
+ 		supportsToolSearch: model.compat?.supportsToolSearch ?? false,
+ 		supportsExplicitPromptCacheMode: model.compat?.supportsExplicitPromptCacheMode ?? false,
+ 		supportsMaxOutputTokens: model.compat?.supportsMaxOutputTokens ?? true,
++		supportsCodexSse: model.compat?.supportsCodexSse ?? true,
+ 		supportsMidConvoEffort: model.compat?.supportsMidConvoEffort ?? false,
+ 	};
+ }
+diff --git a/packages/ai/src/providers/compat-schema.ts b/packages/ai/src/providers/compat-schema.ts
+--- a/packages/ai/src/providers/compat-schema.ts
++++ b/packages/ai/src/providers/compat-schema.ts
+@@ -433,6 +433,12 @@
+ 	supportsMaxOutputTokens: opt(
+ 		bool({
+ 			description: "Whether the provider accepts max_output_tokens. Some Codex-protocol gateways reject it.",
++			default: true,
++		}),
++	),
++	supportsCodexSse: opt(
++		bool({
++			description: "Whether the Codex endpoint supports HTTP/SSE. Set to false for a WebSocket-only relay.",
+ 			default: true,
+ 		}),
+ 	),
