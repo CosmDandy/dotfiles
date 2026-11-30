@@ -14,7 +14,7 @@
     "adaptTextToColor": true,
     "pageFrame": 9,
     "pageFrameZeroInFullScreen": false,
-    "pageFrameZeroWhenTabsHidden": false,
+    "pageFrameZeroWhenTabsHidden": true,
     "tabCornerRadius": null,
     "tabLayout": "sidebar",
     "autoHideTabs": false,
