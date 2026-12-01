@@ -157,7 +157,7 @@ test('fullscreen drag copies text across display wraps without copying margins',
     drag(point('let value'), point('keep indentation', true), 'let value = "' + longWord + '";\n    keep indentation');
 
     term.columns = 28;
-    const code = ['from here', token, '    ' + token, 'last'].join('\n');
+    const code = ['from here', longWord, '    ' + longWord, 'last'].join('\n');
     show(new UserMessageComponent([fence + 'text', code, fence].join('\n')));
     drag(point('from here'), point('last', true), code);
     const custom = 'One two three four five six seven eight nine ten eleven twelve.';
