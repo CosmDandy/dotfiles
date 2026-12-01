@@ -234,7 +234,7 @@ run = 'move-node-to-workspace 5'
 
 # 6
 [[on-window-detected]]
-if.app-id = 'com.openai.chat'
+if.app-id = 'com.openai.codex'
 run = 'move-node-to-workspace 6'
 [[on-window-detected]]
 if.app-id = 'com.anthropic.claudefordesktop'

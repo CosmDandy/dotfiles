@@ -154,6 +154,8 @@ in
       # (2026-09-11), on install and on uninstall alike.
       "tailscale-app"
       "amneziavpn"
+      # "transmission"
+      # "iina"
       "yandextelemost"
       "horos"
     ];
