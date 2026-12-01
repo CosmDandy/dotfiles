@@ -53,11 +53,19 @@ test('names a new session once in the background, using only the first prompt te
   assert.equal(context.tools, undefined);
   assert.match(context.systemPrompt, /English session title/);
   assert.match(context.systemPrompt, /lowercase, at most 4 words/);
-  assert.match(context.systemPrompt, /Start with a specific action verb/);
-  assert.match(context.systemPrompt, /precise technical terms over generic filler/);
+  assert.match(context.systemPrompt, /Aim for two or three words/);
+  assert.match(context.systemPrompt, /One word is fine/);
+  assert.match(context.systemPrompt, /short, familiar words/);
   assert.match(context.systemPrompt, /do not assume it was completed/);
   await session.finish();
   assert.equal(session.name(), 'verify build');
+});
+
+test('accepts a one-word generated title without padding', async () => {
+  const session = await fixture();
+  session.settle();
+  await session.finish('stop', '  Karabiner  ');
+  assert.equal(session.name(), 'karabiner');
 });
 
 test('caps generated names at four lowercase words', async () => {
@@ -73,8 +81,9 @@ test('renames an existing session on request using the same title rules', async 
   assert.equal(tool?.label, 'Rename Session');
   assert.match(tool.description, /only when the user explicitly asks/);
   assert.match(tool.description, /lowercase, at most 4 words/);
-  assert.match(tool.description, /Start with a specific action verb/);
-  assert.match(tool.description, /precise technical terms over generic filler/);
+  assert.match(tool.description, /Aim for two or three words/);
+  assert.match(tool.description, /One word is fine/);
+  assert.match(tool.description, /short, familiar words/);
   assert.match(tool.description, /past tense for completed work/);
   await assert.rejects(tool.execute('rename', { title: ' \t\n\x1b[31m ' }), /non-empty session title/);
   await assert.rejects(tool.execute('rename', { title: 'Cancelled rename' }, AbortSignal.abort()), { name: 'AbortError' });
