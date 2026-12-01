@@ -362,13 +362,14 @@ export default async function (pi: ExtensionAPI) {
     showMode(ctx);
   }
 
-  pi.registerShortcut("shift+tab", {
-    description: "Switch between Explore and Execute",
-    handler: async ctx => {
-      if (mode === "foreman") ctx.ui.notify("Use /foreman to return to Execute.", "info");
-      else await switchMode(mode === "execute" ? "explore" : "execute", ctx);
-    },
-  });
+  async function toggleWorkMode(ctx: ExtensionContext) {
+    if (mode === "foreman") ctx.ui.notify("Use /foreman to return to Execute.", "info");
+    else await switchMode(mode === "execute" ? "explore" : "execute", ctx);
+  }
+
+  const workMode = { description: "Switch between Explore and Execute", handler: toggleWorkMode };
+  pi.registerShortcut("shift+tab", workMode);
+  pi.registerCommand("work-mode", { description: workMode.description, handler: (_args, ctx) => toggleWorkMode(ctx) });
   pi.registerCommand("foreman", {
     description: "Toggle Foreman mode with one background implementation worker",
     handler: async (_args, ctx) => switchMode(mode === "foreman" ? "execute" : "foreman", ctx),
@@ -386,10 +387,9 @@ export default async function (pi: ExtensionAPI) {
     handler: async (_args, ctx) => selectProfile(ctx),
   });
 
-  pi.registerShortcut("alt+g", {
-    description: "Toggle Agents",
-    handler: toggleAgents,
-  });
+  const agentsMode = { description: "Toggle Agents", handler: toggleAgents };
+  pi.registerShortcut("alt+g", agentsMode);
+  pi.registerCommand("toggle-agents", { description: agentsMode.description, handler: (_args, ctx) => toggleAgents(ctx) });
 
   pi.on("session_start", (_event, ctx) => {
     const saved = ctx.sessionManager.getEntries().findLast(entry => entry.type === "custom" && entry.customType === foremanEntry);

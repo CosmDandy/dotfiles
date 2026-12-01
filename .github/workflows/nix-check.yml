@@ -122,7 +122,7 @@ jobs:
             node ../../tools/pi/tests/bash-tail.test.mjs
           PI_TEST_BIN="$pi_store/bin/pi" \
             nix shell --inputs-from . nixpkgs#nodejs_24 nixpkgs#tmux --command \
-            node --test ../../tools/pi/tests/vim-transcript.test.mjs
+            node --test ../../tools/pi/tests/{vim-transcript,which-key}.test.mjs
           PI_TEST_SUBAGENTS="$subagents_store/lib/node_modules" PI_TEST_BIN="$pi_store/bin/pi" \
             PI_TEST_MODULES="$pi_store/lib/pi/node_modules" \
             nix shell --inputs-from . nixpkgs#nodejs_22 --command node --test \

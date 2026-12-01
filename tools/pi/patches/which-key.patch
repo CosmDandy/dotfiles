@@ -1,0 +1,281 @@
+diff --git a/packages/coding-agent/src/core/keybindings.ts b/packages/coding-agent/src/core/keybindings.ts
+index 4d0970b..1f7edf3 100644
+--- a/packages/coding-agent/src/core/keybindings.ts
++++ b/packages/coding-agent/src/core/keybindings.ts
+@@ -77,6 +77,7 @@ const APP_KEYBINDINGS = {
+ 		defaultKeys: windowsKeybindings ? ["alt+v", "ctrl+v"] : "ctrl+v",
+ 		description: "Paste files on macOS, images, or text from clipboard",
+ 	},
++	"app.whichKey.open": { defaultKeys: "ctrl+space", description: "Open the which-key menu" },
+ 	"app.session.new": { defaultKeys: [], description: "Start a new session" },
+ 	"app.session.tree": { defaultKeys: [], description: "Open session tree" },
+ 	"app.session.fork": { defaultKeys: [], description: "Fork current session" },
+diff --git a/packages/coding-agent/src/modes/interactive/interactive-mode.ts b/packages/coding-agent/src/modes/interactive/interactive-mode.ts
+index 53212fd..0a7593a 100644
+--- a/packages/coding-agent/src/modes/interactive/interactive-mode.ts
++++ b/packages/coding-agent/src/modes/interactive/interactive-mode.ts
+@@ -147,6 +147,7 @@ import { reportBug } from "./bug-report.ts";
+ import { createChatViewport } from "./chat-viewport.ts";
+ import { paintVimFrame } from "./vim-dock.ts";
+ import { VimTranscript } from "./vim-transcript.ts";
++import { WhichKey, type WhichKeyAction } from "./which-key.ts";
+ import { ArminComponent } from "./components/armin.ts";
+ import { AssistantMessageComponent } from "./components/assistant-message.ts";
+ import { BashExecutionComponent } from "./components/bash-execution.ts";
+@@ -562,6 +563,10 @@ export class InteractiveMode {
+ 	private mainScreenRenderState: TuiMainScreenRenderState | undefined;
+ 	private loadedResourcesContainer: Container;
+ 	private chatContainer: VimTranscript;
++	private readonly whichKey = new WhichKey(
++		(action) => !("command" in action) || this.session.extensionRunner.getCommand(action.command) !== undefined,
++		(action) => void this.runWhichKeyAction(action),
++	);
+ 	private documentContainer: Container;
+ 	private transcriptScrollView: TuiLayouts.ScrollView | undefined;
+ 	private fullscreenLayoutRoot: Component | undefined;
+@@ -1027,7 +1032,14 @@ export class InteractiveMode {
+ 
+ 	private mountInteractiveTui(tui: TuiMainScreen | TuiAltScreen, components: readonly Component[]): void {
+ 		for (const component of components) tui.addChild(component);
+-		tui.addInputListener((data) => this.handleInterruptKey(tui, data));
++		tui.addInputListener((data) => {
++			const interrupt = this.handleInterruptKey(tui, data);
++			if (interrupt) {
++				this.whichKey.close();
++				return interrupt;
++			}
++			return this.handleWhichKey(tui, data);
++		});
+ 		if (tui instanceof TuiAltScreen) {
+ 			tui.decorateFrame = (screen, layout) => {
+ 				const mode = this.chatContainer.mode;
+@@ -1043,6 +1055,7 @@ export class InteractiveMode {
+ 	}
+ 
+ 	private stopInteractiveTui(fullscreenExitOutput: FullscreenExitOutput): void {
++		this.whichKey.close();
+ 		if (this.renderer.mode === "fullscreen" && fullscreenExitOutput === "transcript") {
+ 			while (this.renderer.hasOverlayEntries) this.renderer.hideOverlay();
+ 			this.switchTuiMode("regular", false, false);
+@@ -1054,6 +1067,7 @@ export class InteractiveMode {
+ 	private switchTuiMode(mode: TuiMode, restoreProgress = true, startRenderer = true): boolean {
+ 		const previousUi = this.renderer;
+ 		if (mode === previousUi.mode) return true;
++		this.whichKey.close();
+ 		if (previousUi.hasOverlayEntries) return false;
+ 
+ 		if (this.chatContainer.focused) this.chatContainer.leave();
+@@ -2694,6 +2708,7 @@ export class InteractiveMode {
+ 	}
+ 
+ 	private resetExtensionUI(): void {
++		this.whichKey.close();
+ 		if (this.extensionDialogs.length > 0) {
+ 			for (const dialog of this.extensionDialogs) {
+ 				dialog.component.dispose?.();
+@@ -2735,6 +2750,7 @@ export class InteractiveMode {
+ 	private renderWidgets(): void {
+ 		if (!this.widgetContainerAbove || !this.widgetContainerBelow) return;
+ 		this.renderWidgetContainer(this.widgetContainerAbove, this.extensionWidgetsAbove, true, true);
++		this.widgetContainerAbove.addChild(this.whichKey);
+ 		this.renderWidgetContainer(this.widgetContainerBelow, this.extensionWidgetsBelow, false, false);
+ 		this.ui.requestRender();
+ 	}
+@@ -4573,6 +4589,45 @@ export class InteractiveMode {
+ 		this.ui.requestRender();
+ 	}
+ 
++	private handleWhichKey(tui: TuiMainScreen | TuiAltScreen, data: string): { consume: true } | undefined {
++		if (TuiLayouts.isKeyRelease(data)) return;
++		if (
++			this.keybindings.matches(data, "app.clipboard.pasteImage") ||
++			(!matchesKey(data, "escape") && this.keybindings.matches(data, "app.interrupt"))
++		) {
++			this.whichKey.close();
++			return;
++		}
++		if (this.whichKey.handleKey(tui, data)) return { consume: true };
++		if (tui.hasOverlayEntries) return;
++		const focused = tui.getFocusedComponent();
++		if (focused === this.chatContainer && this.chatContainer.mode === "NORMAL" && matchesKey(data, "space")) {
++			this.whichKey.open(tui, focused, "Space");
++			return { consume: true };
++		}
++		if (
++			focused === this.editor && !this.editor.capturesViewportInput &&
++			this.keybindings.matches(data, "app.whichKey.open")
++		) {
++			this.whichKey.open(tui, focused, this.getAppKeyDisplay("app.whichKey.open"));
++			return { consume: true };
++		}
++	}
++
++	private async runWhichKeyAction(action: WhichKeyAction): Promise<void> {
++		if (action.leaveTranscript && this.chatContainer.focused) this.chatContainer.leave();
++		try {
++			if ("binding" in action) {
++				await this.defaultEditor.actionHandlers.get(action.binding)?.();
++			} else {
++				const runner = this.session.extensionRunner;
++				await runner.getCommand(action.command)?.handler("", runner.createCommandContext());
++			}
++		} catch (error) {
++			this.showError(error instanceof Error ? error.message : String(error));
++		}
++	}
++
+ 	private handleInterruptKey(tui: TuiMainScreen | TuiAltScreen, data: string): { consume: true } | undefined {
+ 		if (TuiLayouts.isKeyRelease(data)) return;
+ 		if (!matchesKey(data, "ctrl+c")) {
+@@ -7192,6 +7247,7 @@ export class InteractiveMode {
+ 		const cycleThinkingLevel = this.getAppKeyDisplay("app.thinking.cycle");
+ 		const cycleModelForward = this.getAppKeyDisplay("app.model.cycleForward");
+ 		const selectModel = this.getAppKeyDisplay("app.model.select");
++		const whichKey = this.getAppKeyDisplay("app.whichKey.open");
+ 		const expandTools = this.getAppKeyDisplay("app.tools.expand");
+ 		const toggleUserMessage = this.getAppKeyDisplay("app.message.toggleFold");
+ 		const toggleThinking = this.getAppKeyDisplay("app.thinking.toggle");
+@@ -7239,6 +7295,7 @@ export class InteractiveMode {
+ | \`${cycleThinkingLevel}\` | Cycle thinking level |
+ | \`${cycleModelForward}\` / \`${cycleModelBackward}\` | Cycle models |
+ | \`${selectModel}\` | Open model selector |
++| \`${whichKey}\` / \`Space\` (Vim NORMAL) | Open which-key |
+ | \`${expandTools}\` | Toggle tool output expansion |
+ | \`${toggleUserMessage}\` | Toggle the latest long user message |
+ | \`${toggleThinking}\` | Toggle thinking block visibility |
+diff --git a/packages/coding-agent/src/modes/interactive/which-key.ts b/packages/coding-agent/src/modes/interactive/which-key.ts
+new file mode 100644
+index 0000000..58124d7
+--- /dev/null
++++ b/packages/coding-agent/src/modes/interactive/which-key.ts
+@@ -0,0 +1,130 @@
++import {
++	type Component,
++	isKeyRelease,
++	type KeyId,
++	matchesKey,
++	truncateToWidth,
++	type TuiAltScreen,
++	type TuiMainScreen,
++} from "@earendil-works/pi-tui";
++import type { AppKeybinding } from "../../core/keybindings.ts";
++import { theme } from "./theme/theme.ts";
++
++type Screen = TuiMainScreen | TuiAltScreen;
++type Choice = { key: KeyId; label: string };
++export type WhichKeyAction = Choice &
++	({ binding: AppKeybinding } | { command: string }) & { leaveTranscript?: boolean };
++type Group = Choice & { actions: readonly WhichKeyAction[] };
++
++const groups: readonly Group[] = [
++	{
++		key: "s", label: "Session", actions: [
++			{ key: "r", label: "Resume session", binding: "app.session.resume", leaveTranscript: true },
++			{ key: "t", label: "Open session tree", binding: "app.session.tree", leaveTranscript: true },
++			{ key: "n", label: "New session", binding: "app.session.new", leaveTranscript: true },
++		],
++	},
++	{
++		key: "m", label: "Model", actions: [
++			{ key: "m", label: "Select model", binding: "app.model.select", leaveTranscript: true },
++			{ key: "t", label: "Cycle thinking level", binding: "app.thinking.cycle" },
++		],
++	},
++	{
++		key: "w", label: "Work", actions: [
++			{ key: "e", label: "Toggle Explore / Execute", command: "work-mode" },
++			{ key: "p", label: "Select Execute profile", command: "execute", leaveTranscript: true },
++			{ key: "a", label: "Toggle Agents", command: "toggle-agents" },
++			{ key: "f", label: "Toggle Foreman", command: "foreman" },
++		],
++	},
++	{
++		key: "v", label: "View", actions: [
++			{ key: "o", label: "Toggle tool output", binding: "app.tools.expand", leaveTranscript: true },
++			{ key: "t", label: "Toggle thinking blocks", binding: "app.thinking.toggle" },
++			{ key: "p", label: "Toggle latest long prompt", binding: "app.message.toggleFold" },
++		],
++	},
++];
++
++export class WhichKey implements Component {
++	private pending?: { tui: Screen; source: Component; leader: string; groups: readonly Group[]; group?: Group };
++	private timer?: ReturnType<typeof setTimeout>;
++	private hintVisible = false;
++
++	private readonly available: (action: WhichKeyAction) => boolean;
++	private readonly run: (action: WhichKeyAction) => void;
++
++	constructor(available: (action: WhichKeyAction) => boolean, run: (action: WhichKeyAction) => void) {
++		this.available = available;
++		this.run = run;
++	}
++
++	open(tui: Screen, source: Component, leader: string): void {
++		this.pending = {
++			tui, source, leader,
++			groups: groups.map((group) => ({ ...group, actions: group.actions.filter(this.available) }))
++				.filter((group) => group.actions.length > 0),
++		};
++		this.scheduleHint();
++	}
++
++	close(): void {
++		clearTimeout(this.timer);
++		if (this.hintVisible) this.pending?.tui.requestRender();
++		this.pending = undefined;
++		this.hintVisible = false;
++	}
++
++	handleKey(tui: Screen, data: string): boolean {
++		const pending = this.pending;
++		if (!pending || isKeyRelease(data)) return false;
++		if (pending.tui !== tui || !this.hasInput(pending) || data.startsWith("\x1b[200~")) {
++			this.close();
++			return false;
++		}
++		if (!pending.group) {
++			const group = pending.groups.find(({ key }) => matchesKey(data, key));
++			if (group) {
++				pending.group = group;
++				if (this.hintVisible) tui.requestRender();
++				else this.scheduleHint();
++				return true;
++			}
++		}
++		const action = pending.group?.actions.find(({ key }) => matchesKey(data, key));
++		this.close();
++		if (action) this.run(action);
++		return true;
++	}
++
++	private hasInput({ tui, source }: { tui: Screen; source: Component }): boolean {
++		return tui.getFocusedComponent() === source && !tui.hasOverlayEntries;
++	}
++
++	private scheduleHint(): void {
++		clearTimeout(this.timer);
++		this.timer = setTimeout(() => {
++			const pending = this.pending;
++			if (!pending || !this.hasInput(pending)) return this.close();
++			this.hintVisible = true;
++			pending.tui.requestRender();
++		}, 300);
++	}
++
++	render(width: number): string[] {
++		const pending = this.pending;
++		if (!this.hintVisible || !pending || !this.hasInput(pending)) return [];
++		const { group, leader } = pending;
++		const prefix = group ? `${leader} ${group.key} · ${group.label}` : leader;
++		const lines = [
++			theme.bold(theme.fg("accent", `Which-key · ${prefix}`)),
++			...(group?.actions ?? pending.groups).map(({ key, label }) =>
++				`${theme.fg("accent", key)}  ${label}${group ? "" : " ›"}`),
++			theme.fg("dim", "Esc  Cancel"),
++		];
++		return lines.map((line) => theme.bg("customMessageBg", truncateToWidth(` ${line} `, Math.min(34, width), "", true)));
++	}
++
++	invalidate(): void {}
++}
