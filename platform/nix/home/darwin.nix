@@ -110,12 +110,21 @@ in
       run mkdir -p "$HOME/.ssh/sockets"
     '';
 
-    # NOTE: the Graphite layout is COPIED, not symlinked — Text Input Sources
-    # does not accept symlinked bundles, and a /nix/store target is not owned by
-    # the user either. Not cosmetic: bt-layout.conf references that input
-    # source, and without the installed bundle the daemon cannot call
-    # TISEnableInputSource, so switching on keyboard connect stops working. The
-    # source lives in the assets submodule, which may be absent.
+    # Karabiner updates its config by replacing the file, so deploy a real copy.
+    karabinerConfig = after ''
+      karabinerDir="$HOME/.config/karabiner"
+      karabinerSrc="${dotfiles}/tools/karabiner/karabiner.json"
+      karabinerDst="$karabinerDir/karabiner.json"
+      if ! /usr/bin/cmp -s "$karabinerSrc" "$karabinerDst"; then
+        run mkdir -p -m 700 "$karabinerDir"
+        if [ -f "$karabinerDst" ] && [ ! -e "$karabinerDst.before-dotfiles" ]; then
+          run cp -p "$karabinerDst" "$karabinerDst.before-dotfiles"
+        fi
+        run /usr/bin/install -S -m 600 "$karabinerSrc" "$karabinerDst"
+      fi
+    '';
+
+    # Text Input Sources rejects symlinked bundles; the assets submodule may be absent.
     installKeyboardLayout = beforeReport ''
       SRC="${dotfiles}/assets/keymap/Graphite.bundle"
       DEST="$HOME/Library/Keyboard Layouts/Graphite.bundle"

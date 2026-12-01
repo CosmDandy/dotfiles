@@ -37,6 +37,12 @@ cd ~/.dotfiles
 MCP) на macOS управляется home-manager внутри `darwin-rebuild switch` — те же
 модули `platform/nix/home/`, что и на Linux. Повторное применение: `upd install`.
 
+Раскладки: один раз добавь `ABC`, системную `Russian` и `Russian` из Graphite в
+**System Settings → Keyboard → Text Input → Edit**. Home Manager устанавливает
+бандл Graphite и [профиль Karabiner](tools/karabiner/karabiner.json).
+`Ctrl+Option+Space` переключает `ABC ↔ Graphite` на Cosm Corne, одиночный `Fn` —
+`ABC ↔ Russian` на MacBook. Само подключение раскладку не меняет.
+
 ### Обновление и установка
 
 Единый `upd` (`tools/update/upd`) определяет macOS, NixOS или Linux с Home Manager:

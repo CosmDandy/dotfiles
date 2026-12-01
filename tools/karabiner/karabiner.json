@@ -1,0 +1,68 @@
+{
+  "profiles": [
+    {
+      "name": "Default profile",
+      "selected": true,
+      "devices": [
+        {
+          "identifiers": {
+            "is_keyboard": true,
+            "is_pointing_device": true,
+            "product_id": 24926,
+            "vendor_id": 7504
+          },
+          "ignore": false,
+          "disable_built_in_keyboard_if_exists": true
+        }
+      ],
+      "virtual_hid_keyboard": { "keyboard_type_v2": "iso" },
+      "complex_modifications": {
+        "rules": [
+          {
+            "description": "Corne: Control-Option-Space toggles ABC and Graphite; MacBook: Fn tap toggles ABC and Russian",
+            "manipulators": [
+              {
+                "type": "basic",
+                "from": { "key_code": "spacebar", "modifiers": { "mandatory": ["control", "option"] } },
+                "conditions": [
+                  { "type": "device_if", "identifiers": [{ "vendor_id": 7504, "product_id": 24926, "is_keyboard": true }] },
+                  { "type": "input_source_if", "input_sources": [{ "input_source_id": "^org[.]sil[.]ukelele[.]keyboardlayout[.]graphitenew[.]russian$" }] }
+                ],
+                "to": [{ "select_input_source": { "input_source_id": "^com[.]apple[.]keylayout[.]ABC$" } }]
+              },
+              {
+                "type": "basic",
+                "from": { "key_code": "spacebar", "modifiers": { "mandatory": ["control", "option"] } },
+                "conditions": [
+                  { "type": "device_if", "identifiers": [{ "vendor_id": 7504, "product_id": 24926, "is_keyboard": true }] },
+                  { "type": "input_source_unless", "input_sources": [{ "input_source_id": "^org[.]sil[.]ukelele[.]keyboardlayout[.]graphitenew[.]russian$" }] }
+                ],
+                "to": [{ "select_input_source": { "input_source_id": "^org[.]sil[.]ukelele[.]keyboardlayout[.]graphitenew[.]russian$" } }]
+              },
+              {
+                "type": "basic",
+                "from": { "apple_vendor_top_case_key_code": "keyboard_fn" },
+                "conditions": [
+                  { "type": "device_if", "identifiers": [{ "is_built_in_keyboard": true }] },
+                  { "type": "input_source_if", "input_sources": [{ "input_source_id": "^com[.]apple[.]keylayout[.]Russian$" }] }
+                ],
+                "to": [{ "apple_vendor_top_case_key_code": "keyboard_fn", "lazy": true }],
+                "to_if_alone": [{ "select_input_source": { "input_source_id": "^com[.]apple[.]keylayout[.]ABC$" } }]
+              },
+              {
+                "type": "basic",
+                "from": { "apple_vendor_top_case_key_code": "keyboard_fn" },
+                "conditions": [
+                  { "type": "device_if", "identifiers": [{ "is_built_in_keyboard": true }] },
+                  { "type": "input_source_unless", "input_sources": [{ "input_source_id": "^com[.]apple[.]keylayout[.]Russian$" }] }
+                ],
+                "to": [{ "apple_vendor_top_case_key_code": "keyboard_fn", "lazy": true }],
+                "to_if_alone": [{ "select_input_source": { "input_source_id": "^com[.]apple[.]keylayout[.]Russian$" } }]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

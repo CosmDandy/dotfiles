@@ -416,25 +416,6 @@ in
       StandardErrorPath = "/Users/${config.system.primaryUser}/Library/Logs/ssh-sign-key.log";
     };
 
-    # Layout switcher for the BT keyboard; the binary is built by
-    # platform/macos/install-bt-layout.sh.
-    # NOTE: deliberately NOT a store path. Its TCC permissions (Bluetooth,
-    # Accessibility) are bound to the binary's path, so a store path would ask
-    # for both again on every rebuild.
-    bt-layout-switch.serviceConfig = {
-      ProgramArguments = [
-        "/Users/${config.system.primaryUser}/.dotfiles/automation/launchd/scripts/bt-layout-switch.app/Contents/MacOS/bt-layout-switch"
-      ];
-      EnvironmentVariables = {
-        PATH = "/run/current-system/sw/bin:/usr/local/bin:/usr/bin:/bin";
-        BT_LAYOUT_CONF = "/Users/${config.system.primaryUser}/.dotfiles/automation/launchd/config/bt-layout.conf";
-      };
-      RunAtLoad = true;
-      KeepAlive = true;
-      StandardOutPath = "/Users/${config.system.primaryUser}/Library/Logs/bt-layout-switch.log";
-      StandardErrorPath = "/Users/${config.system.primaryUser}/Library/Logs/bt-layout-switch.log";
-    };
-
     # Call summaries from anarlog through `claude -p`. Polled every 15 min
     # instead of watching files — there is no way to know when anarlog finishes
     # writing the transcript, and the delay does not matter.
