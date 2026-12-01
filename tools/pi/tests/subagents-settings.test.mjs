@@ -52,3 +52,36 @@ test("upgrades the old managed agent tool lists, preserving other settings", t =
   install();
   assert.equal(statSync(path).ino, inode, "an unchanged file should not be replaced");
 });
+
+test("adds Astra pins for the DevPod provider without changing local model choices", t => {
+  const directory = mkdtempSync(join(tmpdir(), "pi-subagents-devpod-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const path = join(directory, "settings.json");
+  const local = {
+    defaultProvider: "devpod-ws",
+    subagents: {
+      defaultModel: "devpod-ws/gpt-6.2-sol:medium",
+      modelScope: { enforce: true, strict: true, allow: ["devpod-ws/gpt-6.2-sol", "devpod-ws/gpt-6.2-astra"] },
+      agentOverridesByProvider: {
+        "devpod-ws": { skeptic: { model: "devpod-ws/gpt-6.2-sol:high" } },
+      },
+    },
+  };
+  writeFileSync(path, JSON.stringify(local));
+  const result = spawnSync("bash", [script, defaultsPath, path], { encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+  const updated = JSON.parse(readFileSync(path));
+  assert.equal(updated.defaultProvider, local.defaultProvider);
+  assert.equal(updated.subagents.defaultModel, local.subagents.defaultModel);
+  assert.deepEqual(updated.subagents.modelScope, local.subagents.modelScope);
+  assert.deepEqual(updated.subagents.agentOverridesByProvider, {
+    "devpod-ws": {
+      "code-reviewer": { model: "devpod-ws/gpt-6.2-astra:xhigh" },
+      "compliance-audit": { model: "devpod-ws/gpt-6.2-astra:xhigh" },
+      "devils-advocate": { model: "devpod-ws/gpt-6.2-astra:xhigh" },
+      "performance-audit": { model: "devpod-ws/gpt-6.2-astra:xhigh" },
+      skeptic: { model: "devpod-ws/gpt-6.2-sol:high" },
+      "ux-audit": { model: "devpod-ws/gpt-6.2-astra:xhigh" },
+    },
+  });
+});

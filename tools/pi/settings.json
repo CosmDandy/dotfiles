@@ -33,6 +33,16 @@
       "codex-exec-writer": { "disabled": true },
       "cursor-agent": { "disabled": true },
       "cursor-agent-writer": { "disabled": true }
+    },
+    "agentOverridesByProvider": {
+      "devpod-ws": {
+        "code-reviewer": { "model": "devpod-ws/gpt-6.2-astra:xhigh" },
+        "compliance-audit": { "model": "devpod-ws/gpt-6.2-astra:xhigh" },
+        "devils-advocate": { "model": "devpod-ws/gpt-6.2-astra:xhigh" },
+        "performance-audit": { "model": "devpod-ws/gpt-6.2-astra:xhigh" },
+        "skeptic": { "model": "devpod-ws/gpt-6.2-astra:xhigh" },
+        "ux-audit": { "model": "devpod-ws/gpt-6.2-astra:xhigh" }
+      }
     }
   },
   "defaultTools": ["+codemode"],

@@ -38,6 +38,8 @@ try {
   git("add", "--", "work.txt");
   git("commit", "-qm", "Fixture", "--no-gpg-sign");
   mkdirSync(join(agent, "extensions", "subagent"), { recursive: true });
+  writeFileSync(join(agent, "AGENTS.md"), "GLOBAL_CONTEXT_SENTINEL\n");
+  writeFileSync(join(directory, "AGENTS.md"), "PROJECT_CONTEXT_SENTINEL\n");
   symlinkSync(packageDir, join(agent, "subagent-package"));
   const statusline = process.env.PI_TEST_STATUSLINE ?? join(homedir(), ".pi", "agent", "bin", "solarized-statusline");
   assert.ok(existsSync(statusline), "set PI_TEST_STATUSLINE to the built statusline renderer");
@@ -71,7 +73,7 @@ try {
   };
   writeFileSync(join(agent, "settings.json"), JSON.stringify(fixture));
   writeFileSync(provider, `import { appendFileSync } from "node:fs";
-import { createAssistantMessageEventStream, getCurrentTools } from "@earendil-works/pi-ai";
+import { createAssistantMessageEventStream, getCurrentSystemPrompt, getCurrentTools } from "@earendil-works/pi-ai";
 export default pi => {
   pi.registerProvider("probe", {
     baseUrl: "http://127.0.0.1:1", apiKey: "fake", api: "probe",
@@ -86,8 +88,9 @@ export default pi => {
       const last = messages.at(-1);
       const key = last?.match(/child_[a-z_]+_sentinel/g)?.at(-1) ?? last;
       const text = "DONE " + key;
-      const [id, name, args] = ["child_fresh_sentinel", "child_bg_sentinel", "child_specialist_sentinel"].includes(key)
+      const [id, name, args] = ["child_basic_sentinel", "child_fresh_sentinel", "child_bg_sentinel", "child_specialist_sentinel"].includes(key)
         ? [key, "bash", { command: key === "child_fresh_sentinel" ? "sleep 3; printf '%s%s' pi_shell _ok" : "printf '%s%s' pi_shell _ok" }] : {
+        basic_delegate_probe: ["basic-probe", "subagent", { agent: "basic", task: "child_basic_sentinel", context: "fresh", async: false }],
         parallel_probe: ["parallel-probe", "subagent", { tasks: [
           { agent: "scout", task: "child_batch_one_sentinel" },
           { agent: "reviewer", task: "child_batch_two_sentinel" },
@@ -117,6 +120,7 @@ export default pi => {
       };
       const trace = data => appendFileSync(process.env.PROBE_LOG, JSON.stringify({ key, model: model.id, time: Date.now(), ...data }) + "\\n");
       trace({ phase: "start", reasoning: options?.reasoning, inherited: messages.includes("parent_history_sentinel"),
+        systemPrompt: ["basic_delegate_probe", "child_basic_sentinel"].includes(key) ? getCurrentSystemPrompt(context.messages) : undefined,
         workerContext: messages.some(text => text?.includes("child_foreman_first_sentinel")),
         tools: getCurrentTools(context.messages).map(t => t.name),
         result: id && context.messages.find(m => m.role === "toolResult" && m.toolCallId === id)?.content });
@@ -180,6 +184,22 @@ export default pi => {
   await waitFor(() => frame().includes("Switch to Execute before launching a subagent"), "Explore launch guard");
   send("BTab");
   await waitFor(() => /\bAGENTS\b/.test(frame()) && !frame().includes("EXPLORE"), "return to Execute");
+  prompt("basic_delegate_probe");
+  await waitFor(() => frame().includes("DONE basic_delegate_probe") && /^ subagents · basic 40 tok +\d+ s *$/m.test(frame()), "single basic launch");
+  const basicParent = requests().find(r => r.key === "basic_delegate_probe" && r.phase === "start");
+  assert.match(basicParent.systemPrompt, /Default to one basic agent.*subagent\(\{agent:"basic"/);
+  assert.match(basicParent.systemPrompt, /Choose a specialist instead when its advertised focus materially helps/);
+  assert.match(basicParent.systemPrompt, /<name>basic<\/name>/);
+  assert.match(basicParent.systemPrompt, /<name>skeptic<\/name>/);
+  assert.match(basicParent.systemPrompt, /GLOBAL_CONTEXT_SENTINEL/);
+  assert.match(basicParent.systemPrompt, /PROJECT_CONTEXT_SENTINEL/);
+  const basicChild = requests().find(r => r.key === "child_basic_sentinel" && r.phase === "start");
+  assert.match(basicChild.systemPrompt, /You are a coding assistant running inside pi/);
+  assert.doesNotMatch(basicChild.systemPrompt, /CONTEXT_SENTINEL|<skills>|<advertised_subagents>|<work_mode>/);
+  assert.ok(readFileSync(join(source, "agents", "basic.md"), "utf8").trimEnd().endsWith("\n---"), "basic has no role prompt after its frontmatter");
+  assert.equal(basicChild.inherited, false);
+  assert.equal(basicChild.model, "other");
+  assert.equal(basicChild.reasoning, "medium");
   prompt("/run scout child_fresh_sentinel");
   await waitFor(() => /^ subagents · scout *$/m.test(frame()) && /^ {5}└ shell · sleep 3\s*;/m.test(frame()), "aligned inline slash shell preview");
   await waitFor(() => requests().some(r => r.key === "child_fresh_sentinel" && r.result) && /^ subagents · scout 40 tok +\d+ s *$/m.test(frame()), "fresh run with default virtual model");
@@ -249,7 +269,7 @@ export default pi => {
   prompt("/run scout child_bg_sentinel --bg");
   await waitFor(() => requests().some(r => r.key === "child_bg_sentinel" && r.model === "other" && r.result?.some(item => item.text.trim() === "pi_shell_ok")), "background child Bash result");
   const results = requests();
-  for (const key of ["child_fresh_sentinel", "child_bg_sentinel", "child_specialist_sentinel"]) {
+  for (const key of ["child_basic_sentinel", "child_fresh_sentinel", "child_bg_sentinel", "child_specialist_sentinel"]) {
     const child = results.filter(r => r.key === key && r.phase === "start");
     assert.ok(child.some(r => r.result?.some(item => item.text.trim() === "pi_shell_ok")), `${key} did not run bash`);
     assert.ok(child[0].tools.includes("bash"));
@@ -297,7 +317,7 @@ export default pi => {
   await waitFor(() => !/\bFOREMAN\b/.test(frame().split("\n").slice(-5).join("\n")), "exit Foreman after worker completion");
   prompt("execute_after_foreman");
   await waitFor(() => existsSync(join(directory, "execute-restored")), "Execute write tools are restored");
-  console.log("PASS: linked roles, /agents, Option+G, Execute bash, Explore, model scope, live slash/parallel/background cards, FleetView footer and navigation, reload, and a single resumed Foreman writer");
+  console.log("PASS: basic routing and child prompt, linked roles, /agents, Option+G, Execute bash, Explore, model scope, live slash/parallel/background cards, FleetView footer and navigation, reload, and a single resumed Foreman writer");
 } finally {
   try { tmux("kill-server"); } catch {}
   rmSync(directory, { recursive: true, force: true, maxRetries: 5 });

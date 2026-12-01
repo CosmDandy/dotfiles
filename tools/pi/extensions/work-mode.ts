@@ -29,7 +29,8 @@ const readOnlyTools = new Set([
   "mcp__exa__web_search_exa", "mcp__exa__web_fetch_exa",
 ]);
 
-const agentInstructions = ` Agents is enabled: use the subagent tool for authorized, independent investigation or review. Default to fresh context and a cheaper model when it fits. Fork only when the task needs the prior conversation.
+const agentInstructions = ` Agents is enabled: use the subagent tool for authorized, independent investigation or review. Default to one basic agent for an ordinary brief: subagent({agent:"basic", task:"<brief>", context:"fresh"}). Choose a specialist instead when its advertised focus materially helps the task. Use tasks or chain only for genuinely distinct subtasks or when the operator asks for multiple agents, not to get more perspectives on one brief.
+Default to fresh context and a cheaper model when it fits. Fork only when the task needs the prior conversation.
 Keep noise out of this context. Broad search, log trawls, unfamiliar code, another
 repo — a subagent, returning findings and \`file:line\`
 rather than the dumps that produced them.
