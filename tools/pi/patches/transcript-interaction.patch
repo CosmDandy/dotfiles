@@ -1,0 +1,537 @@
+diff --git a/packages/coding-agent/src/modes/interactive/components/assistant-message.ts b/packages/coding-agent/src/modes/interactive/components/assistant-message.ts
+index 5e3f660..e86373a 100644
+--- a/packages/coding-agent/src/modes/interactive/components/assistant-message.ts
++++ b/packages/coding-agent/src/modes/interactive/components/assistant-message.ts
+@@ -7,6 +7,7 @@ import {
+ 	MouseRegion,
+ 	Spacer,
+ 	Text,
++	transferCopyRows,
+ } from "@earendil-works/pi-tui";
+ import type { MarkdownTransformer } from "../../../core/extensions/types.ts";
+ import { getMarkdownTheme, theme } from "../theme/theme.ts";
+@@ -115,6 +116,7 @@ export class AssistantMessageComponent extends Container {
+ 			const zoned = [...lines];
+ 			zoned[0] = OSC133_ZONE_START + zoned[0];
+ 			zoned[zoned.length - 1] = OSC133_ZONE_END + OSC133_ZONE_FINAL + zoned[zoned.length - 1];
++			transferCopyRows(lines, zoned);
+ 			this.zoneLines = { source: lines, lines: zoned };
+ 		}
+ 		return this.zoneLines.lines;
+diff --git a/packages/coding-agent/src/modes/interactive/components/user-message.ts b/packages/coding-agent/src/modes/interactive/components/user-message.ts
+index 07a421b..218b17a 100644
+--- a/packages/coding-agent/src/modes/interactive/components/user-message.ts
++++ b/packages/coding-agent/src/modes/interactive/components/user-message.ts
+@@ -1,4 +1,12 @@
+-import { Container, Markdown, type MarkdownTheme, MouseRegion, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
++import {
++	Container,
++	Markdown,
++	type MarkdownTheme,
++	MouseRegion,
++	transferCopyRows,
++	truncateToWidth,
++	visibleWidth,
++} from "@earendil-works/pi-tui";
+ import type { MarkdownTransformer } from "../../../core/extensions/types.ts";
+ import { getMarkdownTheme, theme } from "../theme/theme.ts";
+ import { createMarkdownTransform } from "./markdown-transform.ts";
+@@ -119,6 +127,13 @@ export class UserMessageComponent extends Container {
+ 				];
+ 			zoned[0] = OSC133_ZONE_START + zoned[0];
+ 			zoned[zoned.length - 1] = OSC133_ZONE_END + OSC133_ZONE_FINAL + zoned[zoned.length - 1];
++			if (foldRow === undefined) {
++				transferCopyRows(lines, zoned);
++			} else {
++				const tail = this.expanded ? foldRow : lines.length - TAIL_ROWS - VERTICAL_PADDING;
++				transferCopyRows(lines, zoned, 0, 0, foldRow);
++				transferCopyRows(lines, zoned, foldRow + 1, tail);
++			}
+ 			this.zoneLines = { source: lines, lines: zoned, foldRow };
+ 		}
+ 		return this.zoneLines.lines;
+diff --git a/packages/coding-agent/src/modes/interactive/interactive-mode.ts b/packages/coding-agent/src/modes/interactive/interactive-mode.ts
+index 3bdccf9..53212fd 100644
+--- a/packages/coding-agent/src/modes/interactive/interactive-mode.ts
++++ b/packages/coding-agent/src/modes/interactive/interactive-mode.ts
+@@ -3301,7 +3301,7 @@ export class InteractiveMode {
+ 
+ 	private setupKeyHandlers(): void {
+ 		this.defaultEditor.onTranscriptEscape = () => {
+-			if (!this.session.isIdle || this.isBashMode || this.session.isBashRunning || !this.chatContainer.enter()) return false;
++			if (this.session.isCompacting || this.isBashMode || this.session.isBashRunning || !this.chatContainer.enter()) return false;
+ 			this.ui.setFocus(this.chatContainer);
+ 			return true;
+ 		};
+@@ -4589,6 +4589,7 @@ export class InteractiveMode {
+ 		const focused = tui.getFocusedComponent();
+ 		if (focused === this.chatContainer) {
+ 			this.chatContainer.leave();
++			if (!this.session.isIdle) this.defaultEditor.onEscape?.();
+ 			return { consume: true };
+ 		}
+ 		if (focused === this.editor) {
+diff --git a/packages/tui/src/components/box.ts b/packages/tui/src/components/box.ts
+index d75016c..96ac288 100644
+--- a/packages/tui/src/components/box.ts
++++ b/packages/tui/src/components/box.ts
+@@ -1,3 +1,4 @@
++import { transferCopyRows } from "../copy-rows.ts";
+ import {
+ 	type ChildLines,
+ 	type Component,
+@@ -122,6 +123,7 @@ export class Box implements Component {
+ 		}
+ 
+ 		// Content
++		transferCopyRows(childLines, result, result.length, 0, childLines.length, this.paddingX);
+ 		for (const line of childLines) {
+ 			result.push(this.applyBg(leftPad + line, width));
+ 		}
+diff --git a/packages/tui/src/components/markdown.ts b/packages/tui/src/components/markdown.ts
+index 5add5a7..d83c815 100644
+--- a/packages/tui/src/components/markdown.ts
++++ b/packages/tui/src/components/markdown.ts
+@@ -3,6 +3,7 @@ import markedCjkFriendly from "marked-cjk-friendly";
+ import { renderLatex } from "../latex.ts";
+ import { getCapabilities, hyperlink, isImageLine } from "../terminal-image.ts";
+ import type { Component } from "../tui.ts";
++import { getCopyRow, setCopyRow, transferCopyRows } from "../copy-rows.ts";
+ import { applyBackgroundToLine, cjkPunctuationRegex, flattenLines, visibleWidth, wrapTextWithAnsi } from "../utils.ts";
+ 
+ const STRICT_STRIKETHROUGH_REGEX = /^(~~)(?=[^\s~])((?:\\.|[^\\])*?(?:\\.|[^\s~\\]))\1(?=[^~]|$)/;
+@@ -420,6 +421,7 @@ export class Markdown implements Component {
+ 				this.renderBlock(block, token, nextTokenType, width, contentWidth);
+ 			}
+ 			if (reuseBlocks) blocks.set(token.raw, block);
++			transferCopyRows(block.lines, contentLines, contentLines.length);
+ 			for (const line of block.lines) {
+ 				contentLines.push(line);
+ 			}
+@@ -437,6 +439,7 @@ export class Markdown implements Component {
+ 
+ 		// Combine top padding, content, and bottom padding
+ 		const result = emptyLines.concat(contentLines, emptyLines);
++		transferCopyRows(contentLines, result, emptyLines.length);
+ 
+ 		// Update cache
+ 		this.cachedText = this.text;
+@@ -459,23 +462,28 @@ export class Markdown implements Component {
+ 		const rightMargin = " ".repeat(this.paddingX);
+ 		const bgFn = this.defaultTextStyle?.bgColor;
+ 		const lines: string[] = [];
+-		// Image lines skip wrapping, so split them here: hard breaks after an image must stay separate rows.
+-		const tokenLines = this.renderToken(token, contentWidth, nextTokenType).flatMap((line) =>
+-			isImageLine(line) ? line.split("\n") : [line],
+-		);
+-		for (const line of tokenLines) {
+-			if (isImageLine(line)) {
+-				lines.push(line);
+-				continue;
+-			}
+-			for (const wrappedLine of wrapTextWithAnsi(line, contentWidth)) {
+-				const lineWithMargins = leftMargin + wrappedLine + rightMargin;
+-				if (bgFn) {
+-					lines.push(applyBackgroundToLine(lineWithMargins, width, bgFn));
+-				} else {
+-					// No background - just pad to width
+-					const paddingNeeded = Math.max(0, width - visibleWidth(lineWithMargins));
+-					lines.push(lineWithMargins + " ".repeat(paddingNeeded));
++		const tokenLines = this.renderToken(token, contentWidth, nextTokenType);
++		for (const [row, line] of tokenLines.entries()) {
++			// Split hard breaks before checking which fragments are image rows.
++			const parts = isImageLine(line) ? line.split("\n") : [line];
++			for (const [partIndex, part] of parts.entries()) {
++				if (isImageLine(part)) {
++					lines.push(part);
++					continue;
++				}
++				const first = partIndex === 0 ? getCopyRow(tokenLines, row) : undefined;
++				const wrapped = wrapTextWithAnsi(part, contentWidth, true, first?.start);
++				for (const [index, wrappedLine] of wrapped.entries()) {
++					const info = index === 0 ? first : getCopyRow(wrapped, index);
++					setCopyRow(lines, lines.length, this.paddingX + (info?.start ?? 0), info?.join);
++					const lineWithMargins = leftMargin + wrappedLine + rightMargin;
++					if (bgFn) {
++						lines.push(applyBackgroundToLine(lineWithMargins, width, bgFn));
++					} else {
++						// No background - just pad to width
++						const paddingNeeded = Math.max(0, width - visibleWidth(lineWithMargins));
++						lines.push(lineWithMargins + " ".repeat(paddingNeeded));
++					}
+ 				}
+ 			}
+ 		}
+@@ -641,6 +649,7 @@ export class Markdown implements Component {
+ 
+ 			case "code": {
+ 				const indent = this.theme.codeBlockIndent ?? "  ";
++				const indentWidth = visibleWidth(indent);
+ 				lines.push(this.theme.codeBlockBorder(`\`\`\`${token.lang || ""}`));
+ 				if (this.theme.highlightCode) {
+ 					const key = `${token.lang ?? ""}\0${token.text}`;
+@@ -650,12 +659,14 @@ export class Markdown implements Component {
+ 						this.blockHighlightedCode?.set(key, highlighted);
+ 					}
+ 					for (const hlLine of highlighted) {
++						setCopyRow(lines, lines.length, indentWidth);
+ 						lines.push(`${indent}${hlLine}`);
+ 					}
+ 				} else {
+ 					// Split code by newlines and style each line
+ 					const codeLines = token.text.split("\n");
+ 					for (const codeLine of codeLines) {
++						setCopyRow(lines, lines.length, indentWidth);
+ 						lines.push(`${indent}${this.theme.codeBlock(codeLine)}`);
+ 					}
+ 				}
+@@ -668,6 +679,7 @@ export class Markdown implements Component {
+ 
+ 			case "list": {
+ 				const listLines = this.renderList(token as Tokens.List, 0, width, styleContext);
++				transferCopyRows(listLines, lines, lines.length);
+ 				lines.push(...listLines);
+ 				// Don't add spacing after lists if a space token follows
+ 				// (the space token will handle it)
+@@ -697,9 +709,9 @@ export class Markdown implements Component {
+ 				if (width < 3) {
+ 					const quoteTokens = token.tokens || [];
+ 					for (let i = 0; i < quoteTokens.length; i++) {
+-						for (const line of this.renderToken(quoteTokens[i], width, quoteTokens[i + 1]?.type, styleContext)) {
+-							lines.push(line);
+-						}
++						const childLines = this.renderToken(quoteTokens[i], width, quoteTokens[i + 1]?.type, styleContext);
++						transferCopyRows(childLines, lines, lines.length);
++						lines.push(...childLines);
+ 					}
+ 					break;
+ 				}
+@@ -719,14 +731,9 @@ export class Markdown implements Component {
+ 				for (let i = 0; i < quoteTokens.length; i++) {
+ 					const quoteToken = quoteTokens[i];
+ 					const nextQuoteToken = quoteTokens[i + 1];
+-					for (const line of this.renderToken(
+-						quoteToken,
+-						quoteContentWidth,
+-						nextQuoteToken?.type,
+-						quoteInlineStyleContext,
+-					)) {
+-						renderedQuoteLines.push(line);
+-					}
++					const childLines = this.renderToken(quoteToken, quoteContentWidth, nextQuoteToken?.type, quoteInlineStyleContext);
++					transferCopyRows(childLines, renderedQuoteLines, renderedQuoteLines.length);
++					renderedQuoteLines.push(...childLines);
+ 				}
+ 
+ 				// Avoid rendering an extra empty quote line before the outer blockquote spacing.
+@@ -734,11 +741,13 @@ export class Markdown implements Component {
+ 					renderedQuoteLines.pop();
+ 				}
+ 
+-				for (const quoteLine of renderedQuoteLines) {
+-					const styledLine = applyQuoteStyle(quoteLine);
+-					const wrappedLines = wrapTextWithAnsi(styledLine, quoteContentWidth);
+-					for (const wrappedLine of wrappedLines) {
+-						lines.push(this.theme.quoteBorder("│ ") + wrappedLine);
++				for (const [row, quoteLine] of renderedQuoteLines.entries()) {
++					const first = getCopyRow(renderedQuoteLines, row);
++					const wrapped = wrapTextWithAnsi(applyQuoteStyle(quoteLine), quoteContentWidth, true, first?.start);
++					for (const [index, line] of wrapped.entries()) {
++						const info = index === 0 ? first : getCopyRow(wrapped, index);
++						if (info?.join !== undefined) setCopyRow(lines, lines.length, 2 + info.start, info.join);
++						lines.push(this.theme.quoteBorder("│ ") + line);
+ 					}
+ 				}
+ 				if (nextTokenType && nextTokenType !== "space") {
+@@ -933,15 +942,21 @@ export class Markdown implements Component {
+ 
+ 			for (const itemToken of item.tokens) {
+ 				if (itemToken.type === "list") {
+-					lines.push(...this.renderList(itemToken as Tokens.List, depth + 1, width, styleContext));
++					const nested = this.renderList(itemToken as Tokens.List, depth + 1, width, styleContext);
++					transferCopyRows(nested, lines, lines.length);
++					lines.push(...nested);
+ 					renderedAnyLine = true;
+ 					continue;
+ 				}
+ 
+ 				const itemLines = this.renderToken(itemToken, itemWidth, undefined, styleContext);
+-				for (const line of itemLines) {
+-					for (const wrappedLine of wrapTextWithAnsi(line, itemWidth)) {
++				for (const [row, line] of itemLines.entries()) {
++					const first = getCopyRow(itemLines, row);
++					const wrapped = wrapTextWithAnsi(line, itemWidth, true, first?.start);
++					for (const [index, wrappedLine] of wrapped.entries()) {
+ 						const linePrefix = renderedAnyLine ? continuationPrefix : firstPrefix;
++						const info = index === 0 ? first : getCopyRow(wrapped, index);
++						if (info?.join !== undefined) setCopyRow(lines, lines.length, visibleWidth(linePrefix) + info.start, info.join);
+ 						lines.push(linePrefix + wrappedLine);
+ 						renderedAnyLine = true;
+ 					}
+diff --git a/packages/tui/src/components/text.ts b/packages/tui/src/components/text.ts
+index 26740c5..892ba83 100644
+--- a/packages/tui/src/components/text.ts
++++ b/packages/tui/src/components/text.ts
+@@ -1,3 +1,4 @@
++import { transferCopyRows } from "../copy-rows.ts";
+ import type { Component } from "../tui.ts";
+ import { applyBackgroundToLine, flattenLines, visibleWidth, wrapTextWithAnsi } from "../utils.ts";
+ 
+@@ -72,7 +73,7 @@ export class Text implements Component {
+ 		const contentWidth = Math.max(1, width - paddingX * 2);
+ 
+ 		// Wrap text (this preserves ANSI codes but does NOT pad)
+-		const wrappedLines = wrapTextWithAnsi(normalizedText, contentWidth);
++		const wrappedLines = wrapTextWithAnsi(normalizedText, contentWidth, true);
+ 
+ 		// Add margins and background to each line
+ 		const leftMargin = " ".repeat(paddingX);
+@@ -103,6 +104,7 @@ export class Text implements Component {
+ 		}
+ 
+ 		const result = [...emptyLines, ...contentLines, ...emptyLines];
++		transferCopyRows(wrappedLines, result, this.paddingY, 0, wrappedLines.length, paddingX);
+ 		flattenLines(result);
+ 
+ 		// Update cache
+diff --git a/packages/tui/src/copy-rows.ts b/packages/tui/src/copy-rows.ts
+new file mode 100644
+index 0000000..8eeca8b
+--- /dev/null
++++ b/packages/tui/src/copy-rows.ts
+@@ -0,0 +1,106 @@
++interface CopyRow {
++	/** First content column, excluding padding and repeated continuation prefixes. */
++	start: number;
++	/** Source whitespace before this continuation. Undefined denotes a hard break. */
++	join?: string;
++}
++
++interface CopyRows {
++	rows?: Map<number, CopyRow>;
++	spans?: CopySpan[];
++}
++
++interface CopySpan {
++	source?: CopyRows;
++	from: number;
++	to: number;
++	offset: number;
++	columnOffset: number;
++}
++
++// Keep copy coordinates with cached render arrays, not in terminal escape sequences.
++const copyRows = new WeakMap<readonly string[], CopyRows>();
++
++function metadata(lines: readonly string[]): CopyRows {
++	let data = copyRows.get(lines);
++	if (!data) {
++		data = {};
++		copyRows.set(lines, data);
++	}
++	return data;
++}
++
++export function setCopyRow(lines: readonly string[], index: number, start: number, join?: string): void {
++	if (start === 0 && join === undefined) return;
++	const data = metadata(lines);
++	(data.rows ??= new Map()).set(index, { start, join });
++}
++
++export function transferCopyRows(
++	source: readonly string[],
++	target: readonly string[],
++	offset = 0,
++	from = 0,
++	to = source.length,
++	columnOffset = 0,
++): void {
++	const data = copyRows.get(source);
++	if (from >= to || (!data && columnOffset === 0)) return;
++	// Renderers append spans in row order. Keep the child metadata by reference across updates.
++	(metadata(target).spans ??= []).push({ source: data, from, to, offset, columnOffset });
++}
++
++export function getCopyRow(lines: readonly string[], index: number): CopyRow | undefined {
++	return rowAt(copyRows.get(lines), index);
++}
++
++function rowAt(data: CopyRows | undefined, index: number): CopyRow | undefined {
++	const local = data?.rows?.get(index);
++	if (local) return local;
++	const spans = data?.spans;
++	if (!spans) return undefined;
++	let low = 0;
++	let high = spans.length;
++	while (low < high) {
++		const mid = (low + high) >>> 1;
++		const span = spans[mid]!;
++		const row = index - span.offset + span.from;
++		if (row < span.from) high = mid;
++		else if (row >= span.to) low = mid + 1;
++		else {
++			const info = rowAt(span.source, row);
++			// A sliced fragment no longer has the input row it originally continued.
++			const startsAfterCut = span.from > 0 && row === span.from;
++			if (!span.columnOffset && !startsAfterCut) return info;
++			const join = startsAfterCut ? undefined : info?.join;
++			const start = span.columnOffset + (info?.start ?? 0);
++			return start || join !== undefined ? { start, join } : undefined;
++		}
++	}
++	return undefined;
++}
++
++export function sameCopyRows(a: readonly string[], b: readonly string[]): boolean {
++	return sameMetadata(copyRows.get(a), copyRows.get(b));
++}
++
++function sameMetadata(a: CopyRows | undefined, b: CopyRows | undefined): boolean {
++	if (a === b) return true;
++	if (!a || !b || a.rows?.size !== b.rows?.size || a.spans?.length !== b.spans?.length) return false;
++	for (const [index, row] of a.rows ?? []) {
++		const other = b.rows?.get(index);
++		if (row.start !== other?.start || row.join !== other?.join) return false;
++	}
++	return (
++		a.spans?.every((span, i) => {
++			const other = b.spans![i]!;
++			return (
++				span.from === other.from &&
++				span.to === other.to &&
++				span.offset === other.offset &&
++				span.columnOffset === other.columnOffset &&
++				sameMetadata(span.source, other.source)
++			);
++		}) ?? true
++	);
++}
+diff --git a/packages/tui/src/index.ts b/packages/tui/src/index.ts
+index 2be5d2d..98b5bdf 100644
+--- a/packages/tui/src/index.ts
++++ b/packages/tui/src/index.ts
+@@ -191,6 +191,7 @@ export {
+ 	type TuiStopOptions,
+ 	type ViewportTUI,
+ } from "./tui.ts";
++export { transferCopyRows } from "./copy-rows.ts";
+ export type { LayoutFrame } from "./layout.ts";
+ export { TuiAltScreen, type TuiAltScreenOptions } from "./tui-alt-screen.ts";
+ export { TuiMainScreen, type TuiMainScreenRenderState } from "./tui-main-screen.ts";
+diff --git a/packages/tui/src/tui-alt-screen.ts b/packages/tui/src/tui-alt-screen.ts
+index c306369..ec9b9fa 100644
+--- a/packages/tui/src/tui-alt-screen.ts
++++ b/packages/tui/src/tui-alt-screen.ts
+@@ -6,6 +6,7 @@ import {
+ } from "./alt-screen-search.ts";
+ import { AltScreenFlashContainer } from "./components/alt-screen-flash.ts";
+ import { ScrollView } from "./components/scroll-view.ts";
++import { getCopyRow } from "./copy-rows.ts";
+ import { getKeybindings } from "./keybindings.ts";
+ import { isKeyRelease } from "./keys.ts";
+ import {
+@@ -1473,17 +1474,19 @@ export class TuiAltScreen extends TuiBase implements ViewportTUI {
+ 			if (!box?.scrollContentLines) return undefined;
+ 			sourceLines = box.scrollContentLines;
+ 		}
+-		const lines: string[] = [];
++		let text = "";
+ 		for (let row = selection.start.row; row <= selection.end.row; row++) {
+ 			const line = sourceLines[row] ?? "";
+-			const columns = this.getSelectionColumns(line, row, selection);
+-			lines.push(
+-				stripTerminalSequences(
+-					sliceByColumn(line, columns.start, Math.max(0, columns.end - columns.start), true),
+-				).trimEnd(),
+-			);
++			const info = getCopyRow(sourceLines, row);
++			const columns = this.getSelectionColumns(line, row, selection, info?.start);
++			const fragment = stripTerminalSequences(
++				sliceByColumn(line, columns.start, Math.max(0, columns.end - columns.start), true),
++			).trimEnd();
++			if (row > selection.start.row && (fragment || row < selection.end.row || info?.join === undefined)) {
++				text += info?.join ?? "\n";
++			}
++			text += fragment;
+ 		}
+-		const text = lines.join("\n");
+ 		return text.length === 0 ? undefined : text;
+ 	}
+ 
+diff --git a/packages/tui/src/tui.ts b/packages/tui/src/tui.ts
+index bc1141d..63d9d23 100644
+--- a/packages/tui/src/tui.ts
++++ b/packages/tui/src/tui.ts
+@@ -3,6 +3,7 @@
+  */
+ 
+ import { performance } from "node:perf_hooks";
++import { sameCopyRows, transferCopyRows } from "./copy-rows.ts";
+ import { isKeyRelease, matchesKey } from "./keys.ts";
+ import type { Terminal } from "./terminal.ts";
+ import {
+@@ -379,7 +380,7 @@ function sameLines(a: readonly string[], b: readonly string[]): boolean {
+ 	for (let index = 0; index < a.length; index++) {
+ 		if (a[index] !== b[index]) return false;
+ 	}
+-	return true;
++	return sameCopyRows(a, b);
+ }
+ 
+ /**
+@@ -407,6 +408,7 @@ export function renderChildLines(
+ 	}
+ 	const lines: string[] = [];
+ 	for (const part of parts) {
++		transferCopyRows(part, lines, lines.length);
+ 		for (const line of part) lines.push(line);
+ 	}
+ 	return { width, children: [...children], parts, lines };
+diff --git a/packages/tui/src/utils.ts b/packages/tui/src/utils.ts
+index 8e413fe..5626fb3 100644
+--- a/packages/tui/src/utils.ts
++++ b/packages/tui/src/utils.ts
+@@ -1,4 +1,5 @@
+ import { eastAsianWidth } from "get-east-asian-width";
++import { setCopyRow } from "./copy-rows.ts";
+ 
+ // segmenters (shared instance)
+ const graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+@@ -1034,7 +1035,7 @@ export function flattenLines(lines: readonly string[]): void {
+ 	for (const line of lines) Number(line);
+ }
+ 
+-export function wrapTextWithAnsi(text: string, width: number): string[] {
++export function wrapTextWithAnsi(text: string, width: number, trackCopyRows = false, copyIndent = 0): string[] {
+ 	if (!text) {
+ 		return [""];
+ 	}
+@@ -1049,9 +1050,26 @@ export function wrapTextWithAnsi(text: string, width: number): string[] {
+ 		// Prepend active ANSI codes from previous lines (except for first line)
+ 		const prefix = result.length > 0 ? tracker.getActiveCodes() : "";
+ 		const wrappedLines = wrapSingleLine(prefix + inputLine, width);
+-		for (const wrappedLine of wrappedLines) {
+-			result.push(wrappedLine);
++		if (trackCopyRows && wrappedLines.length > 1) {
++			// The wrapper can drop whitespace, but never changes visible text otherwise. Recover only the
++			// whitespace gap between matching fragments of this physical input line, not between hard lines.
++			const plain = stripTerminalSequences(inputLine);
++			const contentStart = copyIndent && result.length === 0 ? sliceByColumn(plain, 0, copyIndent, true).length : 0;
++			let offset = 0;
++			for (const [index, line] of wrappedLines.entries()) {
++				const fragment = stripTerminalSequences(line).trimEnd();
++				const start = plain.indexOf(fragment, offset);
++				if (start < 0) break;
++				if (/\S/u.test(plain.slice(offset, start))) break;
++				if (index > 0) {
++					const join = plain.slice(Math.max(offset, contentStart), start);
++					const indent = start < contentStart ? visibleWidth(plain.slice(start, contentStart)) : 0;
++					setCopyRow(result, result.length + index, indent, join);
++				}
++				offset = start + fragment.length;
++			}
+ 		}
++		for (const wrappedLine of wrappedLines) result.push(wrappedLine);
+ 		// Update tracker with codes from this line for next iteration
+ 		updateTrackerFromText(inputLine, tracker);
+ 	}

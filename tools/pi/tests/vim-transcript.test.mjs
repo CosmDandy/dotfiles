@@ -85,6 +85,106 @@ test('user message folds rendered rows without touching the Markdown or terminal
   assert.equal(new UserMessageComponent('Short prompt').render(width).length, 3);
 });
 
+test('Markdown wraps prose on a hard line following an inline image', async () => {
+  const { Markdown, isImageLine, visibleWidth } = await load('pi-tui/dist/index.js');
+  const { initTheme, getMarkdownTheme } = await load('pi-coding-agent/dist/modes/interactive/theme/theme.js');
+  initTheme('dark', false);
+  const image = '\x1b_Ga=T,f=100,q=2,c=20,r=3,C=1;AAAA\x1b\\';
+  const inlineCode = String.fromCharCode(96) + image + String.fromCharCode(96);
+  const prose = 'Long ordinary prose that must wrap next to the image.';
+  const lines = new Markdown(inlineCode + '  \n' + prose, 0, 0, getMarkdownTheme()).render(20);
+  assert.ok(isImageLine(lines[0]));
+  assert.ok(lines.every(row => !row.includes('\n') && visibleWidth(row) <= 20));
+  assert.equal(lines.slice(1).map(row => stripVTControlCharacters(row).trim()).join(' '), prose);
+});
+
+test('fullscreen drag copies text across display wraps without copying margins', async () => {
+  const { AssistantMessageComponent } = await load('pi-coding-agent/dist/modes/interactive/components/assistant-message.js');
+  const { CustomMessageComponent } = await load('pi-coding-agent/dist/modes/interactive/components/custom-message.js');
+  const { UserMessageComponent } = await load('pi-coding-agent/dist/modes/interactive/components/user-message.js');
+  const { initTheme } = await load('pi-coding-agent/dist/modes/interactive/theme/theme.js');
+  const { Container, Text, TuiAltScreen, visibleWidth } = await load('pi-tui/dist/index.js');
+  initTheme('dark', false);
+  const term = { columns: 34, rows: 32, start(fn) { this.input = fn; }, stop() {}, hideCursor() {}, showCursor() {}, write() {} };
+  const copies = [];
+  const ui = new TuiAltScreen(term, undefined, undefined, { copySelection: async text => { copies.push(text); return true; } });
+  const transcript = new Container();
+  ui.addChild(transcript);
+  const point = (needle, last = false) => {
+    const lines = ui.getScreenLines().map(stripVTControlCharacters);
+    const row = lines.findIndex(line => line.includes(needle));
+    assert.notEqual(row, -1, 'Cannot find ' + needle + ' in ' + lines.join(' | '));
+    const start = lines[row].indexOf(needle);
+    return [visibleWidth(lines[row].slice(0, start)) + (last ? visibleWidth(needle) : 1), row + 1].join(';');
+  };
+  function drag(from, to, expected) {
+    ui.resetTextSelection();
+    const count = copies.length;
+    term.input('\x1b[<0;' + from + 'M');
+    term.input('\x1b[<32;' + to + 'M');
+    term.input('\x1b[<0;' + to + 'm');
+    assert.equal(copies.length, count + 1);
+    assert.equal(copies.at(-1), expected);
+  }
+  function show(component) {
+    transcript.clear();
+    transcript.addChild(component);
+    ui.requestRender();
+    ui.doRender();
+  }
+  const longWord = 'abcdefghijklmnopqrs1234567890abcdefghijklm';
+  const paragraph = 'Start alpha beta gamma delta epsilon **' + longWord + '** 界界界界界界 end.';
+  const plain = paragraph.replaceAll('**', '');
+  const second = 'Final paragraph.';
+  ui.start();
+  try {
+    const assistant = new AssistantMessageComponent({ role: 'assistant', content: [{ type: 'text', text: paragraph + '\n\n' + second }] });
+    show(assistant);
+    assert.notEqual(point('Start').split(';')[1], point('end.').split(';')[1], 'the paragraph spans screen rows');
+    drag(point('Start'), point(second, true), plain + '\n\n' + second);
+    drag(point('end.', true), point('beta'), plain.slice(plain.indexOf('beta')));
+    term.columns = 96;
+    show(assistant);
+    drag(point('Start'), point(second, true), plain + '\n\n' + second);
+
+    term.columns = 34;
+    const fence = String.fromCharCode(96).repeat(3);
+    show(new UserMessageComponent('- Item alpha beta gamma delta epsilon zeta eta.\n- Item two.'));
+    drag(point('- Item alpha'), point('Item two.', true), '- Item alpha beta gamma delta epsilon zeta eta.\n- Item two.');
+    show(new UserMessageComponent('> Quote alpha beta gamma delta epsilon zeta.'));
+    drag(point('│ Quote'), point('zeta.', true), '│ Quote alpha beta gamma delta epsilon zeta.');
+    show(new UserMessageComponent([fence + 'text', 'let value = "' + longWord + '";', '    keep indentation', fence].join('\n')));
+    drag(point('let value'), point('keep indentation', true), 'let value = "' + longWord + '";\n    keep indentation');
+
+    term.columns = 28;
+    const code = ['from here', token, '    ' + token, 'last'].join('\n');
+    show(new UserMessageComponent([fence + 'text', code, fence].join('\n')));
+    drag(point('from here'), point('last', true), code);
+    const custom = 'One two three four five six seven eight nine ten eleven twelve.';
+    show(new CustomMessageComponent({role: 'custom', customType: 'fixture', content: custom, display: true}));
+    drag(point('One two'), point('twelve.', true), custom);
+
+    term.columns = 34;
+    show(new Text('Start alpha beta gamma delta    epsilon zeta.\n    keep indentation', 1, 0));
+    drag(point('Start'), point('keep indentation', true), 'Start alpha beta gamma delta    epsilon zeta.\n    keep indentation');
+
+    const line = 'Start alpha beta gamma delta';
+    const next = 'Epsilon zeta.';
+    const changing = new Text(line + ' ' + next, 1, 0);
+    show(changing);
+    const wrapped = ui.getScreenLines().map(stripVTControlCharacters);
+    drag(point('Start'), point(next, true), line + ' ' + next);
+    ui.resetTextSelection();
+    changing.setText(line + '\n' + next);
+    ui.requestRender();
+    ui.doRender();
+    assert.deepEqual(ui.getScreenLines().map(stripVTControlCharacters), wrapped);
+    drag(point('Start'), point(next, true), line + '\n' + next);
+  } finally {
+    ui.stop({ preserveScreen: true });
+  }
+});
+
 test('clicking a long message toggles its fold in fullscreen and Alt+O works in regular', async () => {
   assert.ok(process.env.PI_TEST_BIN, 'PI_TEST_BIN must point to the patched Pi executable');
   const directory = mkdtempSync(join(tmpdir(), 'pi-fold-'));
@@ -384,6 +484,57 @@ test('opening a tool at the end of the fullscreen transcript reveals the start o
     tmux('send-keys', '-t', pane, 'Enter');
     const keyed = await waitFor(showsStart);
     assert.doesNotMatch(keyed, /output-row-80/);
+  } finally {
+    try { tmux('kill-server'); } catch {}
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('Escape enters Vim during an active response and Ctrl+C still interrupts', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'pi-vim-stream-'));
+  const socket = 'pi-vim-stream-' + process.pid;
+  const tmux = (...args) => execFileSync('tmux', ['-f', '/dev/null', '-L', socket, ...args], { encoding: 'utf8' });
+  const agent = join(directory, 'agent');
+  const traceFile = join(directory, 'trace');
+  mkdirSync(agent);
+  writeFileSync(traceFile, '');
+  writeFileSync(join(agent, 'keybindings.json'), readFileSync(new URL('../keybindings.json', import.meta.url)));
+  const provider = fileURLToPath(new URL('../bench/pane-provider.ts', import.meta.url));
+  const testPrompt = 'LATENCY_CHILD_1';
+  const trace = () => readFileSync(traceFile, 'utf8');
+  const ticks = () => trace().split('tick ' + testPrompt).length - 1;
+  const stillStreaming = () => !trace().includes('end ' + testPrompt);
+  let pane;
+  const send = (...keys) => tmux('send-keys', '-t', pane, ...keys);
+  async function waitFor(condition) {
+    const deadline = Date.now() + 8000;
+    let frame;
+    do {
+      frame = tmux('capture-pane', '-p', '-t', pane);
+      if (condition(frame)) return frame;
+      await delay(40);
+    } while (Date.now() < deadline);
+    assert.fail('Unexpected frame:\n' + frame + '\nTrace:\n' + trace());
+  }
+  try {
+    pane = tmux('new-session', '-d', '-P', '-F', '#{pane_id}', '-c', directory, '-x', '100', '-y', '36',
+      '-e', 'HOME=' + directory, '-e', 'PI_CODING_AGENT_DIR=' + agent, '-e', 'PANE_CHILDREN=0', process.env.PI_TEST_BIN,
+      '--offline', '--no-extensions', '--no-approve', '-e', provider, '--no-skills', '--no-mcp', '--tui-mode', 'fullscreen',
+      '--model', 'pane-fixture/local', '--session', createSession(directory)).trim();
+    await waitFor(frame => frame.includes('Answer: alpha_beta'));
+    send('-l', testPrompt);
+    send('Enter');
+    await waitFor(() => ticks() > 0);
+    send('-l', 'keep the streaming draft');
+    await waitFor(frame => frame.includes('keep the streaming draft'));
+    send('Escape');
+    await waitFor(frame => frame.includes('NORMAL'));
+    const before = ticks();
+    send('Up');
+    await waitFor(frame => /▸.*Answer: alpha_beta/.test(frame) && ticks() > before);
+    assert.ok(stillStreaming());
+    send('C-c');
+    await waitFor(frame => !stillStreaming() && !frame.includes('NORMAL') && frame.includes('keep the streaming draft'));
   } finally {
     try { tmux('kill-server'); } catch {}
     rmSync(directory, { recursive: true, force: true });

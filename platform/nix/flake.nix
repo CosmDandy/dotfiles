@@ -144,6 +144,7 @@
                   // pkgs.lib.optionalAttrs (args.pname == "pi-workspace-packages") {
                     patches = (args.patches or [ ]) ++ [
                       ../../tools/pi/patches/vim-transcript.patch
+                      ../../tools/pi/patches/transcript-interaction.patch
                       ../../tools/pi/patches/pi-runtime-policy.patch
                       ../../tools/pi/patches/codex-ws-only.patch
                     ];
