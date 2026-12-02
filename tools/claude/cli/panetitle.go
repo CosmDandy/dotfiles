@@ -8,6 +8,7 @@ package main
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"runtime"
@@ -149,13 +150,13 @@ func runPaneTitle(args []string) {
 	if badge := formatSessionBadge(false, 0, waiting+pi.waiting, approval); badge != "" {
 		parts = append(parts, badge)
 	}
-	windows := make([]int, 0, len(pi.unreadWindows))
-	for window := range pi.unreadWindows {
-		windows = append(windows, window)
-	}
-	slices.Sort(windows)
-	for _, window := range windows {
-		parts = append(parts, strconv.Itoa(window))
+	if len(pi.unreadWindows) > 0 {
+		windows := slices.Sorted(maps.Keys(pi.unreadWindows))
+		labels := make([]string, len(windows))
+		for i, window := range windows {
+			labels[i] = strconv.Itoa(window)
+		}
+		parts = append(parts, "✓ ["+strings.Join(labels, " · ")+"]")
 	}
 	fmt.Println(strings.Join(parts, " · "))
 }
