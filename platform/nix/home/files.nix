@@ -76,9 +76,9 @@ in
   };
 
   home.activation = {
-    # runtime data directories (kube/talos configs are brought in by hand)
+    # Kube and Talos configs are brought in by hand.
     dotfilesDirs = lib.hm.dag.entryAfter [ "linkGeneration" ] ''
-      run mkdir -p "$HOME/.kube/configs" "$HOME/.talos"
+      run mkdir -p "$HOME/projects" "$HOME/work" "$HOME/.kube/configs" "$HOME/.talos"
     '';
 
     # The active k9s skin is a mutable symlink the k9s.zsh wrapper flips by theme, so it
