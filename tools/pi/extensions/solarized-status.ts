@@ -560,19 +560,19 @@ export default function (pi: ExtensionAPI) {
         if (checking || (!doneAt && !busy && generatingSince === undefined && !activeCards && !hidden)) return;
         checking = true;
         const checkedDone = doneAt;
-        execFile("tmux", ["display-message", "-p", "-t", pane, "#{window_id} #{window_index} #{session_name}",
+        execFile("tmux", ["display-message", "-p", "-t", pane, "#{window_id} #{window_index}",
           ";", "list-clients", "-F", "#{window_id} #{window_zoomed_flag} #{pane_id} #{client_flags} #{pane_in_mode}"],
         { timeout: 800 }, (error, stdout) => {
           checking = false;
           if (sessionContext !== ctx) return;
           const [target, ...rows] = stdout.trimEnd().split("\n");
-          const window = /^(@\d+) (\d+) (.+)$/.exec(target);
+          const window = /^(@\d+) (\d+)$/.exec(target);
           const clients = rows.map(row => /^(@\d+) ([01]) (%\d+) (\S+) ([01])$/.exec(row));
           if (!error && window && checkedDone && doneAt === checkedDone) {
             const seen = clients.some(client => client && client[3] === pane &&
               client[4].split(",").includes("focused") && client[5] === "0");
             if (seen) doneAt = undefined;
-            const nextWindow = seen ? undefined : `${captionText(window[3])}:${window[2]}`;
+            const nextWindow = seen ? undefined : window[2];
             if (unreadWindow !== nextWindow) {
               unreadWindow = nextWindow;
               publishSession();

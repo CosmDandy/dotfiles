@@ -192,7 +192,7 @@ func sessionCounts(selfID *string) (running, waiting, approval int) {
 
 type piSessionSummary struct {
 	running, waiting int
-	unreadWindows    map[string]struct{}
+	unreadWindows    map[int]struct{}
 }
 
 // Pi publishes one heartbeat per interactive runtime, including idle panes.
@@ -228,11 +228,11 @@ func piSessions() (summary piSessionSummary) {
 		default:
 			continue
 		}
-		if record.Window != "" {
+		if window, err := strconv.Atoi(record.Window); err == nil && window >= 0 {
 			if summary.unreadWindows == nil {
-				summary.unreadWindows = make(map[string]struct{})
+				summary.unreadWindows = make(map[int]struct{})
 			}
-			summary.unreadWindows[record.Window] = struct{}{}
+			summary.unreadWindows[window] = struct{}{}
 		}
 	}
 	return

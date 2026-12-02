@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -148,11 +149,13 @@ func runPaneTitle(args []string) {
 	if badge := formatSessionBadge(false, 0, waiting+pi.waiting, approval); badge != "" {
 		parts = append(parts, badge)
 	}
-	windows := make([]string, 0, len(pi.unreadWindows))
+	windows := make([]int, 0, len(pi.unreadWindows))
 	for window := range pi.unreadWindows {
-		// tmux expands the output of #() as a format as well.
-		windows = append(windows, strings.ReplaceAll(strings.TrimPrefix(window, session+":"), "#", "##"))
+		windows = append(windows, window)
 	}
 	slices.Sort(windows)
-	fmt.Println(strings.Join(append(parts, windows...), " · "))
+	for _, window := range windows {
+		parts = append(parts, strconv.Itoa(window))
+	}
+	fmt.Println(strings.Join(parts, " · "))
 }
