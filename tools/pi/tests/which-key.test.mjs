@@ -92,7 +92,7 @@ test('which-key starts in fullscreen NORMAL without taking Vim focus', async () 
     await waitFor(frame => !frame.includes('NORMAL') && !hasHint(frame) && hasDraft(frame));
 
     send('C-Space', 's', 'r');
-    await waitFor(frame => /No sessions|Loading sessions|Search sessions|Current folder/.test(frame) && !hasHint(frame));
+    await waitFor(frame => frame.includes('Resume Session') && !hasHint(frame));
     send('Escape');
     await waitFor(hasDraft);
   });
