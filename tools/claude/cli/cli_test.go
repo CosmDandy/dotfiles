@@ -192,10 +192,10 @@ func TestPaneTitlePiActivity(t *testing.T) {
 	sessions := filepath.Join(home, ".pi", "agent", "cache", "statusline", "sessions")
 	at := time.Now().UnixMilli() - 10
 	pid := os.Getpid()
-	writeSession := func(pid int, at int64, state string, doneAt int64, name string) {
+	writeSession := func(pid int, at int64, state, window string) {
 		t.Helper()
 		writeFiles(t, sessions, map[string]string{
-			fmt.Sprintf("%d.json", pid): fmt.Sprintf(`{"pid":%d,"at":%d,"state":%q,"doneAt":%d,"name":%q}`, pid, at, state, doneAt, name),
+			fmt.Sprintf("%d.json", pid): fmt.Sprintf(`{"pid":%d,"at":%d,"state":%q,"window":%q}`, pid, at, state, window),
 		})
 	}
 	writeFiles(t, filepath.Join(home, ".claude", "sessions"), map[string]string{
@@ -203,16 +203,16 @@ func TestPaneTitlePiActivity(t *testing.T) {
 	})
 	opts := runOpts{home: home, tmp: t.TempDir()}
 	title := func(cmd string) string { return run(t, opts, "pane-title", "", cmd, "mysession") }
-	writeSession(pid, at, "running", 0, "")
-	writeSession(1, at, "running", 0, "")
-	writeSession(99999999, at, "running", at, "dead")
-	check(t, "two live runs, no unread", title("nvim"), "mysession · nvim · π ◉ 2 · ○ 1")
-	writeSession(pid, at, "idle", at-300000, "fix wifi #S")
-	writeSession(1, at, "waiting", at-1000, "fix login")
-	check(t, "newest unread first", title("zsh"), "mysession · ○ 2 · ▸ fix login +1")
-	writeSession(1, at-91000, "waiting", at-92000, "stale")
-	check(t, "fresh heartbeat keeps old unread", title("zsh"), "mysession · ○ 1 · ▸ fix wifi ##S")
-	writeSession(pid, at, "idle", 0, "fix wifi")
+	writeSession(pid, at, "running", "mysession:3")
+	writeSession(1, at, "running", "github#S:2")
+	writeSession(99999999, at, "running", "dead:1")
+	check(t, "running count and unread windows", title("nvim"), "mysession · nvim · ◉ 2 · ○ 1 · 3 · github##S:2")
+	writeSession(pid, at, "idle", "mysession:3")
+	writeSession(1, at, "waiting", "mysession:3")
+	check(t, "two panes in the same window", title("zsh"), "mysession · ○ 2 · 3")
+	writeSession(1, at-91000, "waiting", "stale:1")
+	check(t, "stale window excluded", title("zsh"), "mysession · ○ 1 · 3")
+	writeSession(pid, at, "idle", "")
 	check(t, "seen", title("zsh"), "mysession · ○ 1")
 }
 

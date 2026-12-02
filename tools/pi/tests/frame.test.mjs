@@ -69,7 +69,7 @@ const statuses = new Map();
 const widgets = new Map();
 const keybindings = new KeybindingsManager();
 const ctx = {
-  mode: "tui", cwd: "/tmp/project", model: { provider: "openai", id: "gpt-6.1-sol", name: "GPT-6.1 SOL", contextWindow: 272000 },
+  mode: "tui", model: { provider: "openai", id: "gpt-6.1-sol", name: "GPT-6.1 SOL", contextWindow: 272000 },
   sessionManager: { getSessionId: () => "frame-test", getSessionName: () => sessionName, getBranch: () => [] },
   getContextUsage: () => ({ percent: 24, contextWindow: 272000 }),
   hasPendingMessages: () => queued,
@@ -764,30 +764,29 @@ try {
   console.log("CUSTOM PI (same context):\n" + [...editor.render(100), ...footer.render(100)].map(plain).join("\n"));
   await emit("session_shutdown");
   const tmuxBin = join(agentDir, "bin", "tmux");
-  const clients = join(testHome, "clients");
-  writeFileSync(tmuxBin, '#!/bin/sh\nprintf "@42\\n"\ncat "$HOME/clients"\n', { mode: 0o700 });
+  const probe = join(testHome, "probe");
+  writeFileSync(tmuxBin, '#!/bin/sh\ncat "$HOME/probe"\n', { mode: 0o700 });
+  async function waitForWindow(expected) {
+    const deadline = new Date().getTime() + 3000;
+    while (ownSession().window !== expected && new Date().getTime() < deadline) await delay(20);
+    assert.equal(ownSession().window, expected);
+  }
   process.env.PATH = join(agentDir, "bin") + ":" + savedEnv.PATH;
   process.env.TMUX = "fixture";
   process.env.TMUX_PANE = "%42";
-  writeFileSync(clients, "@42 0 %42 attached,UTF-8 0\n@43 0 %43 attached,focused,UTF-8 0\n");
+  const unfocused = "@42 0 %42 attached,UTF-8 0\n@43 0 %43 attached,focused,UTF-8 0\n";
+  writeFileSync(probe, "@42 3 test session\n" + unfocused);
   await emit("session_start");
   await emit("agent_start");
   await emit("agent_settled", { aborted: true });
-  assert.equal(ownSession().doneAt, undefined);
+  assert.equal(ownSession().window, undefined);
   await emit("agent_start");
   await emit("agent_settled", { aborted: false });
-  assert.equal(ownSession().doneAt, wall);
-  assert.equal(ownSession().name, "project frame-");
-  sessionName = "fix wifi";
-  await emit("session_info_changed", { name: sessionName });
-  assert.equal(ownSession().name, sessionName);
-  await delay(2150);
-  assert.equal(ownSession().doneAt, wall, "an unfocused client or a focused client on another pane cannot acknowledge the result");
-  writeFileSync(clients, "@42 0 %42 attached,focused,UTF-8 0\n");
-  const deadline = new Date().getTime() + 3000;
-  while (ownSession().doneAt !== undefined && new Date().getTime() < deadline) await delay(20);
-  assert.equal(ownSession().doneAt, undefined, "focusing the session acknowledges its result");
-  assert.equal(ownSession().name, undefined);
+  await waitForWindow("test session:3");
+  writeFileSync(probe, "@42 2 test session\n" + unfocused);
+  await waitForWindow("test session:2");
+  writeFileSync(probe, "@42 2 test session\n@42 0 %42 attached,focused,UTF-8 0\n");
+  await waitForWindow(undefined);
   await emit("session_shutdown");
   ctx.mode = "rpc";
   await emit("session_start");

@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"slices"
 	"strings"
 )
 
@@ -141,19 +142,17 @@ func runPaneTitle(args []string) {
 
 	pi := piSessions()
 	if pi.running > 0 {
-		parts = append(parts, fmt.Sprintf("π %s %d", runIcon(), pi.running))
+		parts = append(parts, fmt.Sprintf("%s %d", runIcon(), pi.running))
 	}
 	_, waiting, approval := sessionCounts(nil)
 	if badge := formatSessionBadge(false, 0, waiting+pi.waiting, approval); badge != "" {
 		parts = append(parts, badge)
 	}
-	if pi.unread > 0 {
+	windows := make([]string, 0, len(pi.unreadWindows))
+	for window := range pi.unreadWindows {
 		// tmux expands the output of #() as a format as well.
-		unread := "▸ " + strings.ReplaceAll(pi.latest, "#", "##")
-		if pi.unread > 1 {
-			unread += fmt.Sprintf(" +%d", pi.unread-1)
-		}
-		parts = append(parts, unread)
+		windows = append(windows, strings.ReplaceAll(strings.TrimPrefix(window, session+":"), "#", "##"))
 	}
-	fmt.Println(strings.Join(parts, " · "))
+	slices.Sort(windows)
+	fmt.Println(strings.Join(append(parts, windows...), " · "))
 }

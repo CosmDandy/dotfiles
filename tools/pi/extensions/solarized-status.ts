@@ -3,7 +3,7 @@ import { Marked, mixColors, rgbColor, Text, truncateToWidth, visibleWidth, wrapT
 import { execFile, spawn } from "node:child_process";
 import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { fleetFooterEvent, type FleetFooterUpdate } from "../subagents/fleet-footer.ts";
 
@@ -224,6 +224,7 @@ export default function (pi: ExtensionAPI) {
   let busy = false;
   let waitingForUser = false;
   let doneAt: number | undefined;
+  let unreadWindow: string | undefined;
   let checkPane: (() => void) | undefined;
   let sessionTimer: ReturnType<typeof setInterval> | undefined, paneTimer: ReturnType<typeof setInterval> | undefined;
   let hidden = false, activeCards = false;
@@ -233,12 +234,10 @@ export default function (pi: ExtensionAPI) {
   let sessionContext: ExtensionContext | undefined;
   function publishSession() {
     if (sessionContext?.mode !== "tui") return;
-    const name = doneAt && (captionText(sessionContext.sessionManager.getSessionName() ?? "") ||
-      captionText(`${basename(sessionContext.cwd)} ${sessionContext.sessionManager.getSessionId().slice(0, 6)}`));
     writeFileSync(sessionFile + ".tmp", JSON.stringify({
       pid: process.pid, at: Date.now(),
       state: waitingForUser ? "waiting" : busy ? "running" : "idle",
-      doneAt, name: name ? Array.from(name).slice(0, 48).join("") : undefined,
+      window: unreadWindow,
     }), { mode: 0o600 });
     renameSync(sessionFile + ".tmp", sessionFile);
   }
@@ -561,18 +560,26 @@ export default function (pi: ExtensionAPI) {
         if (checking || (!doneAt && !busy && generatingSince === undefined && !activeCards && !hidden)) return;
         checking = true;
         const checkedDone = doneAt;
-        execFile("tmux", ["display-message", "-p", "-t", pane, "#{window_id}", ";", "list-clients", "-F", "#{window_id} #{window_zoomed_flag} #{pane_id} #{client_flags} #{pane_in_mode}"], { timeout: 800 }, (error, stdout) => {
+        execFile("tmux", ["display-message", "-p", "-t", pane, "#{window_id} #{window_index} #{session_name}",
+          ";", "list-clients", "-F", "#{window_id} #{window_zoomed_flag} #{pane_id} #{client_flags} #{pane_in_mode}"],
+        { timeout: 800 }, (error, stdout) => {
           checking = false;
           if (sessionContext !== ctx) return;
-          const [win, ...rows] = stdout.trim().split("\n");
+          const [target, ...rows] = stdout.trimEnd().split("\n");
+          const window = /^(@\d+) (\d+) (.+)$/.exec(target);
           const clients = rows.map(row => /^(@\d+) ([01]) (%\d+) (\S+) ([01])$/.exec(row));
-          if (!error && checkedDone && doneAt === checkedDone && clients.some(client => client &&
-            client[3] === pane && client[4].split(",").includes("focused") && client[5] === "0")) {
-            doneAt = undefined;
-            publishSession();
+          if (!error && window && checkedDone && doneAt === checkedDone) {
+            const seen = clients.some(client => client && client[3] === pane &&
+              client[4].split(",").includes("focused") && client[5] === "0");
+            if (seen) doneAt = undefined;
+            const nextWindow = seen ? undefined : `${captionText(window[3])}:${window[2]}`;
+            if (unreadWindow !== nextWindow) {
+              unreadWindow = nextWindow;
+              publishSession();
+            }
           }
-          const nextHidden = !error && /^@\d+$/.test(win) && clients.every(client => client &&
-            (client[1] !== win || (client[2] === "1" && client[3] !== pane)));
+          const nextHidden = !error && window !== null && clients.every(client => client &&
+            (client[1] !== window[1] || (client[2] === "1" && client[3] !== pane)));
           if (hidden === nextHidden) return;
           hidden = nextHidden;
           pi.events.emit("dotfiles:pane-hidden", hidden);
@@ -591,7 +598,6 @@ export default function (pi: ExtensionAPI) {
     }
     install(ctx);
   });
-  pi.on("session_info_changed", () => { if (doneAt) publishSession(); });
   pi.on("before_agent_start", startTiming);
   pi.on("agent_start", () => {
     startTiming();
@@ -759,6 +765,7 @@ export default function (pi: ExtensionAPI) {
     clearInterval(paneTimer);
     hidden = activeCards = false;
     doneAt = undefined;
+    unreadWindow = undefined;
     checkPane = undefined;
     if (sessionContext?.mode === "tui") rmSync(sessionFile, { force: true });
     sessionContext = undefined;

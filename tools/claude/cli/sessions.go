@@ -191,8 +191,8 @@ func sessionCounts(selfID *string) (running, waiting, approval int) {
 }
 
 type piSessionSummary struct {
-	running, waiting, unread int
-	latest                   string
+	running, waiting int
+	unreadWindows    map[string]struct{}
 }
 
 // Pi publishes one heartbeat per interactive runtime, including idle panes.
@@ -204,7 +204,6 @@ func piSessions() (summary piSessionSummary) {
 	dir := filepath.Join(home, ".pi", "agent", "cache", "statusline", "sessions")
 	entries, _ := os.ReadDir(dir)
 	now := time.Now().UnixMilli()
-	var latestAt int64
 	for _, e := range entries {
 		pid, err := strconv.Atoi(strings.TrimSuffix(e.Name(), ".json"))
 		if err != nil || pid <= 0 || e.Name() != strconv.Itoa(pid)+".json" {
@@ -214,8 +213,7 @@ func piSessions() (summary piSessionSummary) {
 			PID    int
 			At     int64
 			State  string
-			DoneAt int64
-			Name   string
+			Window string
 		}
 		raw, err := os.ReadFile(filepath.Join(dir, e.Name()))
 		if err != nil || json.Unmarshal(raw, &record) != nil || record.PID != pid || record.At < now-90000 || record.At > now || !alive(pid) {
@@ -230,12 +228,11 @@ func piSessions() (summary piSessionSummary) {
 		default:
 			continue
 		}
-		if record.Name != "" && record.DoneAt > 0 && record.DoneAt <= record.At {
-			summary.unread++
-			if record.DoneAt > latestAt {
-				latestAt = record.DoneAt
-				summary.latest = record.Name
+		if record.Window != "" {
+			if summary.unreadWindows == nil {
+				summary.unreadWindows = make(map[string]struct{})
 			}
+			summary.unreadWindows[record.Window] = struct{}{}
 		}
 	}
 	return
