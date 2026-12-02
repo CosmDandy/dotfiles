@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -10,43 +12,66 @@ const runtime = createExtensionRuntime();
 const loaded = await loadExtensions([fileURLToPath(new URL('../extensions/codex-web-search.ts', import.meta.url))], '/tmp', undefined, runtime);
 assert.deepEqual(loaded.errors, []);
 const extension = loaded.extensions[0];
+const tool = extension.tools.get('codex_web_search').definition;
 
-const codex = { model: { provider: 'openai-codex' } };
-const other = { model: { provider: 'anthropic' } };
+const direct = { model: { provider: 'direct', baseUrl: 'https://chatgpt.com/backend-api/' } };
+const other = { model: { provider: 'relay', baseUrl: 'http://127.0.0.1:4015' } };
+const relay = { model: { ...other.model, compat: { supportsHostedWebSearch: true } } };
+const optedOut = { model: { ...direct.model, compat: { supportsHostedWebSearch: false } } };
+const virtual = { model: { provider: 'preset', api: 'pi-virtual' } };
 const setup = (activeTools = ['read']) => {
   runtime.getActiveTools = () => activeTools;
   return Object.fromEntries([...extension.handlers].map(([name, handlers]) => [name, handlers[0]]));
 };
 
-test('Codex gets optional hosted search alongside its existing tools', () => {
-  const request = setup().before_provider_request;
-  const payload = { tools: [{ type: 'function', name: 'read' }], tool_choice: 'auto', input: [] };
-  const result = request({ payload }, codex);
-  assert.deepEqual(result, { ...payload, tools: [...payload.tools, { type: 'web_search' }] });
-  assert.equal(payload.tools.length, 1);
-  assert.equal(request({ payload: result }, codex), undefined);
-  assert.equal(request({ payload }, other), undefined);
-  assert.equal(request({ payload: { ...payload, tool_choice: 'none' } }, codex), undefined);
-  assert.deepEqual(request({ payload: {} }, codex), { tools: [{ type: 'web_search' }] });
-  assert.equal(setup([]).before_provider_request({ payload: {} }, codex), undefined);
+test('only explicit search tool calls can request hosted search', () => {
+  assert.equal(setup().before_provider_request, undefined);
 });
 
-test('the search instructions distinguish hosted search from the codemode route', () => {
+test('the search instructions use the current route in Codemode and Explore', () => {
   const section = (tools, ctx) => {
     const event = { systemPromptOptions: { sections: {} } };
     setup(tools).before_agent_start(event, ctx);
     return event.systemPromptOptions.sections.codex_web_search;
   };
-  assert.match(section(['read'], codex), /hosted web_search first/);
-  assert.doesNotMatch(section(['read'], codex), /tools\.codex_web_search/);
-  for (const ctx of [codex, other]) {
+  for (const ctx of [direct, relay, virtual]) {
+    assert.match(section(['codex_web_search'], ctx), /Use codex_web_search before Exa/);
     const prompt = section(['codemode'], ctx);
+    assert.match(prompt, /Try hosted web search before Exa/);
     assert.match(prompt, /tools\.codex_web_search\(\{ query \}\)/);
     assert.match(prompt, /Omit timeout_ms/);
-    assert.match(prompt, /Use Exa only if Codex search is unavailable or fails/);
+  }
+  for (const ctx of [{}, other, optedOut]) {
+    assert.match(section(['codemode'], ctx), /does not support hosted web search. Use Exa/);
+    assert.match(section(['codex_web_search'], ctx), /does not support hosted web search. Use Exa/);
   }
   assert.equal(section(['read'], other), undefined);
-  assert.equal(section([], codex), undefined);
+  assert.equal(section([], direct), undefined);
+});
+
+test('the current route must support hosted search, with no switch to another account', async () => {
+  const modelRegistry = {
+    getAvailable: () => assert.fail('must not enumerate other models'),
+    streamSimple: () => assert.fail('must not send a request'),
+  };
+  for (const ctx of [{}, other, optedOut]) {
+    await assert.rejects(tool.execute('id', { query: 'public query' }, undefined, undefined, { ...ctx, modelRegistry }), /Use Exa instead/);
+  }
+  const virtualRegistry = { streamSimple(model, _context, options) {
+    assert.equal(model, virtual.model);
+    return { async result() { options.onPayload({}, other.model); assert.fail('must not send the payload'); } };
+  } };
+  await assert.rejects(tool.execute('id', { query: 'public query' }, undefined, undefined, { ...virtual, modelRegistry: virtualRegistry }), /Use Exa instead/);
+});
+
+test('Pi loads the model capability from models.json', async (t) => {
+  const { ModelRuntime } = await import(pathToFileURL(join(dist, 'core/model-runtime.js')));
+  const dir = await mkdtemp(join(tmpdir(), 'pi-web-search-test-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const modelsPath = join(dir, 'models.json');
+  await writeFile(modelsPath, JSON.stringify({ providers: { relay: { ...relay.model, api: 'openai-responses', models: [{ id: 'm' }] } } }));
+  const modelRuntime = await ModelRuntime.create({ authPath: join(dir, 'auth.json'), modelsPath });
+  assert.equal(modelRuntime.getModel('relay', 'm').compat.supportsHostedWebSearch, true);
 });
 
 test('Pi lists the search tool and its timeout guidance in the codemode catalog', () => {
@@ -63,7 +88,7 @@ test('Pi lists the search tool and its timeout guidance in the codemode catalog'
   assert.match(catalog, /Omit timeout_ms/);
 });
 
-test('short codemode deadlines are rejected before a Codex web search starts', () => {
+test('short codemode deadlines are rejected before a hosted web search starts', () => {
   const check = (code, toolName = 'codemode') => setup().tool_call({ toolName, input: { code } });
   const short = '// @options: {"timeout_ms": 20000}';
   const search = 'return await tools.codex_web_search({ query: "public query" });';
@@ -77,14 +102,13 @@ test('short codemode deadlines are rejected before a Codex web search starts', (
 });
 
 test('the 180-second deadline is distinguished from a caller abort', async (t) => {
-  const tool = extension.tools.get('codex_web_search').definition;
   const deadline = new AbortController();
   const caller = new AbortController();
   t.mock.method(AbortSignal, 'timeout', ms => {
     assert.equal(ms, 180_000);
     return deadline.signal;
   });
-  const ctx = { ...codex, modelRegistry: { streamSimple(_model, _context, options) {
+  const ctx = { ...direct, modelRegistry: { streamSimple(_model, _context, options) {
     return { async result() {
       assert.equal(options.signal.aborted, true);
       return { stopReason: 'aborted', errorMessage: 'Request was aborted' };
@@ -94,29 +118,32 @@ test('the 180-second deadline is distinguished from a caller abort', async (t) =
   caller.abort();
   await assert.rejects(run(caller.signal), { message: 'Request was aborted' });
   deadline.abort(new DOMException('Timed out', 'TimeoutError'));
-  await assert.rejects(run(), { message: 'Codex web search timed out after 180 seconds.' });
+  await assert.rejects(run(), { message: 'Hosted web search timed out after 180 seconds.' });
 });
 
 test('the codemode tool requires provider search evidence and returns structured citations', async () => {
-  const tool = extension.tools.get('codex_web_search').definition;
   const events = [
     { type: 'response.output_item.done', item: { type: 'web_search_call', status: 'completed' } },
     { type: 'response.output_text.annotation.added', annotation: { type: 'url_citation', url: 'https://example.org/', title: 'Example' } },
   ];
   let observed = events;
-  const ctx = { ...codex, modelRegistry: { streamSimple(_model, context, options) {
+  const run = (ctx = relay) => tool.execute('id', { query: 'public query' }, undefined, undefined, { ...ctx, modelRegistry: { streamSimple(model, context, options) {
+    assert.equal(model, ctx.model);
     assert.deepEqual(context.messages.map(message => message.content), ['public query']);
-    assert.equal(options.onPayload({}).tool_choice, 'required');
+    assert.equal(options.transport, 'auto');
+    assert.equal(options.cacheRetention, 'none');
+    assert.deepEqual(options.onPayload({}, ctx === virtual ? relay.model : model), { tools: [{ type: 'web_search' }], tool_choice: 'required' });
     assert.equal(options.fetch, undefined, 'leave the response body to the provider');
     return { async result() {
       options.onResponse({});
       for (const event of observed) options.onProviderStreamEvent(event);
       return { stopReason: 'stop', content: [{ type: 'text', text: 'Answer' }] };
     } };
-  } } };
-  const run = () => tool.execute('id', { query: 'public query' }, undefined, undefined, ctx);
+  } } });
   observed = [...events, { item: { content: [null, { annotations: {} }] } },
     { item: { content: [{ annotations: [{ ...events[1].annotation, title: 42 }, { type: 'url_citation', url: 'file:///tmp/x' }] }] } }];
-  assert.deepEqual((await run()).structuredContent, { answer: 'Answer', sources: [{ url: 'https://example.org/', title: 'Example' }] });
+  for (const ctx of [direct, relay, virtual]) {
+    assert.deepEqual((await run(ctx)).structuredContent, { answer: 'Answer', sources: [{ url: 'https://example.org/', title: 'Example' }] });
+  }
   for (observed of [events.slice(1), events.slice(0, 1)]) await assert.rejects(run, /did not return a completed web search/);
 });

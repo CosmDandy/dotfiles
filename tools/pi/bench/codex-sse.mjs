@@ -57,7 +57,8 @@ if(child){
   const sdk=join(dir,'node_modules/@earendil-works/pi-ai/dist');
   const {streamSimple}=await import(join(sdk,'api/openai-codex-responses.js'));
   const {OPENAI_CODEX_MODELS}=await import(join(sdk,'providers/openai-codex.models.js'));
-  const model={...Object.values(OPENAI_CODEX_MODELS)[0],baseUrl:'https://offline.invalid'};
+  const baseModel=Object.values(OPENAI_CODEX_MODELS)[0];
+  const model={...baseModel,baseUrl:'https://offline.invalid',compat:{...baseModel.compat,supportsHostedWebSearch:true}};
   const apiKey=`unused.${Buffer.from(JSON.stringify({'https://api.openai.com/auth':{chatgpt_account_id:'synthetic'}})).toString('base64')}.unused`;
   let tool; (await import(join(dir,mode+'.ts'))).default({registerTool:t=>tool=t,on(){}});
   async function run(size,flavor,diagnostic=false){
@@ -87,11 +88,11 @@ if(child){
     const prevJSON=JSON.parse;if(diagnostic)JSON.parse=(str,...args)=>{if(typeof str==='string'&&/^ ?\{"type":/.test(str))++eventsParsed;return prevJSON(str,...args);};
     globalThis.fetch=fetchLocal;
     let stream;
-    const reg={streamSimple(model,ctx,options){ assert.equal(options.transport,'sse');assert.equal(options.maxRetries,0);
+    const reg={streamSimple(model,ctx,options){ assert.equal(options.maxRetries,0);
       // SDK processes all SSE/normalization/abort/error paths; mock registry only supplies the synthetic credential.
       const cb=options.onProviderStreamEvent;
       if(diagnostic&&cb)options={...options,onProviderStreamEvent:(e,m)=>{++observerCalls;return cb(e,m);}};
-      return stream=streamSimple(model,ctx,{...options,apiKey});}};
+      return stream=streamSimple(model,ctx,{...options,apiKey,transport:'sse'});}};
     let result; try{result=await tool.execute('gen',{query:'generated public query'},a.signal,undefined,{model,modelRegistry:reg});}catch(e){err=e.message;}
     finally{JSON.parse=prevJSON;if(oldTimeout)AbortSignal.timeout=oldTimeout;globalThis.fetch=async()=>{throw new Error('out of scope fetch')};}
     const elapsed=performance.now()-t, cpu=process.cpuUsage(cpu0);
