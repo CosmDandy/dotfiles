@@ -1,7 +1,7 @@
 -- Every picker runs on snacks.picker; telescope is gone entirely.
 return {
   'folke/snacks.nvim',
-  keys = {
+  keys = require('config.keyboard').keys {
     -- git
     {
       '<leader>gf',

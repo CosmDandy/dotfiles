@@ -16,7 +16,7 @@ return {
       what = 'permalink',
     },
   },
-  keys = {
+  keys = require('config.keyboard').keys {
     {
       '<leader>gg',
       function()

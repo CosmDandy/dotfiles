@@ -25,7 +25,7 @@ return {
     },
   },
   -- stylua: ignore
-  keys = {
+  keys = require('config.keyboard').keys {
     -- Start with the Flash key, then alternate hands from index to pinky.
     {
       "s",

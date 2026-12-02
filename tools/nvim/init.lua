@@ -1,4 +1,5 @@
 -- base settings
+require('config.keyboard').setup()
 require 'config.options'
 require 'config.keymaps'
 require 'config.autocmds'

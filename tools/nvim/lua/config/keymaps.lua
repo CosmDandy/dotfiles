@@ -1,8 +1,5 @@
 -- Keymaps
-local function map(mode, l, r, opts)
-  opts = opts or {}
-  vim.keymap.set(mode, l, r, opts)
-end
+local map = require('config.keyboard').map
 -- Basic keymaps
 map('n', '<Esc>', '<cmd>nohlsearch<CR>')
 

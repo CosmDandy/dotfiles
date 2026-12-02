@@ -39,7 +39,7 @@ return {
       end,
     },
   },
-  keys = {
+  keys = require('config.keyboard').keys {
     {
       '<F5>',
       function()

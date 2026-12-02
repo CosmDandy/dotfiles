@@ -52,8 +52,13 @@ bell-features = audio
 bell-audio-path = /System/Library/Sounds/Blow.aiff
 bell-audio-volume = 0.4
 keybind = shift+enter=text:\x1b[13;2u
-# Keep the tmux prefix independent of the keyboard layout.
+# The tmux prefix needs the legacy byte; Pi also reads Alt shortcuts in Kitty mode.
 keybind = ctrl+key_s=text:\x13
+keybind = alt+key_t=csi:116;3u
+keybind = alt+key_p=csi:112;3u
+keybind = alt+key_s=csi:115;3u
+keybind = alt+key_o=csi:111;3u
+keybind = alt+key_x=csi:120;3u
 
 # Quick Terminal (Quake-стиль): выезжает сверху по глобальному Option+F5, поверх любого приложения.
 quick-terminal-position = top
@@ -81,7 +86,7 @@ unfocused-split-opacity = 0.8
 
 split-preserve-zoom = navigation
 
-keybind = super+alt+y=goto_split:left
-keybind = super+alt+h=goto_split:down
-keybind = super+alt+a=goto_split:up
-keybind = super+alt+e=goto_split:right
+keybind = super+alt+key_y=goto_split:left
+keybind = super+alt+key_h=goto_split:down
+keybind = super+alt+key_a=goto_split:up
+keybind = super+alt+key_e=goto_split:right

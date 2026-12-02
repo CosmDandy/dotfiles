@@ -37,6 +37,8 @@ return {
     },
   },
   config = function(_, opts)
+    local keyboard = require 'config.keyboard'
+    opts.keymaps[keyboard.to_graphite 'gd'] = vim.tbl_extend('force', opts.keymaps.gd, { desc = 'which_key_ignore' })
     require('oil').setup(opts)
 
     -- drop a .gitkeep into a freshly created directory, so an empty folder can be
@@ -65,7 +67,7 @@ return {
   dependencies = {
     { 'echasnovski/mini.icons', opts = {} },
   },
-  keys = {
+  keys = require('config.keyboard').keys {
     {
       '\\',
       function()

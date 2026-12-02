@@ -146,7 +146,7 @@ vim.api.nvim_create_autocmd('FileType', {
   pattern = { 'help', 'qf', 'man', 'lspinfo', 'checkhealth', 'query', 'dap-float' },
   callback = function(args)
     vim.bo[args.buf].buflisted = false
-    vim.keymap.set('n', 'q', '<cmd>close<cr>', { buffer = args.buf, silent = true, desc = 'Close' })
+    require('config.keyboard').map('n', 'q', '<cmd>close<cr>', { buffer = args.buf, silent = true, desc = 'Close' })
   end,
 })
 
