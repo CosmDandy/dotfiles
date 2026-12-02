@@ -14,7 +14,7 @@ return {
       vim.notify(('Format on save for %s: %s'):format(ft, off_on_save[ft] and 'OFF' or 'ON'), vim.log.levels.INFO)
     end, { nargs = '?', complete = 'filetype', desc = 'Toggle format on save for a filetype' })
   end,
-  keys = {
+  keys = require('config.keyboard').keys {
     {
       '<leader>f',
       function()

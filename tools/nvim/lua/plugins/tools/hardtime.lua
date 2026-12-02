@@ -27,7 +27,7 @@ return {
     },
   },
   -- stylua: ignore
-  keys = {
+  keys = require('config.keyboard').keys {
     { '<leader>tH', '<cmd>Hardtime toggle<CR>', desc = 'Toggle [H]ardtime' },
   },
 }

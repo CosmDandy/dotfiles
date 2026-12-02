@@ -70,7 +70,7 @@ return {
       on_new_file_reject = 'close_window',
     },
   },
-  keys = {
+  keys = require('config.keyboard').keys {
     { '<leader>a', nil, desc = 'AI/Claude Code' },
     { '<leader>am', '<cmd>ClaudeCodeSelectModel<cr>', desc = 'Select model' },
     { '<leader>ab', '<cmd>ClaudeCodeAdd %<cr>', desc = 'Add current buffer' },

@@ -14,7 +14,7 @@ return {
   {
     'mason-org/mason.nvim',
     cmd = 'Mason',
-    keys = { { '<leader>cm', '<cmd>Mason<cr>', desc = 'Mason' } },
+    keys = require('config.keyboard').keys { { '<leader>cm', '<cmd>Mason<cr>', desc = 'Mason' } },
     opts = {
       ui = {
         border = 'rounded',
@@ -125,12 +125,13 @@ return {
       { 'b0o/schemastore.nvim', version = false },
     },
     config = function()
+      local set_keymap = require('config.keyboard').map
       vim.api.nvim_create_autocmd('LspAttach', {
         group = vim.api.nvim_create_augroup('lsp-attach', { clear = true }),
         callback = function(event)
           local map = function(keys, func, desc, mode)
             mode = mode or 'n'
-            vim.keymap.set(mode, keys, func, { buffer = event.buf, desc = 'LSP: ' .. desc })
+            set_keymap(mode, keys, func, { buffer = event.buf, desc = 'LSP: ' .. desc })
           end
 
           map('gd', function()
@@ -239,7 +240,7 @@ return {
         end,
       })
 
-      vim.keymap.set('n', '<leader>tD', function()
+      set_keymap('n', '<leader>tD', function()
         vl_all = not vl_all
         vl_timer:stop()
         vl_shown = false
@@ -250,7 +251,7 @@ return {
         end
       end, { desc = '[T]oggle expand all [D]iagnostics' })
 
-      vim.keymap.set('n', '<leader>td', function()
+      set_keymap('n', '<leader>td', function()
         vl_auto = not vl_auto
         if not vl_auto then
           vl_timer:stop()

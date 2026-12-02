@@ -18,6 +18,7 @@
 --
 -- NOTE: unlike tmux, an unbound key is returned to the buffer through feedkeys. The
 -- symmetry is broken deliberately: in an editor a lost character costs more.
+local keyboard = require 'config.keyboard'
 local DIRS = { y = 'left', h = 'down', a = 'up', e = 'right' }
 
 local function resize_mode()
@@ -26,12 +27,13 @@ local function resize_mode()
     vim.api.nvim_echo({ { 'RESIZE', 'WarningMsg' }, { '  y/h/a/e · Esc' } }, false, {})
     local ok, ch = pcall(vim.fn.getcharstr)
     vim.api.nvim_echo({ { '' } }, false, {})
-    if not ok or ch == '\27' or ch == 'q' then
+    local key = ok and keyboard.to_abc(ch)
+    if not key or key == '\27' or key == 'q' then
       return
     end
-    local dir = DIRS[ch]
+    local dir = DIRS[key]
     if not dir then
-      vim.api.nvim_feedkeys(ch, 'n', false)
+      vim.api.nvim_feedkeys(ch, 'n', ch:byte(1) ~= 0x80)
       return
     end
     ss['resize_' .. dir]()
@@ -42,7 +44,7 @@ end
 return {
   'mrjones2014/smart-splits.nvim',
   opts = { multiplexer_integration = 'tmux' },
-  keys = {
+  keys = keyboard.keys {
     { '<C-w>R', resize_mode, desc = 'Resize mode' },
   },
 }
