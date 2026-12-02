@@ -43,6 +43,12 @@ MCP) на macOS управляется home-manager внутри `darwin-rebuild
 `Ctrl+Option+Space` переключает `ABC ↔ Graphite` на Cosm Corne, одиночный `Fn` —
 `ABC ↔ Russian` на MacBook. Само подключение раскладку не меняет.
 
+На Corne в `ABC` и `Graphite` одинаково работают `Ctrl+S`, навигация и
+командные режимы tmux. tmux переводит сочетания с `Ctrl` и `Option` обратно в
+латинские, не отключая расширенные клавиши, нужные Atuin. В Neovim команды
+Normal/Visual и настроенные `Space`-бинды работают в обеих раскладках; ввод в
+Insert, поиск и текст командной строки не меняются.
+
 ### Обновление и установка
 
 Единый `upd` (`tools/update/upd`) определяет macOS, NixOS или Linux с Home Manager:
