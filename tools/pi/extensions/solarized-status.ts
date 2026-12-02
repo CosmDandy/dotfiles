@@ -3,7 +3,7 @@ import { Marked, mixColors, rgbColor, Text, truncateToWidth, visibleWidth, wrapT
 import { execFile, spawn } from "node:child_process";
 import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { fleetFooterEvent, type FleetFooterUpdate } from "../subagents/fleet-footer.ts";
 
@@ -223,6 +223,8 @@ export default function (pi: ExtensionAPI) {
   let redraw: (() => void) | undefined;
   let busy = false;
   let waitingForUser = false;
+  let doneAt: number | undefined;
+  let checkPane: (() => void) | undefined;
   let sessionTimer: ReturnType<typeof setInterval> | undefined, paneTimer: ReturnType<typeof setInterval> | undefined;
   let hidden = false, activeCards = false;
   pi.events.on("dotfiles:active-chat-cards", value => { activeCards = value === true; });
@@ -230,10 +232,13 @@ export default function (pi: ExtensionAPI) {
   const sessionFile = join(sessionsDir, `${process.pid}.json`);
   let sessionContext: ExtensionContext | undefined;
   function publishSession() {
-    if (!sessionContext) return;
+    if (sessionContext?.mode !== "tui") return;
+    const name = doneAt && (captionText(sessionContext.sessionManager.getSessionName() ?? "") ||
+      captionText(`${basename(sessionContext.cwd)} ${sessionContext.sessionManager.getSessionId().slice(0, 6)}`));
     writeFileSync(sessionFile + ".tmp", JSON.stringify({
       pid: process.pid, at: Date.now(),
       state: waitingForUser ? "waiting" : busy ? "running" : "idle",
+      doneAt, name: name ? Array.from(name).slice(0, 48).join("") : undefined,
     }), { mode: 0o600 });
     renameSync(sessionFile + ".tmp", sessionFile);
   }
@@ -552,32 +557,41 @@ export default function (pi: ExtensionAPI) {
     if (ctx.mode === "tui" && pane && /^%\d+$/.test(pane)) {
       let checking = false;
       // Card visibility survives footer replacement, including switching to the stock footer.
-      paneTimer = setInterval(() => {
-        if (checking || (!busy && generatingSince === undefined && !activeCards && !hidden)) return;
+      checkPane = () => {
+        if (checking || (!doneAt && !busy && generatingSince === undefined && !activeCards && !hidden)) return;
         checking = true;
-        execFile("tmux", ["display-message", "-p", "-t", pane, "#{window_id}", ";", "list-clients", "-F", "#{window_id} #{window_zoomed_flag} #{pane_id}"], { timeout: 800 }, (error, stdout) => {
+        const checkedDone = doneAt;
+        execFile("tmux", ["display-message", "-p", "-t", pane, "#{window_id}", ";", "list-clients", "-F", "#{window_id} #{window_zoomed_flag} #{pane_id} #{client_flags} #{pane_in_mode}"], { timeout: 800 }, (error, stdout) => {
           checking = false;
           if (sessionContext !== ctx) return;
-          const [win, ...clients] = stdout.trim().split("\n");
-          const nextHidden = !error && /^@\d+$/.test(win) && clients.every(row => {
-            const match = /^(@\d+) ([01]) (%\d+)$/.exec(row);
-            return match && (match[1] !== win || (match[2] === "1" && match[3] !== pane));
-          });
+          const [win, ...rows] = stdout.trim().split("\n");
+          const clients = rows.map(row => /^(@\d+) ([01]) (%\d+) (\S+) ([01])$/.exec(row));
+          if (!error && checkedDone && doneAt === checkedDone && clients.some(client => client &&
+            client[3] === pane && client[4].split(",").includes("focused") && client[5] === "0")) {
+            doneAt = undefined;
+            publishSession();
+          }
+          const nextHidden = !error && /^@\d+$/.test(win) && clients.every(client => client &&
+            (client[1] !== win || (client[2] === "1" && client[3] !== pane)));
           if (hidden === nextHidden) return;
           hidden = nextHidden;
           pi.events.emit("dotfiles:pane-hidden", hidden);
           if (!hidden) redraw?.();
         });
-      }, 2000);
+      };
+      paneTimer = setInterval(checkPane, 2000);
       paneTimer.unref();
     }
-    if (ctx.mode === "tui") ctx.ui.setHiddenThinkingLabel("");
-    mkdirSync(sessionsDir, { recursive: true, mode: 0o700 });
-    publishSession();
-    sessionTimer = setInterval(() => { publishSession(); refresh?.(); }, 15000);
-    sessionTimer.unref();
+    if (ctx.mode === "tui") {
+      ctx.ui.setHiddenThinkingLabel("");
+      mkdirSync(sessionsDir, { recursive: true, mode: 0o700 });
+      publishSession();
+      sessionTimer = setInterval(() => { publishSession(); refresh?.(); }, 15000);
+      sessionTimer.unref();
+    }
     install(ctx);
   });
+  pi.on("session_info_changed", () => { if (doneAt) publishSession(); });
   pi.on("before_agent_start", startTiming);
   pi.on("agent_start", () => {
     startTiming();
@@ -664,6 +678,9 @@ export default function (pi: ExtensionAPI) {
     thinkingTitle = "";
     summaryPrefix = undefined;
     activeTools.clear();
+    if (checkPane && !event.aborted) doneAt = Date.now();
+    // Fullscreen Pi consumes terminal focus sequences before extension input listeners.
+    checkPane?.();
     publishSession();
     redraw?.();
   });
@@ -741,8 +758,10 @@ export default function (pi: ExtensionAPI) {
     clearInterval(sessionTimer);
     clearInterval(paneTimer);
     hidden = activeCards = false;
+    doneAt = undefined;
+    checkPane = undefined;
+    if (sessionContext?.mode === "tui") rmSync(sessionFile, { force: true });
     sessionContext = undefined;
-    rmSync(sessionFile, { force: true });
   });
   pi.on("model_select", () => { refresh?.(); redraw?.(); });
   pi.on("thinking_level_select", () => { refresh?.(); redraw?.(); });

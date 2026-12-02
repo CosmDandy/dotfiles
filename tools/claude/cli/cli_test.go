@@ -187,6 +187,35 @@ func TestPiSessionBadge(t *testing.T) {
 	}
 }
 
+func TestPaneTitlePiActivity(t *testing.T) {
+	home := t.TempDir()
+	sessions := filepath.Join(home, ".pi", "agent", "cache", "statusline", "sessions")
+	at := time.Now().UnixMilli() - 10
+	pid := os.Getpid()
+	writeSession := func(pid int, at int64, state string, doneAt int64, name string) {
+		t.Helper()
+		writeFiles(t, sessions, map[string]string{
+			fmt.Sprintf("%d.json", pid): fmt.Sprintf(`{"pid":%d,"at":%d,"state":%q,"doneAt":%d,"name":%q}`, pid, at, state, doneAt, name),
+		})
+	}
+	writeFiles(t, filepath.Join(home, ".claude", "sessions"), map[string]string{
+		"1.json": `{"kind":"interactive","pid":1,"sessionId":"claude","status":"waiting"}`,
+	})
+	opts := runOpts{home: home, tmp: t.TempDir()}
+	title := func(cmd string) string { return run(t, opts, "pane-title", "", cmd, "mysession") }
+	writeSession(pid, at, "running", 0, "")
+	writeSession(1, at, "running", 0, "")
+	writeSession(99999999, at, "running", at, "dead")
+	check(t, "two live runs, no unread", title("nvim"), "mysession · nvim · π ◉ 2 · ○ 1")
+	writeSession(pid, at, "idle", at-300000, "fix wifi #S")
+	writeSession(1, at, "waiting", at-1000, "fix login")
+	check(t, "newest unread first", title("zsh"), "mysession · ○ 2 · ▸ fix login +1")
+	writeSession(1, at-91000, "waiting", at-92000, "stale")
+	check(t, "fresh heartbeat keeps old unread", title("zsh"), "mysession · ○ 1 · ▸ fix wifi ##S")
+	writeSession(pid, at, "idle", 0, "fix wifi")
+	check(t, "seen", title("zsh"), "mysession · ○ 1")
+}
+
 func TestPaneTitle(t *testing.T) {
 	for _, c := range paneTitleCases {
 		t.Run(c.name, func(t *testing.T) {

@@ -14,7 +14,9 @@ const installedAgentDir = join(homedir(), ".pi", "agent");
 const modules = process.env.PI_TEST_MODULES ?? join(installedAgentDir, "install", "releases",
   readFileSync(join(installedAgentDir, "install", "current-version"), "utf8").trim(), "node_modules");
 const testHome = mkdtempSync(join(tmpdir(), "pi-frame-"));
-const originalHome = process.env.HOME;
+const savedEnv = Object.fromEntries(["HOME", "TMUX", "TMUX_PANE", "PATH"].map(key => [key, process.env[key]]));
+delete process.env.TMUX;
+delete process.env.TMUX_PANE;
 const agentDir = join(testHome, ".pi", "agent");
 mkdirSync(join(agentDir, "bin"), { recursive: true });
 symlinkSync(realpathSync(process.env.PI_TEST_STATUSLINE ?? join(installedAgentDir, "bin", "solarized-statusline")),
@@ -67,7 +69,7 @@ const statuses = new Map();
 const widgets = new Map();
 const keybindings = new KeybindingsManager();
 const ctx = {
-  mode: "tui", model: { provider: "openai", id: "gpt-6.1-sol", name: "GPT-6.1 SOL", contextWindow: 272000 },
+  mode: "tui", cwd: "/tmp/project", model: { provider: "openai", id: "gpt-6.1-sol", name: "GPT-6.1 SOL", contextWindow: 272000 },
   sessionManager: { getSessionId: () => "frame-test", getSessionName: () => sessionName, getBranch: () => [] },
   getContextUsage: () => ({ percent: 24, contextWindow: 272000 }),
   hasPendingMessages: () => queued,
@@ -760,14 +762,47 @@ try {
   statuses.clear();
   console.log("STOCK PI (fixture data):\n" + [...stockEditor.render(100), ...stockFooter.render(100)].map(plain).join("\n"));
   console.log("CUSTOM PI (same context):\n" + [...editor.render(100), ...footer.render(100)].map(plain).join("\n"));
-  console.log("PASS: real Pi loader/editor/renderer; shared provider limits across projects/models/reload, latest-window selection and expiry, reset jitter, active-only session threshold, muted timing and throughput, phase spinners, narrow widths and cleanup");
+  await emit("session_shutdown");
+  const tmuxBin = join(agentDir, "bin", "tmux");
+  const clients = join(testHome, "clients");
+  writeFileSync(tmuxBin, '#!/bin/sh\nprintf "@42\\n"\ncat "$HOME/clients"\n', { mode: 0o700 });
+  process.env.PATH = join(agentDir, "bin") + ":" + savedEnv.PATH;
+  process.env.TMUX = "fixture";
+  process.env.TMUX_PANE = "%42";
+  writeFileSync(clients, "@42 0 %42 attached,UTF-8 0\n@43 0 %43 attached,focused,UTF-8 0\n");
+  await emit("session_start");
+  await emit("agent_start");
+  await emit("agent_settled", { aborted: true });
+  assert.equal(ownSession().doneAt, undefined);
+  await emit("agent_start");
+  await emit("agent_settled", { aborted: false });
+  assert.equal(ownSession().doneAt, wall);
+  assert.equal(ownSession().name, "project frame-");
+  sessionName = "fix wifi";
+  await emit("session_info_changed", { name: sessionName });
+  assert.equal(ownSession().name, sessionName);
+  await delay(2150);
+  assert.equal(ownSession().doneAt, wall, "an unfocused client or a focused client on another pane cannot acknowledge the result");
+  writeFileSync(clients, "@42 0 %42 attached,focused,UTF-8 0\n");
+  const deadline = new Date().getTime() + 3000;
+  while (ownSession().doneAt !== undefined && new Date().getTime() < deadline) await delay(20);
+  assert.equal(ownSession().doneAt, undefined, "focusing the session acknowledges its result");
+  assert.equal(ownSession().name, undefined);
+  await emit("session_shutdown");
+  ctx.mode = "rpc";
+  await emit("session_start");
+  await emit("agent_start");
+  assert.equal(existsSync(sessionFile), false, "noninteractive Pi must not publish a live session");
+  console.log("PASS: Pi loader/editor/renderer, shared limits, active-only session count, unread completion and focus acknowledgment, timings, narrow widths and cleanup");
 } finally {
   await emit("session_shutdown");
   assert.equal(existsSync(join(agentDir, "cache", "statusline", "sessions", `${process.pid}.json`)), false);
   footer?.dispose();
   mock.restoreAll();
   syncBuiltinESMExports();
-  if (originalHome === undefined) delete process.env.HOME;
-  else process.env.HOME = originalHome;
+  for (const [key, value] of Object.entries(savedEnv)) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
   rmSync(testHome, { recursive: true, force: true });
 }

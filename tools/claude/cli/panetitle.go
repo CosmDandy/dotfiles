@@ -116,20 +116,12 @@ func runPaneTitle(args []string) {
 		prefix = containerGlyph + "  " + session
 	}
 
-	// Same glyphs as everywhere else via sessionBadge's own env overrides.
-	badge := sessionBadge(false, nil)
-
+	parts := []string{prefix}
+	label := cmd
 	switch cmd {
 	case "zsh", "bash", "fish":
-		if badge != "" {
-			fmt.Printf("%s · %s\n", prefix, badge)
-		} else {
-			fmt.Println(prefix)
-		}
-		return
+		label = ""
 	}
-
-	label := cmd
 
 	// NOTE: Claude Code is either a node wrapper (devcontainers) or the
 	// native binary, whose comm is its version number — so "claude" is
@@ -143,9 +135,25 @@ func runPaneTitle(args []string) {
 		}
 	}
 
-	if badge != "" {
-		fmt.Printf("%s · %s · %s\n", prefix, label, badge)
-	} else {
-		fmt.Printf("%s · %s\n", prefix, label)
+	if label != "" {
+		parts = append(parts, label)
 	}
+
+	pi := piSessions()
+	if pi.running > 0 {
+		parts = append(parts, fmt.Sprintf("π %s %d", runIcon(), pi.running))
+	}
+	_, waiting, approval := sessionCounts(nil)
+	if badge := formatSessionBadge(false, 0, waiting+pi.waiting, approval); badge != "" {
+		parts = append(parts, badge)
+	}
+	if pi.unread > 0 {
+		// tmux expands the output of #() as a format as well.
+		unread := "▸ " + strings.ReplaceAll(pi.latest, "#", "##")
+		if pi.unread > 1 {
+			unread += fmt.Sprintf(" +%d", pi.unread-1)
+		}
+		parts = append(parts, unread)
+	}
+	fmt.Println(strings.Join(parts, " · "))
 }

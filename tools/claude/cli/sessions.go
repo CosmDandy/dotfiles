@@ -190,8 +190,13 @@ func sessionCounts(selfID *string) (running, waiting, approval int) {
 	return running, waiting, approval
 }
 
+type piSessionSummary struct {
+	running, waiting, unread int
+	latest                   string
+}
+
 // Pi publishes one heartbeat per interactive runtime, including idle panes.
-func piSessionCounts() (running, waiting int) {
+func piSessions() (summary piSessionSummary) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return
@@ -199,15 +204,18 @@ func piSessionCounts() (running, waiting int) {
 	dir := filepath.Join(home, ".pi", "agent", "cache", "statusline", "sessions")
 	entries, _ := os.ReadDir(dir)
 	now := time.Now().UnixMilli()
+	var latestAt int64
 	for _, e := range entries {
 		pid, err := strconv.Atoi(strings.TrimSuffix(e.Name(), ".json"))
 		if err != nil || pid <= 0 || e.Name() != strconv.Itoa(pid)+".json" {
 			continue
 		}
 		var record struct {
-			PID   int
-			At    int64
-			State string
+			PID    int
+			At     int64
+			State  string
+			DoneAt int64
+			Name   string
 		}
 		raw, err := os.ReadFile(filepath.Join(dir, e.Name()))
 		if err != nil || json.Unmarshal(raw, &record) != nil || record.PID != pid || record.At < now-90000 || record.At > now || !alive(pid) {
@@ -216,11 +224,18 @@ func piSessionCounts() (running, waiting int) {
 		switch record.State {
 		case "idle":
 		case "running":
-			running++
+			summary.running++
 		case "waiting":
-			waiting++
+			summary.waiting++
 		default:
 			continue
+		}
+		if record.Name != "" && record.DoneAt > 0 && record.DoneAt <= record.At {
+			summary.unread++
+			if record.DoneAt > latestAt {
+				latestAt = record.DoneAt
+				summary.latest = record.Name
+			}
 		}
 	}
 	return
@@ -232,10 +247,11 @@ func piSessionCounts() (running, waiting int) {
 // statusline, which draws its own colours already).
 func sessionBadge(full bool, selfID *string) string {
 	running, waiting, approval := sessionCounts(selfID)
-	runningPi, waitingPi := piSessionCounts()
-	running += runningPi
-	waiting += waitingPi
+	pi := piSessions()
+	return formatSessionBadge(full, running+pi.running, waiting+pi.waiting, approval)
+}
 
+func formatSessionBadge(full bool, running, waiting, approval int) string {
 	type part struct {
 		icon   string
 		number int
