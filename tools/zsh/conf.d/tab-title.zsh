@@ -1,5 +1,5 @@
-# Renames the terminal tab OUTSIDE tmux; inside tmux pane-title.sh owns the title and this
-# stays silent. The icon reflects the machine type: container, VM, or nothing on bare
+# Renames the terminal tab OUTSIDE tmux; inside tmux set-titles-string owns the title
+# and this stays silent. The icon reflects the machine type: container, VM, or nothing on bare
 # hardware.
 # The tab name is the directory basename, with "· <cmd>" appended while a command runs.
 # NOTE: ssh is named by its target host instead. Most hosts overwrite that on their first

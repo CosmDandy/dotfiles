@@ -8,7 +8,7 @@ tick:
 |--------------------------|-------------------------------------------------|
 | `statusline`             | `tools/claude/statusline.sh`                    |
 | `sessions [full [sid]]`  | `tools/claude/claude-sessions.py`                |
-| `pane-title <pid> <cmd> <session>` | `tools/tmux/pane-title.sh`            |
+| `pane-title <pid> <cmd> <session>` | `tools/tmux/pane-title.sh` (legacy)   |
 | `opsctx`                 | `tools/claude/hooks/pretooluse-opsctx.sh`       |
 | `bashhint`               | `tools/claude/hooks/posttooluse-bashhint.sh`    |
 
@@ -122,10 +122,10 @@ relative speedup is what carries over, not the absolute millisecond count.
 
 ## Switching things over
 
-Done: `tools/claude/settings.json` (the opsctx and bashhint hooks, and the
-statusLine command) and `tools/tmux/.tmux.conf`'s `set-titles-string` all
-point at `wrapper.sh <subcommand>` now, and the five replaced scripts are
-gone — see the commit that made the switch for the 70/70 parity run that
+`tools/claude/settings.json` uses `wrapper.sh <subcommand>` for the opsctx
+and bashhint hooks and the status line. The shared tmux config uses
+`pi-statusline --tmux-badges` instead of the legacy `pane-title` subcommand.
+The replaced scripts are gone — see the original switch for the 70/70 parity run that
 gated it (71/71 after a follow-up fix added a regression case — see git
 log). `wrapper.sh` execs `./claude-cli` next to itself and exits 0
 silently when the binary is not there yet (e.g. before `/nix` mounts,
