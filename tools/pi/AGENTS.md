@@ -129,8 +129,12 @@ Each of these cost real turns; they are the mistakes I actually repeat.
   quoted `'PY'` heredoc needs no escaping, which a nested `python -c` does.
 - zsh does not word-split an unquoted `$var`: `for f in $files` passes the whole list
   as one argument. Use an array, or read line by line.
+- In Codemode, inspect every `Promise.allSettled()` result. A fulfilled call may
+  still fail: check Bash `exit_code` and MCP `isError`. Accept nonzero codes only
+  when expected for that command (for example, `grep` returns 1 for no matches).
 - A pipe reports only the last command's exit status. When the result matters,
-  `set -o pipefail` or check `${PIPESTATUS[@]}`.
+  `set -o pipefail` or check `${PIPESTATUS[@]}`. Do not mask failures with
+  blanket `|| true` or enable `set -e` for every tool call.
 
 ## Code
 

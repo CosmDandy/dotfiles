@@ -146,6 +146,7 @@
                       ../../tools/pi/patches/vim-transcript.patch
                       ../../tools/pi/patches/transcript-interaction.patch
                       ../../tools/pi/patches/pi-runtime-policy.patch
+                      ../../tools/pi/patches/shell-outcome.patch
                       ../../tools/pi/patches/codex-ws-only.patch
                       ../../tools/pi/patches/which-key.patch
                     ];

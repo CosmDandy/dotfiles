@@ -1,0 +1,186 @@
+diff --git a/packages/agent/src/agent-loop.ts b/packages/agent/src/agent-loop.ts
+index 24497b2..7df5b40 100644
+--- a/packages/agent/src/agent-loop.ts
++++ b/packages/agent/src/agent-loop.ts
+@@ -34,6 +34,16 @@ import type {
+ 
+ export type AgentEventSink = (event: AgentEvent) => Promise<void> | void;
+ 
++/** Tool failure that carries details through the agent loop without changing its error text. */
++export class ToolExecutionError extends Error {
++	readonly details: unknown;
++
++	constructor(message: string, details: unknown) {
++		super(message);
++		this.details = details;
++	}
++}
++
+ /**
+  * Request identity of agent loops: pi-ai's defaults with provider attribution to pi. `AgentLoopConfig.identity`
+  * overrides it field by field.
+@@ -850,7 +860,10 @@ async function executePreparedToolCall(
+ 		acceptingUpdates = false;
+ 		await Promise.all(updateEvents);
+ 		return {
+-			result: createErrorToolResult(error instanceof Error ? error.message : String(error)),
++			result: createErrorToolResult(
++				error instanceof Error ? error.message : String(error),
++				error instanceof ToolExecutionError ? error.details : undefined,
++			),
+ 			isError: true,
+ 			durationMs,
+ 		};
+@@ -912,10 +925,10 @@ async function finalizeExecutedToolCall(
+ 	};
+ }
+ 
+-function createErrorToolResult(message: string): AgentToolResult<any> {
++function createErrorToolResult(message: string, details: unknown = {}): AgentToolResult<any> {
+ 	return {
+ 		content: [{ type: "text", text: message }],
+-		details: {},
++		details,
+ 	};
+ }
+ 
+diff --git a/packages/coding-agent/src/core/tools/bash.ts b/packages/coding-agent/src/core/tools/bash.ts
+index f2e1e44..a82b6dd 100644
+--- a/packages/coding-agent/src/core/tools/bash.ts
++++ b/packages/coding-agent/src/core/tools/bash.ts
+@@ -1,6 +1,7 @@
+ import { constants } from "node:fs";
+ import { access as fsAccess } from "node:fs/promises";
+ import { constants as osConstants } from "node:os";
++import { ToolExecutionError } from "@earendil-works/pi-agent-core";
+ import { spawn } from "child_process";
+ import { type Static, Type } from "typebox";
+ import { waitForChildProcess } from "../../utils/child-process.ts";
+@@ -65,7 +66,13 @@ const bashOutputSchema = Type.Object({
+ 
+ export type BashToolOutput = Static<typeof bashOutputSchema>;
+ 
++export type ShellOutcome =
++	| { kind: "exit"; exitCode: number }
++	| { kind: "timeout"; exitCode?: number }
++	| { kind: "cancelled" | "start_error" | "execution_error" };
++
+ export interface BashToolDetails {
++	shellOutcome?: ShellOutcome;
+ 	truncation?: TruncationResult;
+ 	fullOutputPath?: string;
+ 	/** Why the full output could not be saved to a temp file, when it could not. */
+@@ -395,6 +402,8 @@ export function createShellToolDefinition(
+ 
+ 			const appendStatus = (text: string, status: string) => `${text ? `${text}\n\n` : ""}${status}`;
+ 			const startedAt = performance.now();
++			const shellError = (message: string, shellOutcome: ShellOutcome, details?: BashToolDetails) =>
++				new ToolExecutionError(message, { ...details, shellOutcome });
+ 
+ 			try {
+ 				let exitCode: number | null;
+@@ -408,9 +417,9 @@ export function createShellToolDefinition(
+ 					exitCode = result.exitCode;
+ 				} catch (err) {
+ 					const snapshot = await finishOutput();
+-					const { text } = formatOutput(snapshot, "");
++					const { text, details } = formatOutput(snapshot, "");
+ 					if (err instanceof Error && err.message === "aborted") {
+-						throw new Error(appendStatus(text, "Command aborted"));
++						throw shellError(appendStatus(text, "Command aborted"), { kind: "cancelled" }, details);
+ 					}
+ 					if (err instanceof Error && err.message.startsWith("timeout:")) {
+ 						const timeoutSecs = err.message.split(":")[1];
+@@ -420,16 +429,27 @@ export function createShellToolDefinition(
+ 							// were still writing output when the timeout hit (#11613).
+ 							status += `. The shell exited with code ${err.shellExit.exitCode} after ${err.shellExit.afterSeconds} seconds, but background processes it started kept writing output until the timeout.`;
+ 						}
+-						throw new Error(appendStatus(text, status));
++						const shellExit = err instanceof ShellTimeoutError ? err.shellExit : undefined;
++						throw shellError(appendStatus(text, status), { kind: "timeout", exitCode: shellExit?.exitCode }, details);
+ 					}
+-					throw err;
++					// Except for timeout and abort, failures from the local backend are launch failures.
++					throw shellError(
++						err instanceof Error ? err.message : String(err),
++						{ kind: options?.operations ? "execution_error" : "start_error" },
++						details,
++					);
+ 				}
+ 
+ 				const snapshot = await finishOutput();
+ 				const { text: outputText, details } = formatOutput(snapshot);
+ 				if (exitCode === null) {
+-					throw new Error(appendStatus(outputText, "Command terminated without an exit code"));
++					throw shellError(
++						appendStatus(outputText, "Command terminated without an exit code"),
++						{ kind: "execution_error" },
++						details,
++					);
+ 				}
++				const finalDetails: BashToolDetails = { ...details, shellOutcome: { kind: "exit", exitCode } };
+ 				const wallTimeSeconds = Math.round((performance.now() - startedAt) / 100) / 10;
+ 				const fullOutput = await output.readFullOutput(STRUCTURED_OUTPUT_MAX_BYTES);
+ 				const structuredContent: BashToolOutput = {
+@@ -447,12 +467,12 @@ export function createShellToolDefinition(
+ 				if (exitCode !== 0) {
+ 					return {
+ 						content: [{ type: "text", text: appendStatus(outputText, `Command exited with code ${exitCode}`) }],
+-						details,
++						details: finalDetails,
+ 						structuredContent,
+ 						isError: true,
+ 					};
+ 				}
+-				return { content: [{ type: "text", text: outputText }], details, structuredContent };
++				return { content: [{ type: "text", text: outputText }], details: finalDetails, structuredContent };
+ 			} finally {
+ 				clearUpdateTimer();
+ 			}
+diff --git a/packages/coding-agent/src/extensions/codemode/execute.ts b/packages/coding-agent/src/extensions/codemode/execute.ts
+index 4b280bf..0dd9933 100644
+--- a/packages/coding-agent/src/extensions/codemode/execute.ts
++++ b/packages/coding-agent/src/extensions/codemode/execute.ts
+@@ -580,6 +580,10 @@ export async function executeCodemode(
+ 			} else {
+ 				record.status = "ok";
+ 			}
++			if (tool.name === "bash") {
++				record.shellOutcome =
++					outcome.result.details?.shellOutcome ?? (record.status === "cancelled" ? { kind: "cancelled" } : undefined);
++			}
+ 			publish();
+ 			return toScriptValue(tool, outcome);
+ 		},
+@@ -645,7 +649,10 @@ export async function executeCodemode(
+ 	}
+ 	// Calls still marked running were cut off by the script ending, a timeout, or an abort.
+ 	for (const call of calls) {
+-		if (call.status === "running") call.status = "cancelled";
++		if (call.status === "running") {
++			call.status = "cancelled";
++			if (call.name === "bash") call.shellOutcome = { kind: "cancelled" };
++		}
+ 	}
+ 
+ 	const scriptOutput = [...result.output];
+diff --git a/packages/coding-agent/src/extensions/codemode/tool.ts b/packages/coding-agent/src/extensions/codemode/tool.ts
+index e046e02..2a31b51 100644
+--- a/packages/coding-agent/src/extensions/codemode/tool.ts
++++ b/packages/coding-agent/src/extensions/codemode/tool.ts
+@@ -36,6 +36,7 @@ import { getDocsPath } from "../../config.ts";
+ import type { ToolDefinition, ToolLoadout, ToolLoadoutChanges, ToolNamespace } from "../../core/extensions/types.ts";
+ import type { ModelRegistry } from "../../core/model-registry.ts";
+ import { SETTINGS_DEFAULTS } from "../../core/settings-defaults.ts";
++import type { ShellOutcome } from "../../core/tools/bash.ts";
+ import type { CodemodeMode } from "../../core/settings-manager.ts";
+ import { type TypeBoxAgentTool, wrapToolDefinition } from "../../core/tools/tool-definition-wrapper.ts";
+ import { loadCodemodeExecutor } from "./execute.lazy.ts";
+@@ -100,6 +101,7 @@ export interface CodemodeNestedCall {
+ 	durationMs?: number;
+ 	/** Error text, truncated for display. */
+ 	error?: string;
++	shellOutcome?: ShellOutcome;
+ 	/** Cost in USD of a `models.*` call that reported usage. */
+ 	cost?: number;
+ }
