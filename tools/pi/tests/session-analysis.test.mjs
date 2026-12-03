@@ -55,3 +55,56 @@ test('counts calls, partial usage and UTF-8 output without publishing content', 
   assert.match(report.costNotice, /not a bill/);
   assert.doesNotMatch(JSON.stringify(report), /private-fixture|Ответ|я🛠/);
 });
+
+test('reports nested errors and cancellations separately from Codemode script errors', () => {
+  const report = summarizeTask({ invalidLines: 0, entries: [
+    message('assistant', { content: [call('1', 'codemode'), call('2', 'codemode'), call('3', 'codemode'), call('4', 'bash')] }),
+    message('toolResult', { toolCallId: '1', toolName: 'codemode', isError: false, details: { calls: [
+      { name: 'bash', status: 'error', args: 'private-fixture', error: 'Command exited with code 1' },
+      { name: 'bash', status: 'error' },
+      { name: 'read', status: 'ok' },
+    ] } }),
+    message('toolResult', { toolCallId: '2', toolName: 'codemode', isError: true, details: { calls: [
+      { name: 'bash', status: 'error' },
+      { name: 'read', status: 'cancelled' },
+    ] } }),
+    message('toolResult', { toolCallId: '3', toolName: 'codemode', isError: false, details: { calls: [
+      { name: 'read', status: 'cancelled' },
+    ] } }),
+    message('toolResult', { toolCallId: '4', toolName: 'bash', isError: true }),
+  ] });
+  assert.equal(report.toolCalls, 4);
+  assert.equal(report.toolResults, 4);
+  assert.equal(report.tools.codemode.results, 3);
+  assert.equal(report.tools.codemode.errors, 1);
+  assert.equal(report.tools.bash.errors, 1);
+  assert.deepEqual(report.codemode, {
+    completedWithNestedErrors: 1,
+    nestedTools: {
+      bash: { calls: 3, errors: 3, cancelled: 0 },
+      read: { calls: 3, errors: 0, cancelled: 2 },
+    },
+  });
+  assert.doesNotMatch(JSON.stringify(report), /private-fixture|Command exited/);
+});
+
+test('excludes nested calls when Codemode started before the selected task', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'pi-session-analysis-'));
+  try {
+    const file = join(dir, 'session.jsonl');
+    const start = { ...message('assistant', { content: [call('1', 'codemode')] }), id: 'start', parentId: null };
+    const result = {
+      ...message('toolResult', { toolCallId: '1', toolName: 'codemode', isError: false, details: { calls: [
+        { name: 'bash', status: 'error' },
+      ] } }),
+      id: 'result', parentId: 'start',
+    };
+    await writeFile(file, [start, result].map(row => JSON.stringify(row)).join('\n'));
+    const report = summarizeTask(await selectTask(file, 'result', 'result'));
+    assert.equal(report.toolCalls, 0);
+    assert.equal(report.unmatchedResults, 1);
+    assert.deepEqual(report.codemode, { completedWithNestedErrors: 0, nestedTools: {} });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

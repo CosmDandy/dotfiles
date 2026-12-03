@@ -37,12 +37,14 @@ const usageFields = ['input', 'cacheRead', 'cacheWrite', 'output', 'estimatedUsd
 export function summarizeTask({ entries, invalidLines }) {
   const calls = new Map();
   const tools = new Map();
+  const nestedTools = new Map();
   const models = new Set();
   const usage = Object.fromEntries(usageFields.map(key => [key, { knownTotal: null, missingRecords: 0 }]));
   let modelTurns = 0;
   let finalAnswer = null;
   let unmatchedResults = 0;
   let recordedToolTextBytes = 0;
+  let completedWithNestedErrors = 0;
   const countUsage = record => {
     for (const key of usageFields) {
       const value = key === 'estimatedUsd' ? record?.cost?.total : record?.[key];
@@ -67,18 +69,34 @@ export function summarizeTask({ entries, invalidLines }) {
         const stats = tools.get(block.name) ?? { calls: 0, results: 0, errors: 0, recordedTextBytes: 0 };
         tools.set(block.name, stats);
         stats.calls++;
-        if (block.id) calls.set(block.id, stats);
+        if (block.id) calls.set(block.id, { name: block.name, stats });
       }
     } else if (message?.role === 'toolResult') {
       const bytes = textBlocks(message).reduce((sum, block) => sum + Buffer.byteLength(block.text), 0);
       recordedToolTextBytes += bytes;
-      const stats = calls.get(message.toolCallId);
-      if (stats) {
+      const matched = calls.get(message.toolCallId);
+      if (matched) {
+        const { stats } = matched;
         stats.results++;
         stats.recordedTextBytes += bytes;
         if (message.isError) stats.errors++;
         calls.delete(message.toolCallId);
       } else unmatchedResults++;
+      if (matched?.name === 'codemode' && Array.isArray(message.details?.calls)) {
+        let hasNestedErrors = false;
+        for (const call of message.details.calls) {
+          if (typeof call?.name !== 'string') continue;
+          const nested = nestedTools.get(call.name) ?? { calls: 0, errors: 0, cancelled: 0 };
+          nestedTools.set(call.name, nested);
+          nested.calls++;
+          if (call.status === 'error') {
+            nested.errors++;
+            hasNestedErrors = true;
+          }
+          if (call.status === 'cancelled') nested.cancelled++;
+        }
+        if (!message.isError && hasNestedErrors) completedWithNestedErrors++;
+      }
       if (message.usage) countUsage(message.usage);
     } else if (['usage', 'compaction', 'branch_summary'].includes(entry.type)) {
       modelKey(entry);
@@ -89,6 +107,7 @@ export function summarizeTask({ entries, invalidLines }) {
   const matchedResults = [...tools.values()].reduce((sum, stats) => sum + stats.results, 0);
   return {
     models: [...models], modelTurns, toolCalls, tools: Object.fromEntries(tools),
+    codemode: { completedWithNestedErrors, nestedTools: Object.fromEntries(nestedTools) },
     toolResults: matchedResults + unmatchedResults, callsWithoutResult: toolCalls - matchedResults, unmatchedResults,
     recordedToolTextBytes, finalAnswerCharacters: finalAnswer === null ? null : [...finalAnswer].length,
     invalidTranscriptLines: invalidLines, usage,

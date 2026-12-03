@@ -112,6 +112,10 @@ rediscovered, or say there are none.
 
 Each of these cost real turns; they are the mistakes I actually repeat.
 
+- For a single operation, call a directly available tool. Use Codemode to run
+  independent calls in parallel or filter and combine their results.
+- Keep complex shell or Python logic in one standalone script and check its syntax
+  before execution. Avoid nesting JavaScript, shell, Python, and SSH quoting.
 - In zsh, a glob matching nothing is a hard error, not an empty list. Quote the
   pattern and let the command expand it (`find … -name '*.log'`), or `setopt
   null_glob` in that same call.
