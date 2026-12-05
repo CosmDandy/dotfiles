@@ -40,10 +40,10 @@ index 07a421b..218b17a 100644
  				];
  			zoned[0] = OSC133_ZONE_START + zoned[0];
  			zoned[zoned.length - 1] = OSC133_ZONE_END + OSC133_ZONE_FINAL + zoned[zoned.length - 1];
-+			if (foldRow === undefined) {
++			if (foldRow === undefined || this.expanded) {
 +				transferCopyRows(lines, zoned);
 +			} else {
-+				const tail = this.expanded ? foldRow : lines.length - TAIL_ROWS - VERTICAL_PADDING;
++				const tail = lines.length - TAIL_ROWS - VERTICAL_PADDING;
 +				transferCopyRows(lines, zoned, 0, 0, foldRow);
 +				transferCopyRows(lines, zoned, foldRow + 1, tail);
 +			}

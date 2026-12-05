@@ -48,7 +48,7 @@ index 53212fd..0a7593a 100644
 +		});
  		if (tui instanceof TuiAltScreen) {
  			tui.decorateFrame = (screen, layout) => {
- 				const mode = this.chatContainer.mode;
+ 				this.chatContainer.updatePromptFolds();
 @@ -1043,6 +1055,7 @@ export class InteractiveMode {
  	}
  
