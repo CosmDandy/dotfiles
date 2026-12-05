@@ -20,6 +20,8 @@ return {
         'html',
         'css',
         'javascript',
+        'typescript',
+        'tsx',
         'diff',
         'lua',
         'luadoc',
