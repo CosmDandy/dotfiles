@@ -101,7 +101,7 @@ func TestRibbonSegments(t *testing.T) {
 }
 
 func TestContextColors(t *testing.T) {
-	for pct, color := range map[int]string{0: green, 29: green, 30: warn, 44: warn, 45: danger, 99: danger} {
+	for pct, color := range map[int]string{0: green, 44: green, 45: warn, 54: warn, 55: danger, 99: danger} {
 		data, _ := json.Marshal(map[string]any{"context_window": map[string]int{"used_percentage": pct}})
 		out := renderStatus(t, string(data), "100")
 		if !strings.Contains(out, color) {

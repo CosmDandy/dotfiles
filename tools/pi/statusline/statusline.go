@@ -47,12 +47,11 @@ var (
 	sep  = gray
 )
 
-// NOTE: the red threshold must equal CLAUDE_AUTOCOMPACT_PCT_OVERRIDE —
-// change them as a pair, or the bar turns red only after the compact and
-// warns about nothing. Yellow sits 15pp below to leave room to wrap up.
+// Pi warns at 45% and turns red at 55%, before auto-compaction at 65%
+// (see tools/pi/patches/pi-runtime-policy.patch).
 const (
-	ctxYellow = 30
-	ctxRed    = 45
+	ctxYellow = 45
+	ctxRed    = 55
 
 	// The cache is shown only when it actually dips — it sits at 85-95%
 	// normally, and an evergreen indicator carried no information.

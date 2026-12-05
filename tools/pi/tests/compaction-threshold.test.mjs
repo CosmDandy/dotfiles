@@ -31,7 +31,7 @@ try {
     }\n`);
   const should = (await import(join(pkg, "dist/core/compaction/compaction.js"))).shouldCompact;
   for (const window of [0,101,272000,500000]) {
-    const t = Math.ceil(window * .75);
+    const t = Math.ceil(window * 65 / 100);
     for (const n of [t-1,t,t+1]) for (const enabled of [false,true]) {
       assert.equal(should(n,window,{enabled,reserveTokens:7,keepRecentTokens:1}), enabled && window > 0 && n >= t);
     }
@@ -47,7 +47,7 @@ try {
   }})});
   try {
     for (const [id,window] of models) for (const delta of [-1,0,1]) {
-      const n = window*.75+delta, expected = delta >= 0 ? ["threshold"] : [];
+      const n = Math.ceil(window * 65 / 100)+delta, expected = delta >= 0 ? ["threshold"] : [];
       const trace=join(tmp,"log"), path=join(tmp,id+"-"+n+".jsonl");writeFileSync(trace,"");
       const cli=spawnSync(bin,["--offline","--session",path,"--no-extensions","--no-mcp","--no-skills","--no-tools","--no-context-files",
         "-e",provider,"-e",alias,"--model","openai-codex/"+id,"-p","synthetic history"],{env:{...env,USAGE:String(n),TRACE:trace},cwd,encoding:"utf8",timeout:12000});

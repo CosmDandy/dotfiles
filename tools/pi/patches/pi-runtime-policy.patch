@@ -9,7 +9,7 @@ index cb95a0e..92a804e 100644
 -	if (!settings.enabled) return false;
 -	return contextTokens > contextWindow - settings.reserveTokens;
 +	// Automatic compaction uses the effective window, independent of the model ID and summary budget.
-+	return settings.enabled && contextWindow > 0 && contextTokens >= contextWindow * 0.75;
++	return settings.enabled && contextWindow > 0 && contextTokens * 100 >= contextWindow * 65;
  }
  
  // ============================================================================
