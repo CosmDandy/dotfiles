@@ -15,7 +15,6 @@ const { McpClient } = await load("@earendil-works/pi-mcp/dist/client.js");
 const template = readFileSync(new URL("../mcp.json", import.meta.url), "utf8");
 const config = JSON.parse(template).mcpServers.knowledge;
 const sandbox = mkdtempSync(join(tmpdir(), "pi-knowledge-"));
-const previousTokenFile = process.env.KNOWLEDGE_TOKEN_FILE;
 try {
   const testAgentDir = join(sandbox, "agent");
   const cwd = join(sandbox, "project");
@@ -35,22 +34,28 @@ try {
   assert.equal(itsaplan.url, "https://192.168.20.210:18443/api/mcp");
   assert.equal(itsaplan.enabled, false);
   assert.equal(itsaplan.exposure, "deferred");
-  assert.equal(itsaplan.headers?.Authorization, undefined);
 
-  const tokenFile = join(sandbox, "token with spaces");
-  process.env.KNOWLEDGE_TOKEN_FILE = tokenFile;
-  writeFileSync(tokenFile, "fixture-token\n", { mode: 0o600 });
-  assert.equal(resolveHeadersOrThrow(config.headers, "test").Authorization, "Bearer fixture-token");
-  writeFileSync(tokenFile, "rotated-fixture-token\n");
-  assert.equal(resolveHeadersOrThrow(config.headers, "test").Authorization, "Bearer rotated-fixture-token");
-  writeFileSync(tokenFile, " \n\t");
-  assert.throws(() => resolveHeadersOrThrow(config.headers, "test"), /Failed to resolve/);
-  rmSync(tokenFile);
-  assert.throws(() => resolveHeadersOrThrow(config.headers, "test"), /Failed to resolve/);
+  for (const [name, variable] of [["knowledge", "KNOWLEDGE_TOKEN_FILE"], ["itsaplan", "ITSAPLAN_TOKEN_FILE"]]) {
+    const tokenFile = join(sandbox, `${name} token`);
+    const previous = process.env[variable];
+    const authorization = () => resolveHeadersOrThrow(servers.get(name).headers, name).Authorization;
+    try {
+      process.env[variable] = tokenFile;
+      writeFileSync(tokenFile, "fixture-token\n", { mode: 0o600 });
+      assert.equal(authorization(), "Bearer fixture-token");
+      writeFileSync(tokenFile, "rotated-fixture-token\n");
+      assert.equal(authorization(), "Bearer rotated-fixture-token");
+      writeFileSync(tokenFile, " \n\t");
+      assert.throws(authorization, /Failed to resolve/);
+      rmSync(tokenFile);
+      assert.throws(authorization, /Failed to resolve/);
+    } finally {
+      if (previous === undefined) delete process.env[variable];
+      else process.env[variable] = previous;
+    }
+  }
   console.log("PASS: native MCP config loader; deferred exposure; external token; rotation on resolution; missing/empty token fails closed");
 } finally {
-  if (previousTokenFile === undefined) delete process.env.KNOWLEDGE_TOKEN_FILE;
-  else process.env.KNOWLEDGE_TOKEN_FILE = previousTokenFile;
   rmSync(sandbox, { recursive: true, force: true });
 }
 

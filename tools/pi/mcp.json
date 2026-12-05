@@ -20,6 +20,9 @@
     },
     "itsaplan": {
       "url": "https://192.168.20.210:18443/api/mcp",
+      "headers": {
+        "Authorization": "!token=$(tr -d '[:space:]' < \"${ITSAPLAN_TOKEN_FILE:-$HOME/.config/itsaplan/token}\") && test -n \"$token\" && printf 'Bearer %s' \"$token\""
+      },
       "exposure": "deferred",
       "enabled": false,
       "description": "Find and manage projects, issues, and tasks in the private It’s a Plan instance."

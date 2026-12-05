@@ -285,9 +285,19 @@ Context7 ищет документацию публичных библиотек
 NODE_EXTRA_CA_CERTS="$HOME/.config/itsaplan/local-ca.crt" pi
 ```
 
-В `/mcp` включи `itsaplan` и выбери **Sign in**. OAuth использует личный
-аккаунт It’s a Plan. Pi хранит токены в `~/.pi/agent/mcp-auth.json`, не в
-dotfiles. Для DevPod сертификат и вход нужны в том контейнере, где работает Pi.
+Сохрани личный API-токен It’s a Plan в `~/.config/itsaplan/token` (`0600`)
+и включи `itsaplan` в `/mcp`. OAuth-вход не нужен. При подключении Pi читает
+файл и отправляет `Authorization: Bearer …` по HTTPS, не записывая значение
+в `mcp.json`, shell environment или dotfiles. `ITSAPLAN_TOKEN_FILE` позволяет
+указать другой путь. Если файла нет или он пустой, подключение не состоится.
+
+Файл нужен на той машине или в том DevPod, где запущен Pi. Не клади его
+в workspace. `0600` защищает от других пользователей, но не от инструментов
+агента, запущенных под тем же пользователем.
+
+Если `itsaplan` уже добавлен с OAuth, Home Manager сохранит старую запись.
+Чтобы получить шаблон с ключом, удали только эту запись через
+`pi mcp remove itsaplan` и повтори активацию dotfiles.
 
 ## Настройки запуска и клавиши
 
