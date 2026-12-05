@@ -79,8 +79,7 @@ reasoning is not a check, and neither is a green suite that never touches your d
 - Every step: run the check that exists — build, test, lint, `--check` — and name it.
   Confirm the new state, don't trust the exit code of the command that made it.
 - A change that invalidates something written in memory or a note is not done until that
-  line is fixed (a note: `propose_edit`). Memory is as-is and present tense: how it works
-  now, not history.
+  correction is staged for review. Memory describes the current state, not the work log.
 
 ## Tools
 
@@ -105,8 +104,16 @@ ends up in my hands, say what stopped you from running it.
 
 Project knowledge lives in the vault (the `knowledge` MCP), not in local memory files.
 Tool unreachable: say so and carry on; a local memory file is not the fallback.
-End of a substantial session: propose notes for decisions and facts that would otherwise be
-rediscovered, or say there are none.
+Before finishing, ask: would someone make a wrong decision because a durable fact about a
+specific object is missing or stale? If not, write nothing. Do not copy Git/IaC inventory,
+diagnostic steps, or session summaries. Keep one current answer in the object's section.
+Write only when the server advertises the draft contract (`propose_edit` takes `expected_revision`).
+Use `resolve_target` and pass its target, revision and section-only prose to `propose_edit`.
+For the code-kvt VM pilot use the exact VM name; attest `verified_fact` for a missing child only
+with a separately verified first durable fact. Never create standalone VM notes. For a genuinely
+new note use `propose_note`; reuse the same review topic for related changes. Re-read on conflict.
+Never guess targets or fall back to whole-note edits. Report `staged` as queued, not an opened PR;
+`unchanged` and `withdrawn` aren't publications. `list_proposals` shows open reviews, not merges.
 
 ## Shell
 
