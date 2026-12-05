@@ -1125,6 +1125,7 @@ export default function compactTools(pi: ExtensionAPI) {
   // Only rendering changes; tool definitions, execution and model-facing results stay intact.
   pi.registerToolRenderer((toolName, next) => {
     if (toolName === "subagent") return subagentChat(next());
+
     const mcp = toolName.startsWith("mcp__");
     const [server, action] = mcp ? toolName.slice(5).split(/__(.*)/, 2) : [];
     const list = listTools.has(toolName);
@@ -1579,6 +1580,6 @@ export default function compactTools(pi: ExtensionAPI) {
           [theme.colors, result.content, result.structuredContent, showDiff, deltaOutput, details?.scopeLabels, language, padding, tailRows, context.isError], render);
       },
     };
-    return renderers;
+    return toolName === "foreman_worker" ? subagentChat(renderers, true) : renderers;
   });
 }

@@ -205,6 +205,20 @@ try {
   themes.initTheme("dark", false);
   assert.equal(timers.size, 0, "finished cards release their animation timer");
 
+  const earlyRun = "00000000-0000-0000-0000-000000000003";
+  const foreman = tool("foreman_worker", { action: "resume", worker: "some-worker-id" });
+  foreman.markExecutionStarted();
+  events.emit("subagent:async-complete", { runId: earlyRun, state: "failed", durationMs: 2000, error: "synthetic failure",
+    results: [{ agent: "foreman-worker", tokens: 22, status: "failed" }] });
+  finish(foreman, "detached message", false, { asyncId: earlyRun, foremanLabel: "actual-label", mode: "single" });
+  assert.match(body(foreman), /^ subagents · actual-label 22 tok — synthetic failure +2 s/m);
+  assert.doesNotMatch(body(foreman), /some-worker-id|foreman-worker|detached message/);
+  assert.ok(rows(foreman, 20).every(row => visibleWidth(row) <= 20));
+  assert.equal(timers.size, 0, "completion before receipt settles rather than restarting animation");
+  const manage = tool("foreman_worker", { action: "status", worker: "actual-label" }, "foreman-status");
+  finish(manage, "exited", false, { mode: "management" });
+  assert.match(body(manage), /foreman_worker/);
+
   const wideNames = tool("subagent", { tasks: [
     { agent: "審査員", model: "Sol" }, { agent: "agent", model: "Astra" },
   ] }, "wide-agent-names");

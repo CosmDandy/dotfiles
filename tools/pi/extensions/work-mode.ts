@@ -1,27 +1,17 @@
-import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Type } from "typebox";
-import { StringEnum } from "@earendil-works/pi-ai";
 import { getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { fleetFooterContext } from "../subagents/fleet-footer.ts";
+import { registerForemanWorkers, workerName } from "../subagents/foreman-workers.ts";
 import { registerTuiLiveness } from "../subagents/session-liveness.ts";
 
 const childTools = ["read", "grep", "find", "ls", "bash", "contact_supervisor"];
-const workerName = "foreman-worker";
 const workerTools = ["read", "grep", "find", "ls", "bash", "edit", "write"];
 const foremanTools = new Set(["foreman_worker", "foreman_diff"]);
-const foremanEntry = "work-mode-foreman";
 
 type Mode = "execute" | "explore" | "foreman";
-type WorkerState = { id?: string; pending?: string };
-type RpcData = {
-  text?: string;
-  details?: { asyncId?: string; runId?: string; lifecycleStatus?: { processTerminal?: { state: string } } };
-};
-type RpcReply = { success: true; data: RpcData } | { success: false; error: { message: string } };
-class RpcTimeout extends Error {}
 
 const readOnlyTools = new Set([
   "read", "grep", "find", "ls", "codex_web_search",
@@ -75,8 +65,7 @@ export default async function (pi: ExtensionAPI) {
   let agents = false;
   let ceiling: CeilingRegistration | undefined;
   let workerRegistration: { dispose(): void } | undefined;
-  let worker: WorkerState = {};
-  let dispatching = false;
+  const foreman = registerForemanWorkers(pi, () => mode === "foreman" && !!workerRegistration);
   const agentTools = new Set<string>();
   const mayDelegate = () => mode === "execute" && agents;
   const launchDenied = () => mode !== "execute"
@@ -96,7 +85,7 @@ export default async function (pi: ExtensionAPI) {
       version: 1,
       name: workerName,
       definition: {
-        description: "Single local implementation worker for Foreman mode",
+        description: "Local implementation worker for Foreman mode",
         systemPrompt: "Implement only the approved brief in the current working copy. Preserve unrelated changes. Do not delegate, push, deploy or change system settings. Run relevant checks. If blocked or a decision would change the brief, stop and report it. Return changed paths, observed check results and open issues.",
         systemPromptMode: "append",
         tools: workerTools,
@@ -108,50 +97,6 @@ export default async function (pi: ExtensionAPI) {
     if (!request.result) throw new Error("The managed pi-subagents package is not available.");
     if (!request.result.ok) throw request.result.error;
     return request.result.registration;
-  }
-
-  function rpc(method: string, params: object, requestId = randomUUID()): Promise<RpcData> {
-    return new Promise((resolve, reject) => {
-      const unsubscribe = pi.events.on(`subagents:rpc:v1:reply:${requestId}`, payload => {
-        clearTimeout(timer);
-        unsubscribe();
-        const reply = payload as RpcReply;
-        if (reply.success) resolve(reply.data);
-        else reject(new Error(reply.error.message));
-      });
-      const timer = setTimeout(() => {
-        unsubscribe();
-        reject(new RpcTimeout(`No pi-subagents reply for ${method} (${requestId}).`));
-      }, 30_000);
-      pi.events.emit("subagents:rpc:v1:request", { version: 1, requestId, method, params });
-    });
-  }
-
-  function saveForeman() {
-    pi.appendEntry(foremanEntry, mode === "foreman" ? worker : null);
-  }
-
-  async function workerStatus() {
-    const current = worker;
-    const id = current.pending ?? current.id;
-    if (!id) return { text: "No Foreman worker has started." };
-    const result = await rpc("status", { id });
-    if (worker === current && current.pending && result.details?.runId) {
-      worker = { id: result.details.runId };
-      saveForeman();
-    }
-    return result;
-  }
-
-  async function workerActive() {
-    if (dispatching) return true;
-    if (!worker.id && !worker.pending) return false;
-    try {
-      const { details } = await workerStatus();
-      return dispatching || !!worker.pending || details?.runId !== worker.id || details?.lifecycleStatus?.processTerminal?.state !== "observed";
-    } catch {
-      return true;
-    }
   }
 
   const packageDir = join(getAgentDir(), "subagent-package", "pi-subagents");
@@ -207,64 +152,17 @@ export default async function (pi: ExtensionAPI) {
   const textResult = (text: string) => ({ content: [{ type: "text" as const, text }], details: {} });
 
   pi.registerTool({
-    name: "foreman_worker",
-    label: "Foreman worker",
-    description: "Start one worker after user authorization, steer it while active, or resume its saved context for the next step. Status and stop target only this worker. Completion wakes this session; return control instead of polling.",
-    parameters: Type.Object({
-      action: StringEnum(["start", "steer", "resume", "status", "stop"] as const),
-      message: Type.Optional(Type.String()),
-    }),
-    defaultActive: false,
-    async execute(_id, { action, message }) {
-      if (mode !== "foreman" || !workerRegistration) throw new Error("Foreman worker is unavailable.");
-      if (dispatching) throw new Error("A Foreman worker operation is already in progress.");
-      dispatching = true;
-      try {
-        if (action === "status") return textResult((await workerStatus()).text ?? "No status returned.");
-        if (worker.pending) throw new Error("Check worker status before issuing further commands; the launch receipt was lost.");
-        const id = worker.id;
-        if (action === "stop") {
-          if (!id) throw new Error("No Foreman worker has started.");
-          await rpc("stop", { id });
-          return textResult("Stop requested. Wait for confirmation before leaving Foreman.");
-        }
-        if (!message?.trim()) throw new Error("Provide the approved brief or a follow-up message.");
-        if (action === "steer") {
-          if (!id) throw new Error("No Foreman worker has started.");
-          return textResult((await rpc("steer", { id, message })).text ?? "Guidance sent.");
-        }
-        if (action === "start" && id) throw new Error("A Foreman worker already exists. Steer or resume it instead.");
-        if (action === "resume" && !id) throw new Error("No Foreman worker to resume.");
-        const requestId = randomUUID();
-        const method = action === "start" ? "spawn" : "resume";
-        worker = { id, pending: `rpc-${method}-${requestId}` };
-        saveForeman();
-        try {
-          const result = await rpc(method, id ? { id, message } : { agent: workerName, task: message, context: "fresh" }, requestId);
-          if (!result.details?.asyncId) throw new RpcTimeout("Worker launch did not return a run ID.");
-          worker = { id: result.details.asyncId };
-          return textResult(result.text ?? "Worker started in the background.");
-        } catch (error) {
-          if (!(error instanceof RpcTimeout)) worker = { id };
-          throw error;
-        } finally {
-          saveForeman();
-        }
-      } finally {
-        dispatching = false;
-      }
-    },
-  });
-
-  pi.registerTool({
     name: "foreman_diff",
     label: "Foreman diff",
-    description: "Inspect tracked changes against HEAD in the current working copy without executing a shell. Read reported new files separately.",
-    parameters: Type.Object({}),
+    description: "Inspect tracked changes against HEAD without a shell. Optionally select an exact Foreman worker ID or label to review its worktree. Read reported new files separately.",
+    parameters: Type.Object({ worker: Type.Optional(Type.String()) }),
     defaultActive: false,
-    async execute(_id, _params, signal, _onUpdate, ctx) {
+    async execute(_id, { worker }, signal, _onUpdate, ctx) {
+      if (mode !== "foreman") throw new Error("Switch to Foreman to use this tool.");
+      const cwd = worker === undefined ? ctx.cwd : foreman.worktreeFor(worker);
+      if (!cwd) throw new Error("No exact Foreman worker in this session matches that target.");
       const result = await pi.exec("git", ["--no-pager", "diff", "--no-ext-diff", "--no-textconv", "HEAD", "--"], {
-        cwd: ctx.cwd, signal, timeout: 5000, maxBuffer: 256 * 1024,
+        cwd, signal, timeout: 5000, maxBuffer: 256 * 1024,
       });
       if (result.code !== 0) throw new Error(result.truncated ? "Diff exceeds 256 KiB. Read changed files individually." : result.stderr.trim() || "Git diff did not complete.");
       return textResult(result.stdout || "No tracked changes against HEAD.");
@@ -332,8 +230,8 @@ export default async function (pi: ExtensionAPI) {
   }
 
   async function canLeaveForeman(ctx: ExtensionContext) {
-    if (mode !== "foreman" || !(await workerActive())) return true;
-    ctx.ui.notify("Wait for the Foreman worker to stop before leaving the session or mode.", "warning");
+    if (mode !== "foreman" || !(await foreman.active())) return true;
+    ctx.ui.notify("Wait for the Foreman workers to stop before leaving the session or mode.", "warning");
     return false;
   }
 
@@ -354,9 +252,8 @@ export default async function (pi: ExtensionAPI) {
     if (wasForeman) {
       workerRegistration?.dispose();
       workerRegistration = undefined;
-      worker = {};
     }
-    if (wasForeman || mode === "foreman") saveForeman();
+    if (wasForeman || mode === "foreman") foreman.save(mode === "foreman");
     ceiling?.update(capability());
     if (mode === "execute") {
       setExecuteTools(executeTools ?? pi.getActiveTools());
@@ -374,7 +271,7 @@ export default async function (pi: ExtensionAPI) {
   pi.registerShortcut("shift+tab", workMode);
   pi.registerCommand("work-mode", { description: workMode.description, handler: (_args, ctx) => toggleWorkMode(ctx) });
   pi.registerCommand("foreman", {
-    description: "Toggle Foreman mode with one background implementation worker",
+    description: "Toggle read-only Foreman mode with background implementation workers",
     handler: async (_args, ctx) => switchMode(mode === "foreman" ? "execute" : "foreman", ctx),
   });
 
@@ -394,12 +291,10 @@ export default async function (pi: ExtensionAPI) {
   pi.registerShortcut("alt+g", agentsMode);
   pi.registerCommand("toggle-agents", { description: agentsMode.description, handler: (_args, ctx) => toggleAgents(ctx) });
 
-  pi.on("session_start", (_event, ctx) => {
-    const saved = ctx.sessionManager.getEntries().findLast(entry => entry.type === "custom" && entry.customType === foremanEntry);
-    if (saved?.type === "custom" && saved.data) {
+  pi.on("session_start", async (event, ctx) => {
+    if (await foreman.restore(ctx, event.reason === "fork")) {
       executeTools = pi.getActiveTools();
       mode = "foreman";
-      worker = saved.data as WorkerState;
       try { workerRegistration = registerWorker(); }
       catch (error) { ctx.ui.notify(String(error), "warning"); }
     }
@@ -432,7 +327,7 @@ export default async function (pi: ExtensionAPI) {
       event.systemPromptOptions.sections["work_mode"] = `Execute profile: ${profile.name}. ${profile.instructions}${delegation}`;
     } else if (mode === "foreman") {
       event.systemPromptOptions.sections["work_mode"] = `Foreman mode (${profile.name}): ${profile.instructions}
-You own the discussion, decisions, brief and acceptance. Selecting this mode enables delegation, not permission to implement an unapproved task. After authorization, delegate all implementation and test commands to the single foreman_worker. Include the goal, scope, constraints and acceptance checks. Do not implement directly or fall back to another executor. Steer the live worker only when guidance changes. After its result, inspect the actual diff and check evidence; resume the same worker for follow-ups. When a worker is active, return control instead of waiting or polling. Do not accept a report without checking it.`;
+You own the discussion, decisions, brief and acceptance. Selecting this mode enables delegation, not permission to implement an unapproved task. After authorization, delegate implementation and test commands through foreman_worker. Use one worker for an ordinary task; start concurrent workers only for genuinely independent approved scopes with distinct existing worktrees and labels. Include the goal, scope, constraints and acceptance checks. Do not implement directly or fall back to another executor. Target steering, stopping and resuming by the exact worker ID or label. After each result, inspect the actual diff and check evidence; resume the same worker for follow-ups. Return control instead of waiting or polling. Do not accept a report without checking it.`;
     } else {
       event.systemPromptOptions.sections["work_mode"] =
         "Explore mode: investigate without changing files or external state. Clarify the goal and scope, surface relevant trade-offs, and propose a next step or concise plan when useful. Wait for the user to switch to Execute before implementing.";

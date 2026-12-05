@@ -5,6 +5,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
+import { stripVTControlCharacters } from "node:util";
 
 const source = fileURLToPath(new URL("../", import.meta.url));
 const packageDir = process.env.PI_TEST_SUBAGENTS;
@@ -21,13 +22,14 @@ const prompt = text => { send("-l", text); send("Enter"); };
 const frame = () => tmux("capture-pane", "-p", "-t", pane);
 const requests = () => existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map(JSON.parse) : [];
 
-async function waitFor(predicate, label) {
-  const until = Date.now() + 15000;
+async function waitFor(predicate, label, timeout = 15000) {
+  const until = Date.now() + timeout;
   do {
     if (predicate()) return;
     await delay(60);
   } while (Date.now() < until);
-  assert.fail(`${label} did not appear:\n${frame()}\n${JSON.stringify(requests())}`);
+  const recent = requests().slice(-15).map(({ key, model, phase }) => ({ key: key?.slice(0, 80), model, phase }));
+  assert.fail(`${label} did not appear:\n${frame()}\n${JSON.stringify(recent)}`);
 }
 
 try {
@@ -37,6 +39,8 @@ try {
   writeFileSync(workFile, "initial\n");
   git("add", "--", "work.txt");
   git("commit", "-qm", "Fixture", "--no-gpg-sign");
+  const fleetRoots = Array.from({ length: 10 }, (_, i) => join(directory, "workers", `worker-${i + 1}`));
+  for (const [i, root] of fleetRoots.entries()) git("worktree", "add", "-q", "-b", `probe-${i + 1}`, root);
   mkdirSync(join(agent, "extensions", "subagent"), { recursive: true });
   writeFileSync(join(agent, "AGENTS.md"), "GLOBAL_CONTEXT_SENTINEL\n");
   writeFileSync(join(directory, "AGENTS.md"), "PROJECT_CONTEXT_SENTINEL\n");
@@ -86,8 +90,17 @@ export default pi => {
       const messages = context.messages.filter(m => m.role === "user").map(m => typeof m.content === "string"
         ? m.content : m.content.filter(c => c.type === "text").map(c => c.text).join(""));
       const last = messages.at(-1);
-      const key = last?.match(/child_[a-z_]+_sentinel/g)?.at(-1) ?? last;
-      const text = "DONE " + key;
+      const key = last?.match(/child_[a-z_0-9]+_sentinel/g)?.at(-1) ?? last;
+      const foregroundText = /^<pi_subagents_notice/.test(key ?? "") ? "WORKER NOTIFICATION" : "DONE " + key;
+      const report = {
+        criteriaSatisfied: [1, 2].map(n => ({ id: "criterion-" + n, status: "satisfied", evidence: "fake-provider fixture" })),
+        changedFiles: [], testsAddedOrUpdated: [], commandsRun: [{ command: "fixture", result: "passed", summary: "observed" }],
+        validationOutput: ["observed"], residualRisks: ["none"], noStagedFiles: true,
+      };
+      const isFleetChild = model.id === "other" && /^child_fleet_/.test(key ?? "");
+      const text = isFleetChild && key !== "child_fleet_10_sentinel"
+        ? foregroundText + "\\n\\n" + String.fromCharCode(96).repeat(3) + "acceptance-report\\n" + JSON.stringify(report) + "\\n" + String.fromCharCode(96).repeat(3)
+        : foregroundText;
       const [id, name, args] = ["child_basic_sentinel", "child_fresh_sentinel", "child_bg_sentinel", "child_specialist_sentinel"].includes(key)
         ? [key, "bash", { command: key === "child_fresh_sentinel" ? "sleep 3; printf '%s%s' pi_shell _ok" : "printf '%s%s' pi_shell _ok" }] : {
         basic_delegate_probe: ["basic-probe", "subagent", { agent: "basic", task: "child_basic_sentinel", context: "fresh", async: false }],
@@ -101,20 +114,35 @@ export default pi => {
           { agent: "reviewer", task: "child_card_second_sentinel" },
         ] }],
         child_card_first_sentinel: ["card-shell", "bash", { command: "sleep 12; printf '%s%s' private_ stdout" }],
-        foreman_first: ["foreman-first", "foreman_worker", { action: "start", message: "child_foreman_first_sentinel" }],
-        foreman_duplicate: ["foreman-duplicate", "foreman_worker", { action: "start", message: "child_foreman_duplicate_sentinel" }],
-        foreman_resume: ["foreman-resume", "foreman_worker", { action: "resume", message: "child_foreman_resume_sentinel" }],
+        foreman_first: ["foreman-first", "foreman_worker", { action: "start", label: "primary", message: "child_foreman_first_sentinel" }],
+        foreman_duplicate: ["foreman-duplicate", "foreman_worker", { action: "start", label: "primary", message: "child_foreman_duplicate_sentinel" }],
+        foreman_overlap: ["foreman-overlap", "foreman_worker", { action: "start", label: "overlap", message: "child_foreman_duplicate_sentinel" }],
+        foreman_resume: ["foreman-resume", "foreman_worker", { action: "resume", worker: "primary", message: "child_foreman_resume_sentinel" }],
+        foreman_overflow: ["fleet-overflow", "foreman_worker", { action: "start", label: "over-cap", message: "child_fleet_overflow_sentinel" }],
+        foreman_reuse: ["fleet-reuse", "foreman_worker", { action: "start", label: "replacement", cwd: ${JSON.stringify(fleetRoots[1])}, message: "child_fleet_replacement_sentinel" }],
+        foreman_steer: ["fleet-steer", "foreman_worker", { action: "steer", worker: "fleet-1", message: "child_fleet_steered_sentinel" }],
+        foreman_exact: ["fleet-exact", "foreman_worker", { action: "status", worker: "fleet" }],
+        foreman_stop: ["fleet-stop", "foreman_worker", { action: "stop", worker: "fleet-2" }],
+        foreman_status: ["fleet-status", "foreman_worker", { action: "status" }],
         foreman_direct_write: ["foreman-direct", "write", { path: "not-allowed", content: "blocked" }],
         execute_after_foreman: ["execute-after-foreman", "write", { path: "execute-restored", content: "restored" }],
         foreman_check_diff: ["foreman-check", "foreman_diff", {}],
         child_foreman_first_sentinel: ["child-write", "edit", { path: "work.txt", edits: [{ oldText: "initial", newText: "first" }] }],
         child_foreman_resume_sentinel: ["child-follow-up", "edit", { path: "work.txt", edits: [{ oldText: "first", newText: "resumed" }] }],
       }[key] ?? [];
-      const call = id && !context.messages.some(m => m.role === "toolResult" && m.toolCallId === id)
-        ? { type: "toolCall", id, name, arguments: args } : undefined;
+      const tools = getCurrentTools(context.messages).map(t => t.name);
+      const specs = tools.includes("foreman_worker") && key?.startsWith("child_") ? [] : key === "foreman_fleet" ? ${JSON.stringify(fleetRoots)}.map((cwd, i) => ({
+        type: "toolCall", id: "fleet-" + (i + 1), name: "foreman_worker",
+        arguments: { action: "start", label: "fleet-" + (i + 1), cwd, message: "child_fleet_" + (i + 1) + "_sentinel" },
+      })) : id ? [{ type: "toolCall", id, name, arguments: args }]
+        : /^child_fleet_(?:[0-9]+|replacement)_sentinel$/.test(key) ? [{
+          type: "toolCall", id: "gate", name: "bash", arguments: { command: "while [ ! -f .release ]; do sleep 0.1; done", timeout: 150 },
+        }] : [];
+      const calls = specs.filter(call => !context.messages.some(m => m.role === "toolResult" && m.toolCallId === call.id));
+      const call = calls[0];
       const input = key === "child_card_first_sentinel" ? 30 : key === "child_card_second_sentinel" ? 20 : 10;
       const response = {
-        role: "assistant", content: [call ?? { type: "text", text }], api: model.api, provider: model.provider, model: model.id,
+        role: "assistant", content: call ? calls : [{ type: "text", text }], api: model.api, provider: model.provider, model: model.id,
         usage: { input, output: 10, cacheRead: 0, cacheWrite: 0, totalTokens: input + 10, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
         timestamp: Date.now(), stopReason: call ? "toolUse" : "stop",
       };
@@ -122,13 +150,15 @@ export default pi => {
       trace({ phase: "start", reasoning: options?.reasoning, inherited: messages.includes("parent_history_sentinel"),
         systemPrompt: ["basic_delegate_probe", "child_basic_sentinel"].includes(key) ? getCurrentSystemPrompt(context.messages) : undefined,
         workerContext: messages.some(text => text?.includes("child_foreman_first_sentinel")),
-        tools: getCurrentTools(context.messages).map(t => t.name),
-        result: id && context.messages.find(m => m.role === "toolResult" && m.toolCallId === id)?.content });
+        tools,
+        result: context.messages.find(m => m.role === "toolResult" && m.toolCallId === (id ?? specs[0]?.id))?.content });
       setTimeout(() => {
         stream.push({ type: "start", partial: response });
         if (call) {
-          stream.push({ type: "toolcall_start", contentIndex: 0, partial: response });
-          stream.push({ type: "toolcall_end", contentIndex: 0, toolCall: call, partial: response });
+          for (const [contentIndex, toolCall] of calls.entries()) {
+            stream.push({ type: "toolcall_start", contentIndex, partial: response });
+            stream.push({ type: "toolcall_end", contentIndex, toolCall, partial: response });
+          }
         } else {
           stream.push({ type: "text_start", contentIndex: 0, partial: response });
           stream.push({ type: "text_delta", contentIndex: 0, delta: text, partial: response });
@@ -152,6 +182,8 @@ export default pi => {
     "env", "-i", `PATH=${process.env.PATH}`, `HOME=${directory}`, `PI_CODING_AGENT_DIR=${agent}`,
     `PROBE_LOG=${log}`, `PI_SUBAGENTS_TEMP_ROOT=${join(directory, "subagent-runs")}`, "TERM=xterm-256color", "COLORTERM=truecolor", "PI_TELEMETRY=0", process.env.PI_TEST_BIN ?? "pi",
     "--offline", "--no-approve", "--no-mcp", "--tui-mode", "regular", "--model", "probe/main:xhigh", "parent_history_sentinel").trim();
+  const terminalLog = join(directory, "terminal.log");
+  tmux("pipe-pane", "-t", pane, `cat >> '${terminalLog}'`);
   await waitFor(() => frame().includes("DONE parent_history_sentinel"), "parent prompt");
   prompt("/subagents");
   const roles = ["code-reviewer", "compliance-audit", "devils-advocate", "performance-audit", "skeptic", "ux-audit"];
@@ -297,9 +329,12 @@ export default pi => {
   await waitFor(() => requests().some(r => r.key === "child_foreman_first_sentinel" && r.phase === "start"), "Foreman worker start");
   await waitFor(() => frame().includes("DONE foreman_first"), "parent returns control while worker runs");
   prompt("/foreman");
-  await waitFor(() => frame().includes("Wait for the Foreman worker to stop"), "cannot exit while worker writes");
+  await waitFor(() => frame().includes("Wait for the Foreman workers to stop"), "cannot exit while worker writes");
+  assert.match(frame(), /^ {3}[●◌] primary\b/m);
   prompt("foreman_duplicate");
-  await waitFor(() => requests().some(r => r.key === "foreman_duplicate" && JSON.stringify(r.result)?.includes("already exists")), "duplicate worker rejection");
+  await waitFor(() => requests().some(r => r.key === "foreman_duplicate" && JSON.stringify(r.result)?.includes("already exists")), "duplicate label rejection");
+  prompt("foreman_overlap");
+  await waitFor(() => requests().some(r => r.key === "foreman_overlap" && JSON.stringify(r.result)?.includes("owns this worktree")), "overlapping worktree rejection");
   prompt("/reload");
   await waitFor(() => /\bFOREMAN\b/.test(frame()) && /reloaded/i.test(frame()), "Foreman restored on reload");
   assert.equal(readFileSync(workFile, "utf8"), "initial\n", "the worker was still running during reload");
@@ -313,12 +348,65 @@ export default pi => {
   prompt("foreman_check_diff");
   await waitFor(() => requests().some(r => r.key === "foreman_check_diff" && JSON.stringify(r.result)?.includes("+resumed")), "Foreman sees the real diff");
   await waitFor(() => frame().includes("DONE foreman_check_diff"), "Foreman diff turn completes");
+
+  const fleet = Array.from({ length: 10 }, (_, i) => `child_fleet_${i + 1}_sentinel`);
+  const started = (key) => requests().some(r => r.key === key && r.model === "other" && r.phase === "start");
+  prompt("foreman_fleet");
+  await waitFor(() => fleet.every(started), "all ten background workers start", 70000);
+  await waitFor(() => frame().includes("DONE foreman_fleet") && /^ {3}● fleet-10\b/m.test(frame()), "Foreman uses the native live card and returns to the editor");
+  assert.match(frame(), /^ subagents · fleet-10\s*$/m);
+  assert.ok(fleet.every(key => requests().filter(r => r.key === key && r.model === "other" && r.phase === "start").length === 1), "all workers overlap at distinct live gates");
+  const launchEntries = globSync("*/*.jsonl", { cwd: sessions }).flatMap(file =>
+    readFileSync(join(sessions, file), "utf8").trim().split("\n").map(line => JSON.parse(line)));
+  const receipts = launchEntries.filter(e => e.message?.role === "toolResult" && /^fleet-(?:[1-9]|10)$/.test(e.message.toolCallId));
+  assert.equal(receipts.length, 10);
+  assert.equal(new Set(receipts.map(e => e.message.details?.asyncId)).size, 10);
+  for (const { message: { details, toolCallId } } of receipts) {
+    assert.equal(details.foremanLabel, toolCallId);
+    assert.ok(launchEntries.some(e => e.customType === "work-mode-foreman" &&
+      e.data?.workers.some(w => w.label === toolCallId && w.pending?.runId === details.asyncId)),
+    "the exact native async ID was durably reserved before launch");
+  }
+  prompt("foreman_overflow");
+  await waitFor(() => frame().includes("10/10 active") && frame().includes("DONE foreman_overflow"), "eleventh foreground request fails before starting a child");
+  assert.ok(!started("child_fleet_overflow_sentinel"));
+  prompt("foreman_exact");
+  await waitFor(() => frame().includes("DONE foreman_exact") && requests().some(r => r.key === "foreman_exact" && JSON.stringify(r.result)?.includes("No exact Foreman worker")), "prefix targets are rejected");
+  prompt("/reload");
+  await waitFor(() => /reloaded/i.test(frame()) && /^ {3}● fleet-10\b/m.test(frame()), "running Foreman card replays after isolated Pi reload");
+  prompt("foreman_status");
+  await waitFor(() => requests().some(r => r.key === "foreman_status" && (JSON.stringify(r.result)?.match(/fleet-(?:[1-9]|10) \[[a-f0-9-]+\] active/g) ?? []).length === 10), "all ten stable worker IDs restored");
+  prompt("foreman_steer");
+  await waitFor(() => frame().includes("DONE foreman_steer"), "guidance dispatched while other jobs are active");
+  writeFileSync(join(fleetRoots[0], ".release"), "");
+  await waitFor(() => started("child_fleet_steered_sentinel"), "steering goes to the targeted worker");
+  prompt("foreman_stop");
+  await waitFor(() => requests().some(r => r.key === "foreman_stop" && JSON.stringify(r.result)?.includes("Stop requested for fleet-2")), "stop only the selected run");
+  const stoppedRun = () => globSync("async-subagent-runs/*/status.json", { cwd: join(directory, "subagent-runs") }).map(file => JSON.parse(readFileSync(join(directory, "subagent-runs", file), "utf8"))).find(status => status.cwd?.endsWith("worker-2") && status.state === "stopped");
+  await waitFor(stoppedRun, "selected worker's stopped status");
+  assert.ok(!requests().some(r => fleet.slice(2).includes(r.key) && r.model === "other" && r.result), "other workers remain at their gates");
+  prompt("foreman_reuse");
+  await waitFor(() => started("child_fleet_replacement_sentinel"), "a freed slot and worktree can be reused", 40000);
+  for (const root of fleetRoots) writeFileSync(join(root, ".release"), "");
+  const settledFleet = () => /^ subagents · replacement \d+ tok +\d+ s\s*$/m.test(frame()) &&
+    /^ subagents · fleet-10 .*acceptance rejected/m.test(tmux("capture-pane", "-p", "-S", "-", "-t", pane));
+  await waitFor(settledFleet, "same compact success and failure cards");
+  await waitFor(() => /^ {3}FOREMAN +· Ready *$/m.test(frame()) && !/agents? ↓/.test(frame()), "idle after completion notifications");
+  prompt("/reload");
+  await waitFor(() => /reloaded/i.test(frame()) && settledFleet(), "Foreman compact terminal cards replay");
+  await waitFor(() => !/agents? ↓/.test(frame()), "all foreground footer jobs released");
   prompt("/foreman");
   await waitFor(() => !/\bFOREMAN\b/.test(frame().split("\n").slice(-5).join("\n")), "exit Foreman after worker completion");
   prompt("execute_after_foreman");
   await waitFor(() => existsSync(join(directory, "execute-restored")), "Execute write tools are restored");
-  console.log("PASS: basic routing and child prompt, linked roles, /agents, Option+G, Execute bash, Explore, model scope, live slash/parallel/background cards, FleetView footer and navigation, reload, and a single resumed Foreman writer");
+  console.log("PASS: basic routing and child prompt, linked roles, /agents, Option+G, Execute bash, Explore, model scope, live slash/parallel/background cards, FleetView footer and navigation, reload, and ten isolated Foreman writers (exact control, reload, capacity, slot reuse, shared cards)");
+} catch (error) {
+  const terminalLog = join(directory, "terminal.log");
+  if (existsSync(terminalLog)) console.error(stripVTControlCharacters(readFileSync(terminalLog, "utf8")).slice(-3500));
+  throw error;
 } finally {
+  // Unblock only these synthetic jobs on failure; never inspect or stop the user's runs.
+  for (const root of globSync("workers/*", { cwd: directory })) writeFileSync(join(directory, root, ".release"), "");
   try { tmux("kill-server"); } catch {}
   rmSync(directory, { recursive: true, force: true, maxRetries: 5 });
 }

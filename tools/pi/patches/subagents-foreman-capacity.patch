@@ -1,0 +1,79 @@
+--- a/bundle/chunk-AJWRYQPH.js
++++ b/bundle/chunk-AJWRYQPH.js
+@@ -11555,7 +11555,7 @@
+   if (recoveryDescriptor?.share === true && restoredShareDisabledBy !== void 0) {
+     return { content: [{ type: "text", text: `Cannot resume: run '${target.runId}' was launched with share enabled, which config ${restoredShareDisabledBy} now disables. Re-enable session sharing to resume it.` }], isError: true, details: { mode: "management", results: [] } };
+   }
+-  const runId = randomUUID5();
++  const runId = (target.agent === "foreman-worker" ? input.deps.foremanRunId : undefined) ?? randomUUID5();
+   const topLevelResume = depth === 0 && !inheritedNestedRoute(input.deps) && !input.params.workflowParentRunId;
+   let activeAsyncCapacity;
+   try {
+@@ -14233,7 +14233,16 @@
+   const executeRequest = async (_id, params, signal, onUpdate, ctx, preserveActiveSession = false, parentModelOverride) => {
+     const projectScopeError = projectScopeTrustError(params, ctx);
+     if (projectScopeError) return projectScopeError;
+-    const deps2 = withSessionProjectTrust(executorDeps, ctx);
++    // Only the trusted Foreman RPC adapter can borrow the larger per-session pool.
++    // Keep the shared pool, stop/recovery proof and normal Execute configuration intact.
++    const foremanRequest = /^rpc-(spawn|resume)-foreman-([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/.exec(_id);
++    const foremanAgents = foremanRequest && resolveCurrentSubagentCapabilityCeiling(ctx.sessionManager.getSessionId())?.allowedAgents;
++    const foremanRunId = !preserveActiveSession && foremanAgents?.length === 1 && foremanAgents[0] === "foreman-worker"
++        && (foremanRequest[1] === "spawn" ? params.agent === "foreman-worker" && params.async === true
++            && !params.action && !params.tasks && !params.chain && !params.workflow && !params.workflowScript : params.action === "resume")
++        ? foremanRequest[2] : undefined;
++    const sessionDeps = withSessionProjectTrust(executorDeps, ctx);
++    const deps2 = foremanRunId ? { ...sessionDeps, foremanRunId, config: { ...sessionDeps.config, maxActiveAsyncRunsPerSession: 10 } } : sessionDeps;
+     const workflowLaunchObserver = workflowLaunchObservers.get(params);
+     const inheritedUsageBudget = workflowOwnedUsageBudgets.get(params);
+     const retainedRequiredExtensions = workflowRetainedRequiredExtensions.get(params);
+@@ -16447,7 +16456,7 @@
+     if (foregroundTimeout.error) return buildRequestedModeError(effectiveParams, foregroundTimeout.error);
+     const controlConfig = resolveControlConfig(deps2.config.control, effectiveParams.control);
+     const requestedWorkflowChildAsyncId = typeof effectiveParams.workflowChildAsyncId === "string" ? effectiveParams.workflowChildAsyncId.trim() : "";
+-    const asyncRunId = requestedWorkflowChildAsyncId && path18.basename(requestedWorkflowChildAsyncId) === requestedWorkflowChildAsyncId ? requestedWorkflowChildAsyncId : randomUUID5();
++    const asyncRunId = deps2.foremanRunId ?? (requestedWorkflowChildAsyncId && path18.basename(requestedWorkflowChildAsyncId) === requestedWorkflowChildAsyncId ? requestedWorkflowChildAsyncId : randomUUID5());
+     const topLevelAsyncCapacityEligible = depth === 0 && !inheritedNestedRouteValue && !effectiveParams.workflowParentRunId;
+     const topLevelAsync = effectiveAsync && topLevelAsyncCapacityEligible;
+     let activeAsyncCapacity;
+--- a/src/runs/foreground/subagent-executor.js
++++ b/src/runs/foreground/subagent-executor.js
+@@ -1983,7 +1983,7 @@
+     if (recoveryDescriptor?.share === true && restoredShareDisabledBy !== undefined) {
+         return { content: [{ type: "text", text: `Cannot resume: run '${target.runId}' was launched with share enabled, which config ${restoredShareDisabledBy} now disables. Re-enable session sharing to resume it.` }], isError: true, details: { mode: "management", results: [] } };
+     }
+-    const runId = randomUUID();
++    const runId = (target.agent === "foreman-worker" ? input.deps.foremanRunId : undefined) ?? randomUUID();
+     const topLevelResume = depth === 0 && !inheritedNestedRoute(input.deps) && !input.params.workflowParentRunId;
+     let activeAsyncCapacity;
+     try {
+@@ -4961,7 +4961,16 @@
+         const projectScopeError = projectScopeTrustError(params, ctx);
+         if (projectScopeError)
+             return projectScopeError;
+-        const deps = withSessionProjectTrust(executorDeps, ctx);
++        // Only the trusted Foreman RPC adapter can borrow the larger per-session pool.
++        // Keep the shared pool, stop/recovery proof and normal Execute configuration intact.
++        const foremanRequest = /^rpc-(spawn|resume)-foreman-([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/.exec(_id);
++        const foremanAgents = foremanRequest && resolveCurrentSubagentCapabilityCeiling(ctx.sessionManager.getSessionId())?.allowedAgents;
++        const foremanRunId = !preserveActiveSession && foremanAgents?.length === 1 && foremanAgents[0] === "foreman-worker"
++            && (foremanRequest[1] === "spawn" ? params.agent === "foreman-worker" && params.async === true
++                && !params.action && !params.tasks && !params.chain && !params.workflow && !params.workflowScript : params.action === "resume")
++            ? foremanRequest[2] : undefined;
++        const sessionDeps = withSessionProjectTrust(executorDeps, ctx);
++        const deps = foremanRunId ? { ...sessionDeps, foremanRunId, config: { ...sessionDeps.config, maxActiveAsyncRunsPerSession: 10 } } : sessionDeps;
+         const workflowLaunchObserver = workflowLaunchObservers.get(params);
+         const inheritedUsageBudget = workflowOwnedUsageBudgets.get(params);
+         const retainedRequiredExtensions = workflowRetainedRequiredExtensions.get(params);
+@@ -7504,9 +7513,9 @@
+             return buildRequestedModeError(effectiveParams, foregroundTimeout.error);
+         const controlConfig = resolveControlConfig(deps.config.control, effectiveParams.control);
+         const requestedWorkflowChildAsyncId = typeof effectiveParams.workflowChildAsyncId === "string" ? effectiveParams.workflowChildAsyncId.trim() : "";
+-        const asyncRunId = requestedWorkflowChildAsyncId && path.basename(requestedWorkflowChildAsyncId) === requestedWorkflowChildAsyncId
++        const asyncRunId = deps.foremanRunId ?? (requestedWorkflowChildAsyncId && path.basename(requestedWorkflowChildAsyncId) === requestedWorkflowChildAsyncId
+             ? requestedWorkflowChildAsyncId
+-            : randomUUID();
++            : randomUUID());
+         const topLevelAsyncCapacityEligible = depth === 0 && !inheritedNestedRouteValue && !effectiveParams.workflowParentRunId;
+         const topLevelAsync = effectiveAsync && topLevelAsyncCapacityEligible;
+         let activeAsyncCapacity;
