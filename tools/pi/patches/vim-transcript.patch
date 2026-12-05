@@ -41,7 +41,7 @@ index 6f01f1d..81f119d 100644
  
  	constructor(
  		text: string,
-@@ -42,32 +47,56 @@ export class UserMessageComponent extends Container {
+@@ -42,32 +47,68 @@ export class UserMessageComponent extends Container {
  		this.rebuild();
  	}
  
@@ -49,9 +49,21 @@ index 6f01f1d..81f119d 100644
 +		return this.zoneLines?.foldRow;
 +	}
 +
-+	toggleFold(): void {
++	get isExpanded(): boolean {
++		return this.expanded;
++	}
++
++	get renderedHeight(): number {
++		return this.zoneLines?.lines.length ?? 0;
++	}
++
++	toggleFold(): number {
++		const removedRows = this.expanded && this.foldRow !== undefined
++			? this.renderedHeight - (2 * VERTICAL_PADDING + HEAD_ROWS + TAIL_ROWS + 1)
++			: 0;
 +		this.expanded = !this.expanded;
 +		this.zoneLines = undefined;
++		return removedRows;
 +	}
 +
  	private rebuild(): void {
@@ -111,7 +123,7 @@ index 6f01f1d..81f119d 100644
 +	}
 +
 +	private renderFold(width: number, hiddenRows: number): string {
-+		const label = truncateToWidth(this.expanded ? " Collapse " : ` ${hiddenRows} hidden lines `, width, "");
++		const label = truncateToWidth(` ${hiddenRows} hidden lines `, width, "");
 +		const space = width - visibleWidth(label);
 +		const left = Math.floor(space / 2);
 +		return theme.bg(
@@ -120,7 +132,7 @@ index 6f01f1d..81f119d 100644
  		);
  	}
  
-@@ -77,12 +106,20 @@ export class UserMessageComponent extends Container {
+@@ -77,12 +118,20 @@ export class UserMessageComponent extends Container {
  			return lines;
  		}
  
@@ -130,12 +142,12 @@ index 6f01f1d..81f119d 100644
 -			const zoned = [...lines];
 +			const hiddenRows = lines.length - 2 * VERTICAL_PADDING - HEAD_ROWS - TAIL_ROWS;
 +			const foldRow = hiddenRows > 1 ? VERTICAL_PADDING + HEAD_ROWS : undefined;
-+			const zoned = foldRow === undefined
++			const zoned = foldRow === undefined || this.expanded
 +				? [...lines]
 +				: [
 +					...lines.slice(0, foldRow),
 +					this.renderFold(width, hiddenRows),
-+					...lines.slice(this.expanded ? foldRow : -(TAIL_ROWS + VERTICAL_PADDING)),
++					...lines.slice(-(TAIL_ROWS + VERTICAL_PADDING)),
 +				];
  			zoned[0] = OSC133_ZONE_START + zoned[0];
  			zoned[zoned.length - 1] = OSC133_ZONE_END + OSC133_ZONE_FINAL + zoned[zoned.length - 1];
@@ -148,9 +160,9 @@ diff --git a/packages/coding-agent/src/modes/interactive/components/bash-executi
 index a279223..bfb29eb 100644
 --- a/packages/coding-agent/src/modes/interactive/components/bash-execution.ts
 +++ b/packages/coding-agent/src/modes/interactive/components/bash-execution.ts
-@@ -27,6 +27,7 @@ export class BashExecutionComponent extends Container {
- 	private truncationResult?: TruncationResult;
+@@ -29,6 +29,7 @@ export class BashExecutionComponent extends Container {
  	private fullOutputPath?: string;
+ 	private fullOutputError?: string;
  	private expanded = false;
 +	private resultHidden = false;
  	private contentContainer: Container;
@@ -360,13 +372,14 @@ index 2b0a15c..36d5638 100644
  		this.documentContainer.addChild(this.headerContainer);
  		this.documentContainer.addChild(this.loadedResourcesContainer);
  		this.documentContainer.addChild(this.chatContainer);
-@@ -972,6 +982,15 @@ export class InteractiveMode {
+@@ -972,6 +982,16 @@ export class InteractiveMode {
  
  	private mountInteractiveTui(tui: TuiMainScreen | TuiAltScreen, components: readonly Component[]): void {
  		for (const component of components) tui.addChild(component);
 +		tui.addInputListener((data) => this.handleInterruptKey(tui, data));
 +		if (tui instanceof TuiAltScreen) {
 +			tui.decorateFrame = (screen, layout) => {
++				this.chatContainer.updatePromptFolds();
 +				const mode = this.chatContainer.mode;
 +				if (!mode) return;
 +				const transcript = paintVimFrame(screen, layout, this.editorContainer, mode, this.chatContainer.openRows());
@@ -376,15 +389,16 @@ index 2b0a15c..36d5638 100644
  		if (TuiLayouts.isViewportTUI(tui)) {
  			if (!this.fullscreenLayoutRoot) throw new Error("Fullscreen layout is not initialized");
  			tui.setLayoutRoot(this.fullscreenLayoutRoot);
-@@ -992,6 +1011,7 @@ export class InteractiveMode {
+@@ -992,6 +1012,8 @@ export class InteractiveMode {
  		if (mode === previousUi.mode) return true;
  		if (previousUi.hasOverlayEntries) return false;
  
 +		if (this.chatContainer.focused) this.chatContainer.leave();
++		this.chatContainer.pausePromptFolds();
  		const components = [...previousUi.children];
  		const focus = previousUi.getFocusedComponent();
  		const terminal = previousUi.terminal;
-@@ -1109,9 +1129,10 @@ export class InteractiveMode {
+@@ -1109,9 +1131,10 @@ export class InteractiveMode {
  			// "Pi vX" line instead, with the key hints below it.
  			const showLogo = supportsPiLogo();
  			const withLogo = (hints: string) => {
@@ -397,7 +411,7 @@ index 2b0a15c..36d5638 100644
  			};
  
  			// Build startup instructions using keybinding hint helpers
-@@ -3089,6 +3110,7 @@ export class InteractiveMode {
+@@ -3089,6 +3112,7 @@ export class InteractiveMode {
  				if (!customEditor.onEscape) {
  					customEditor.onEscape = () => this.defaultEditor.onEscape?.();
  				}
@@ -405,7 +419,7 @@ index 2b0a15c..36d5638 100644
  				if (!customEditor.onCtrlD) {
  					customEditor.onCtrlD = () => this.defaultEditor.onCtrlD?.();
  				}
-@@ -3256,6 +3278,11 @@ export class InteractiveMode {
+@@ -3256,6 +3280,11 @@ export class InteractiveMode {
  	// =========================================================================
  
  	private setupKeyHandlers(): void {
@@ -417,7 +431,7 @@ index 2b0a15c..36d5638 100644
  		// Set up handlers on defaultEditor - they use this.editor for text access
  		// so they work correctly regardless of which editor is active
  		this.defaultEditor.onEscape = () => {
-@@ -3298,6 +3325,7 @@ export class InteractiveMode {
+@@ -3298,6 +3327,7 @@ export class InteractiveMode {
  		this.ui.onDebug = () => this.handleDebugCommand();
  		this.defaultEditor.onAction("app.model.select", () => this.showModelSelector());
  		this.defaultEditor.onAction("app.tools.expand", () => this.toggleToolOutputExpansion());
@@ -425,7 +439,7 @@ index 2b0a15c..36d5638 100644
  		this.defaultEditor.onAction("app.thinking.toggle", () => this.toggleThinkingBlockVisibility());
  		this.defaultEditor.onAction("app.editor.external", () => void this.handleOpenExternalEditor());
  		this.defaultEditor.onAction(
-@@ -4163,28 +4191,23 @@ export class InteractiveMode {
+@@ -4163,28 +4193,24 @@ export class InteractiveMode {
  						);
  						component.setExpanded(this.toolOutputExpanded);
  						this.chatContainer.addChild(component);
@@ -457,6 +471,7 @@ index 2b0a15c..36d5638 100644
  							options?.timestamp,
  						);
 +						userComponent.onFoldClick = () => {
++							this.chatContainer.trackPromptFold(userComponent);
 +							// Keep the clicked row in view instead of following the expanded transcript to the end.
 +							const viewport = this.transcriptScrollView;
 +							if (viewport?.isFollowingEnd) viewport.scrollTo(viewport.scrollTop, { disableFollow: true });
@@ -464,7 +479,7 @@ index 2b0a15c..36d5638 100644
  						this.chatContainer.addChild(userComponent);
  					}
  					if (options?.populateHistory) {
-@@ -4504,6 +4527,50 @@ export class InteractiveMode {
+@@ -4504,6 +4530,51 @@ export class InteractiveMode {
  	// Key handlers
  	// =========================================================================
  
@@ -475,6 +490,7 @@ index 2b0a15c..36d5638 100644
 +		const foldRow = message?.foldRow;
 +		if (!message || foldRow === undefined) return;
 +		message.toggleFold();
++		this.chatContainer.trackPromptFold(message);
 +		const viewport = this.renderer.mode === "fullscreen" ? this.transcriptScrollView : undefined;
 +		if (viewport) {
 +			const chatRow = this.documentContainer.getRenderedChildRow(this.chatContainer);
@@ -515,7 +531,7 @@ index 2b0a15c..36d5638 100644
  	private handleCtrlC(): void {
  		const now = Date.now();
  		if (now - this.lastSigintTime < 500) {
-@@ -7093,6 +7160,7 @@ export class InteractiveMode {
+@@ -7093,6 +7164,7 @@ export class InteractiveMode {
  		const cycleModelForward = this.getAppKeyDisplay("app.model.cycleForward");
  		const selectModel = this.getAppKeyDisplay("app.model.select");
  		const expandTools = this.getAppKeyDisplay("app.tools.expand");
@@ -523,7 +539,7 @@ index 2b0a15c..36d5638 100644
  		const toggleThinking = this.getAppKeyDisplay("app.thinking.toggle");
  		const externalEditor = this.getAppKeyDisplay("app.editor.external");
  		const cycleModelBackward = this.getAppKeyDisplay("app.model.cycleBackward");
-@@ -7138,6 +7206,7 @@ export class InteractiveMode {
+@@ -7138,6 +7210,7 @@ export class InteractiveMode {
  | \`${cycleModelForward}\` / \`${cycleModelBackward}\` | Cycle models |
  | \`${selectModel}\` | Open model selector |
  | \`${expandTools}\` | Toggle tool output expansion |
@@ -808,7 +824,7 @@ new file mode 100644
 index 0000000..84528dd
 --- /dev/null
 +++ b/packages/coding-agent/src/modes/interactive/vim-transcript.ts
-@@ -0,0 +1,425 @@
+@@ -0,0 +1,499 @@
 +import { stripVTControlCharacters } from "node:util";
 +import {
 +	compositeTuiLine,
@@ -828,9 +844,12 @@ index 0000000..84528dd
 +import { AssistantMessageComponent } from "./components/assistant-message.ts";
 +import { BashExecutionComponent } from "./components/bash-execution.ts";
 +import { ToolExecutionComponent } from "./components/tool-execution.ts";
++import type { UserMessageComponent } from "./components/user-message.ts";
 +import { theme } from "./theme/theme.ts";
 +import type { TranscriptPaintRegion } from "./vim-dock.ts";
 +import { type VimPoint, VimText } from "./vim-text.ts";
++
++const PROMPT_FOLD_DELAY_MS = 20_000;
 +
 +type ToolBlock = ToolExecutionComponent | BashExecutionComponent;
 +type Block = ToolBlock | AssistantMessageComponent;
@@ -912,6 +931,8 @@ index 0000000..84528dd
 +	private followOnLeave = false;
 +	private notice = "";
 +	private copied?: symbol;
++	private readonly promptFolds = new Map<UserMessageComponent, number | undefined>();
++	private promptFoldWake?: { deadline: number; timer: NodeJS.Timeout };
 +
 +	private readonly viewport: () => ScrollView | undefined;
 +	private positionCache?: {
@@ -938,6 +959,75 @@ index 0000000..84528dd
 +		this.requestRender = requestRender;
 +		this.focusEditor = focusEditor;
 +		this.onCopyError = onCopyError;
++	}
++
++	override clear(): void {
++		this.pausePromptFolds();
++		this.promptFolds.clear();
++		super.clear();
++	}
++
++	trackPromptFold(prompt: UserMessageComponent): void {
++		if (prompt.isExpanded) this.promptFolds.set(prompt, undefined);
++		else this.promptFolds.delete(prompt);
++	}
++
++	pausePromptFolds(): void {
++		this.schedulePromptFold();
++		for (const prompt of this.promptFolds.keys()) this.promptFolds.set(prompt, undefined);
++	}
++
++	private schedulePromptFold(deadline?: number): void {
++		if (this.promptFoldWake?.deadline === deadline) return;
++		clearTimeout(this.promptFoldWake?.timer);
++		this.promptFoldWake = undefined;
++		if (deadline === undefined) return;
++		const timer = setTimeout(() => {
++			this.promptFoldWake = undefined;
++			// Use the latest layout to recheck visibility before folding.
++			this.requestRender();
++		}, Math.ceil(deadline - performance.now()));
++		this.promptFoldWake = { deadline, timer: timer.unref() };
++	}
++
++	updatePromptFolds(): void {
++		if (!this.promptFolds.size) return this.schedulePromptFold();
++		const viewport = this.viewport();
++		const offset = this.chatRow();
++		if (!viewport?.viewportHeight || offset === undefined) return;
++		const top = viewport.scrollTop;
++		const bottom = top + viewport.viewportHeight;
++		const now = performance.now();
++		let next: number | undefined;
++		let removedAbove = 0;
++		let folded = false;
++		for (const [prompt, deadline] of this.promptFolds) {
++			const relativeRow = this.getRenderedChildRow(prompt);
++			if (relativeRow === undefined) {
++				this.promptFolds.delete(prompt);
++				continue;
++			}
++			const start = offset + relativeRow;
++			const end = start + prompt.renderedHeight;
++			if (start < bottom && end > top) {
++				this.promptFolds.set(prompt, undefined);
++			} else if (deadline === undefined || deadline > now) {
++				const due = deadline ?? now + PROMPT_FOLD_DELAY_MS;
++				this.promptFolds.set(prompt, due);
++				if (next === undefined || due < next) next = due;
++			} else {
++				const removed = prompt.toggleFold();
++				if (end <= top) removedAbove += removed;
++				this.promptFolds.delete(prompt);
++				folded ||= removed > 0;
++			}
++		}
++		this.schedulePromptFold(next);
++		if (folded) queueMicrotask(() => {
++			// Preserve the visible content without changing the viewport of the frame being painted.
++			if (removedAbove && !viewport.isFollowingEnd) viewport.scrollTo(viewport.scrollTop - removedAbove, { disableFollow: true });
++			this.requestRender();
++		});
 +	}
 +
 +	enter(): boolean {
@@ -1505,7 +1595,7 @@ index 6672529..bc1141d 100644
  		// Show visible slice of filtered models
  		for (let i = startIndex; i < endIndex; i++) {
  			const item = this.filteredModels[i];
-@@ -331,8 +379,19 @@
+@@ -331,15 +379,26 @@
  			const isDefault = this.isDefaultModel(item.model);
  			const defaultBadge = isDefault ? theme.fg("muted", " · default") : "";
  
@@ -1527,7 +1617,6 @@ index 6672529..bc1141d 100644
 +			const modelText = isSelected ? theme.fg("accent", shortName ?? item.id) : shortName ?? item.id;
 +			const name = shortName ? undefined : getDistinctModelName({ id: item.id, name: item.model.name });
  			const nameText = name ? theme.fg("muted", ` (${name})`) : "";
-@@ -339,7 +398,7 @@
  			const providerBadge = theme.fg("muted", `[${item.provider}]`);
  			const line = `${cursor}${currentMarker}${modelText}${nameText} ${providerBadge}${defaultBadge}`;
  

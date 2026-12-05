@@ -68,11 +68,10 @@ test('user message folds rendered rows without touching the Markdown or terminal
 
   component.toggleFold();
   const expanded = component.render(width);
-  assert.match(stripVTControlCharacters(expanded[7]), / Collapse /);
-  assert.equal(expanded[7], dimDivider(expanded[7]));
+  assert.doesNotMatch(expanded.join('\n'), /Collapse|hidden lines/);
   assert.deepEqual(expanded.slice(0, 7), preview.slice(0, 7));
   assert.deepEqual(expanded.slice(-4), preview.slice(-4));
-  assert.deepEqual(expanded.slice(8, -4).map(line => stripVTControlCharacters(line).trim()),
+  assert.deepEqual(expanded.slice(7, -4).map(line => stripVTControlCharacters(line).trim()),
     Array.from({ length: 17 }, (_, i) => `prompt-line-${i + 6}`));
   component.toggleFold();
   assert.deepEqual(component.render(width), preview);
@@ -83,6 +82,79 @@ test('user message folds rendered rows without touching the Markdown or terminal
   assert.match(stripVTControlCharacters(narrow[7]), /\d+ hidden lines/);
   assert.ok(narrow.every(line => visibleWidth(line) <= 26));
   assert.equal(new UserMessageComponent('Short prompt').render(width).length, 3);
+});
+
+test('an expanded prompt folds after 20 continuous seconds fully offscreen without moving visible text', async t => {
+  const { UserMessageComponent } = await load('pi-coding-agent/dist/modes/interactive/components/user-message.js');
+  const { VimTranscript } = await load('pi-coding-agent/dist/modes/interactive/vim-transcript.js');
+  const { initTheme } = await load('pi-coding-agent/dist/modes/interactive/theme/theme.js');
+  const { ScrollView, Text } = await load('pi-tui/dist/index.js');
+  initTheme('dark', false);
+  let now = 100;
+  t.mock.method(performance, 'now', () => now);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const tick = ms => { now += ms; t.mock.timers.tick(ms); };
+  let renders = 0;
+  const offset = 4;
+  const height = 8;
+  const transcript = new VimTranscript(() => viewport, () => offset, () => { renders++; }, () => {}, assert.fail);
+  const viewport = new ScrollView(transcript);
+  const prompt = new UserMessageComponent(longPrompt('prompt'));
+  transcript.addChild(prompt);
+  transcript.addChild(new Text(Array.from({ length: 30 }, (_, i) => `after-${i}`).join('\n'), 0, 0));
+  const draw = () => {
+    const rows = transcript.render(80).map(stripVTControlCharacters);
+    viewport.updateLayout(offset + rows.length, height, () => {});
+    transcript.updatePromptFolds();
+    return rows;
+  };
+  const visible = rows => rows.slice(viewport.scrollTop - offset, viewport.scrollTop - offset + height);
+
+  prompt.toggleFold();
+  transcript.trackPromptFold(prompt);
+  draw();
+  const end = offset + prompt.renderedHeight;
+  viewport.scrollTo(end - 2);
+  draw();
+  tick(21_000);
+  assert.equal(renders, 0, 'a visible tail is enough to keep it open');
+
+  viewport.scrollTo(end);
+  draw();
+  tick(19_999);
+  assert.equal(renders, 0);
+  viewport.scrollTo(end - 2);
+  draw();
+  tick(1);
+  assert.equal(renders, 0, 'returning before expiry cancels the timer');
+  assert.ok(prompt.isExpanded);
+
+  viewport.scrollTo(end + 1);
+  const before = visible(draw());
+  tick(19_999);
+  assert.equal(renders, 0, 'scrolling away again starts a fresh timer');
+  tick(1);
+  assert.equal(renders, 1, 'expiry requests a frame without needing input');
+  draw();
+  await Promise.resolve();
+  assert.equal(renders, 2, 'folding invalidates the transcript');
+  assert.ok(!prompt.isExpanded);
+  assert.deepEqual(visible(draw()), before, 'folding above the viewport preserves the visible rows');
+  viewport.scrollTo(offset);
+  assert.match(visible(draw()).join('\n'), /17 hidden lines/);
+
+  prompt.toggleFold();
+  transcript.trackPromptFold(prompt);
+  draw();
+  viewport.scrollTo(end);
+  draw();
+  transcript.pausePromptFolds();
+  tick(20_000);
+  assert.equal(renders, 2, 'leaving fullscreen cancels the timer');
+  draw();
+  transcript.clear();
+  tick(20_000);
+  assert.equal(renders, 2, 'clearing the transcript cancels the timer');
 });
 
 test('Markdown wraps prose on a hard line following an inline image', async () => {
@@ -148,6 +220,14 @@ test('fullscreen drag copies text across display wraps without copying margins',
     drag(point('Start'), point(second, true), plain + '\n\n' + second);
 
     term.columns = 34;
+    const longUserText = 'Prompt start ' + 'café wide 界 and beta gamma '.repeat(15) + 'prompt end.';
+    const longUserMessage = new UserMessageComponent(longUserText);
+    show(longUserMessage);
+    assert.match(ui.getScreenLines().join('\n'), /hidden lines/);
+    longUserMessage.toggleFold();
+    show(longUserMessage);
+    drag(point('Prompt start'), point('prompt end.', true), longUserText);
+
     const fence = String.fromCharCode(96).repeat(3);
     show(new UserMessageComponent('- Item alpha beta gamma delta epsilon zeta eta.\n- Item two.'));
     drag(point('- Item alpha'), point('Item two.', true), '- Item alpha beta gamma delta epsilon zeta eta.\n- Item two.');
@@ -236,16 +316,18 @@ test('clicking a long message toggles its fold in fullscreen and Alt+O works in 
     assert.ok(bothFolded(tmux('capture-pane', '-p', '-t', pane)), 'drag and short-message click must not toggle a fold');
 
     click(preview, 'first-line-1');
-    const expanded = await waitFor(frame => frame.includes('first-line-10') && frame.includes(' Collapse '));
-    assert.equal(point(expanded, ' Collapse ')[1], point(preview, hidden)[1]);
+    const expanded = await waitFor(frame => frame.includes('first-line-10'));
+    assert.doesNotMatch(expanded, / Collapse /);
+    assert.equal(expanded.split(hidden).length, 2, 'only the other prompt still has a divider');
+    assert.equal(point(expanded, 'first-line-6')[1], point(preview, hidden)[1]);
     assert.doesNotMatch(expanded, /second-line-10/);
     click(expanded, 'first-line-10');
     const folded = await waitFor(bothFolded);
 
     click(folded, 'second-line-24');
-    const second = await waitFor(frame => frame.includes('second-line-10') && frame.includes(' Collapse '));
-    assert.doesNotMatch(second, /first-line-10/);
-    click(second, ' Collapse ');
+    const second = await waitFor(frame => frame.includes('second-line-10'));
+    assert.doesNotMatch(second, /first-line-10| Collapse /);
+    click(second, 'second-line-6');
     await waitFor(bothFolded);
 
     send('-l', 'keep this draft');
@@ -258,7 +340,8 @@ test('clicking a long message toggles its fold in fullscreen and Alt+O works in 
     pane = start('regular');
     await waitFor(bothFolded, true);
     send('M-o');
-    await waitFor(frame => frame.includes('second-line-10') && frame.includes(' Collapse '), true);
+    const regular = await waitFor(frame => frame.includes('second-line-10'), true);
+    assert.doesNotMatch(regular, / Collapse /);
     send('M-o');
     await waitFor(bothFolded, true);
     const persisted = readFileSync(session, 'utf8').trimEnd().split('\n').map(line => JSON.parse(line));

@@ -131,8 +131,7 @@ COPY --chown=cosmdandy:cosmdandy tools/zsh /opt/dotfiles/tools/zsh
 # NOTE: github's host keys must be in the system known_hosts. Provisioning runs
 # from a lifecycle hook, which has no tty, so the default `StrictHostKeyChecking
 # ask` cannot ask and git over ssh dies with "Host key verification failed" —
-# the forwarded agent is there, only the host key was missing. Fetched at build
-# time rather than hardcoded, so a key rotation is fixed by the weekly rebuild.
+# the forwarded agent is there, only the host key was missing.
 USER root
 RUN ssh-keyscan -t rsa,ecdsa,ed25519 github.com >> /etc/ssh/ssh_known_hosts \
   && chmod 644 /etc/ssh/ssh_known_hosts
@@ -142,7 +141,7 @@ USER cosmdandy
 # — the wrapper is what updates the clone install.sh lives in, and rewriting a
 # running script under itself breaks wherever the shell happens to be reading.
 # The exec comes after the update. It uses reset --hard rather than pull: the
-# baked clone is a week behind main and holds no work of its own. Offline is not
+# baked clone can lag behind main and holds no work of its own. Offline is not
 # fatal — it runs on the baked copy.
 COPY --chown=root:root platform/linux/dotfiles-provision /usr/local/bin/dotfiles-provision
 

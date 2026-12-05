@@ -4,10 +4,12 @@ import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
-import { formatReadLineRange, getLanguageFromPath, getMarkdownTheme, highlightCode, isToolCallEventType } from "@earendil-works/pi-coding-agent";
+import { formatReadLineRange, getLanguageFromPath, getMarkdownTheme, highlightCode, isEditToolResult, isToolCallEventType } from "@earendil-works/pi-coding-agent";
 import type { CodemodeToolDetails, ExtensionAPI, Theme, ToolRenderers } from "@earendil-works/pi-coding-agent";
 import { colorToRgb, mixColors, parseColor, rgbColor, Markdown, Text, sliceByColumn, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { registerSubagentChat } from "../subagents/chat-card.ts";
+import { editScopeLanguage, readEditSnapshot, resolveEditScopes } from "./edit-scopes.ts";
+import type { DiffScopeLabels } from "./edit-scopes.ts";
 import { stripToolControls, toolStatusStyle } from "../tool-status.ts";
 
 const pulseInterval = 120;
@@ -591,68 +593,77 @@ function prepareDiff(diff: string) {
       }
     }
   }
-  const keep = new Set<number>();
-  for (let i = 0; i < lines.length; i++) {
-    if (!parsed[i]) continue;
-    for (const direction of [-1, 1]) {
-      for (let offset = 1; offset <= 2; offset++) {
-        const j = i + direction * offset;
-        if (!/^ [ \t]*\d+[ \t]/.test(lines[j] ?? "")) break;
-        keep.add(j);
-      }
-    }
-  }
-  const rows: DiffRow[] = [];
+  const full: DiffRow[] = [], compact: DiffRow[] = [];
   const stats = { added: 0, removed: 0, modified: 0 };
-  let gap = false;
   for (let i = 0; i < lines.length; i++) {
-    if (hidden.has(i)) continue;
     const match = parsed[i];
-    if (!match && !keep.has(i)) { gap = rows.length > 0; continue; }
-    if (gap) { rows.push({ text: "…" }); gap = false; }
     if (!match) {
-      const [, number, text] = /^ [ \t]*(\d+)[ \t](.*)$/.exec(lines[i])!;
-      rows.push({ number, text });
+      const context = /^ [ \t]*(\d+)[ \t](.*)$/.exec(lines[i]);
+      const row = context ? { number: context[1], text: context[2] } : { text: "…" };
+      full.push(row);
+      compact.push(row);
       continue;
     }
     const [, marker, number, code] = match;
-    const sign = inlineInsertions.has(i) ? "~" : marker === "+" ? "+" : "-";
+    const row = { sign: marker === "+" ? "+" as const : "-" as const, number: number.trim(), code, changed: fragments.get(i) };
+    full.push(row);
+    if (hidden.has(i)) continue;
+    const sign = inlineInsertions.has(i) ? "~" : row.sign;
     stats[sign === "~" ? "modified" : sign === "+" ? "added" : "removed"]++;
-    rows.push({ sign, number: number.trim(), code, changed: fragments.get(i) });
+    compact.push({ ...row, sign });
   }
-  return { diff, rows, stats };
+  return { diff, full, compact, stats, digits: full.reduce((max, row) => Math.max(max, row.number?.length ?? 0), 0) };
 }
 
 type PreparedDiff = ReturnType<typeof prepareDiff>;
 type DeltaRow = { number?: string; kind: string; text: string };
-type DeltaOutput = { full: DeltaRow[]; preview: DeltaRow[]; digits: number };
+type DeltaOutput = { full: DeltaRow[]; digits: number };
 type DeltaView = { patch: string; appearance: Theme["appearance"]; visible: boolean; output?: DeltaOutput };
 
-function previewDelta(lines: DeltaRow[]): DeltaRow[] {
-  const kinds = lines.map(row => row.kind);
-  const keep = new Set<number>();
-  for (let i = 0; i < lines.length; i++) {
-    if (kinds[i] !== "+" && kinds[i] !== "-") continue;
-    keep.add(i);
-    for (const direction of [-1, 1]) {
-      for (let offset = 1; offset <= 2; offset++) {
-        const j = i + direction * offset;
-        if (kinds[j] !== " ") break;
-        keep.add(j);
-      }
+function editPreview<Row extends { number?: string }>(source: Row[], kind: (row: Row) => string,
+    format: (row: Row) => string, labels: DiffScopeLabels | undefined, metadata: (text: string) => string): string[] {
+  type Block = { start: number; end: number; label?: string };
+  const blocks: Block[] = [];
+  for (let i = 0; i < source.length; i++) {
+    const sign = kind(source[i]);
+    if (sign !== "+" && sign !== "-" && sign !== "~") continue;
+    const block = blocks.at(-1);
+    const label = labels?.[`${sign === "~" ? "+" : sign}${source[i].number}`];
+    if (block?.end === i) {
+      block.end++;
+      block.label ??= label;
+    } else blocks.push({ start: i, end: i + 1, label });
+  }
+  if (!blocks.length) return source.slice(0, editPreviewLines).map(format);
+
+  function split(previous: Block, current: Block): boolean {
+    return previous.label !== current.label || current.start - previous.end > 3
+      || source.slice(previous.end, current.start).some(row => kind(row) !== " ");
+  }
+  const needed = blocks.reduce((sum, block, i) => sum + block.end - block.start
+    + (i > 0 && split(blocks[i - 1], block) ? 1 : 0), 0);
+  let spare = editPreviewLines - (needed > editPreviewLines ? 1 : 0);
+  const rows: string[] = [];
+  let first: Block | undefined, previous: Block | undefined;
+  let hidden = 0;
+  for (const block of blocks) {
+    const divider = previous && split(previous, block);
+    const cost = block.end - block.start + (divider ? 1 : 0);
+    if (cost > spare) { hidden++; continue; }
+    if (divider) rows.push(metadata(block.label && block.label !== previous?.label ? `… ${block.label}` : "…"));
+    rows.push(...source.slice(block.start, block.end).map(format));
+    first ??= block;
+    previous = block;
+    spare -= cost;
+  }
+  if (first?.label && spare > 0) rows.unshift(metadata(`↳ ${first.label}`));
+  else if (first && blocks.length === 1) {
+    for (let i = first.start - 1; i >= 0 && kind(source[i]) === " " && i >= first.start - Math.min(spare, 2); i--) {
+      rows.unshift(format(source[i]));
     }
   }
-  if (!keep.size) return lines;
-  const rows: DeltaRow[] = [];
-  let last = -1;
-  for (let i = 0; i < lines.length; i++) {
-    if (!keep.has(i)) continue;
-    if (last >= 0 && i > last + 1) rows.push({ kind: "", text: "…" });
-    rows.push(lines[i]);
-    last = i;
-  }
-  const extra = rows.length - editPreviewLines;
-  return extra > 0 ? [...rows.slice(0, editPreviewLines), { kind: "", text: `… ${extra} more lines` }] : rows;
+  if (hidden) rows.push(metadata(`… ${hidden} hidden ${hidden === 1 ? "block" : "blocks"}`));
+  return rows;
 }
 
 const diffPalette = {
@@ -691,7 +702,7 @@ function renderDelta(patch: string, cwd: string, appearance: Theme["appearance"]
         return { number: stripVTControlCharacters(kind === "-" ? left : right).trim(), kind,
           text: text.replace(/^((?:\x1b\[[0-9;:]*m)*)([+-])/, "$1$2 ") };
       });
-      done({ full, preview: previewDelta(full), digits: full.reduce((max, row) => Math.max(max, row.number?.length ?? 0), 0) });
+      done({ full, digits: full.reduce((max, row) => Math.max(max, row.number?.length ?? 0), 0) });
     });
     child.stdin?.on("error", () => {});
     child.stdin?.end(clean(patch));
@@ -727,19 +738,17 @@ function diffNumber(number: string, digits: number, kind: string, theme: Theme, 
   return theme.style(label, { fg: parseColor(palette.number), bg: parseColor(palette.bg) });
 }
 
-function quietDiff(rows: DiffRow[], digits: number, theme: Theme, expanded: boolean): string {
-  return rows.map(row => {
-    if ("text" in row) {
-      const prefix = row.number ? diffNumber(row.number, digits, " ", theme, expanded) + "  " : "";
-      return prefix + (row.number ? theme.fg("toolDiffContext", row.text) : quietMetadata(theme, row.text, expanded));
-    }
-    const { sign, code, changed } = row;
-    const color = sign === "-" ? "toolDiffRemoved" : "toolDiffAdded";
-    const palette = diffPalette[theme.appearance][sign === "-" ? "remove" : "add"];
-    const text = changed ? diffTokens(code).map((part, index) => changed.has(index) ? theme.fg(color, part) : part).join("") : code;
-    return diffNumber(row.number, digits, sign, theme, expanded)
-      + theme.style(theme.fg(sign === "~" ? "warning" : color, sign) + " " + text, { bg: parseColor(palette.bg) });
-  }).join("\n");
+function quietDiff(row: DiffRow, digits: number, theme: Theme, expanded: boolean): string {
+  if ("text" in row) {
+    const prefix = row.number ? diffNumber(row.number, digits, " ", theme, expanded) + "  " : "";
+    return prefix + (row.number ? theme.fg("toolDiffContext", row.text) : quietMetadata(theme, row.text, expanded));
+  }
+  const { sign, code, changed } = row;
+  const color = sign === "-" ? "toolDiffRemoved" : "toolDiffAdded";
+  const palette = diffPalette[theme.appearance][sign === "-" ? "remove" : "add"];
+  const text = changed ? diffTokens(code).map((part, index) => changed.has(index) ? theme.fg(color, part) : part).join("") : code;
+  return diffNumber(row.number, digits, sign, theme, expanded)
+    + theme.style(theme.fg(sign === "~" ? "warning" : color, sign) + " " + text, { bg: parseColor(palette.bg) });
 }
 
 function indentedLines(text: string, padding: string, width: number): string[] {
@@ -994,6 +1003,7 @@ export default function compactTools(pi: ExtensionAPI) {
     finishedBytes = 0;
   }
   const tempRoots = [tmpdir(), "/tmp", "/var/tmp"].map(path => canonicalPath(resolve(path)));
+  const editSnapshots = new Map<string, { before: string; path: string; language: string }>();
 
   function fileScope(toolName: string, args: Record<string, unknown> | undefined, cwd: string, state: Record<string, unknown>): FileScope | undefined {
     if (toolName !== "read" && toolName !== "write" && toolName !== "edit") return undefined;
@@ -1038,6 +1048,7 @@ export default function compactTools(pi: ExtensionAPI) {
     active = false;
     projectRoots.clear();
     writeKinds.clear();
+    editSnapshots.clear();
     clearFinishedRows();
     codemodeBash.clear();
     interactive = ctx.mode === "tui";
@@ -1054,10 +1065,29 @@ export default function compactTools(pi: ExtensionAPI) {
     }
     session++;
   });
-  pi.on("tool_call", (event, ctx) => {
-    if (!interactive || !isToolCallEventType("write", event)) return;
-    const target = resolveToolPath(event.input.path, ctx.cwd);
-    if (target) writeKinds.set(event.toolCallId, existsSync(target) ? "Overwritten" : "New file");
+  pi.on("tool_call", async (event, ctx) => {
+    if (!interactive) return;
+    if (isToolCallEventType("write", event)) {
+      const target = resolveToolPath(event.input.path, ctx.cwd);
+      if (target) writeKinds.set(event.toolCallId, existsSync(target) ? "Overwritten" : "New file");
+    }
+    if (event.parentToolCallId || !isToolCallEventType("edit", event)) return;
+    const path = resolveToolPath(event.input.path, ctx.cwd);
+    const language = path && editScopeLanguage(path);
+    if (!path || !language) return;
+    const currentSession = session;
+    const before = await readEditSnapshot(path);
+    if (before !== undefined && interactive && currentSession === session) editSnapshots.set(event.toolCallId, { before, path, language });
+  });
+  pi.on("tool_result", async (event, ctx) => {
+    const snapshot = editSnapshots.get(event.toolCallId);
+    if (!snapshot) return;
+    editSnapshots.delete(event.toolCallId);
+    if (!isEditToolResult(event) || event.isError || typeof event.details?.diff !== "string") return;
+    const after = await readEditSnapshot(snapshot.path);
+    if (after === undefined) return;
+    const scopeLabels = await resolveEditScopes(event.details.diff, snapshot.before, after, snapshot.language, ctx.signal);
+    if (scopeLabels) return { details: { ...event.details, scopeLabels } };
   });
   pi.on("agent_start", () => { active = true; });
   pi.on("agent_end", () => {
@@ -1069,6 +1099,7 @@ export default function compactTools(pi: ExtensionAPI) {
     unsubscribe = [];
     clearFinishedRows();
     codemodeBash.clear();
+    editSnapshots.clear();
     interactive = false;
     active = false;
     stop();
@@ -1085,6 +1116,7 @@ export default function compactTools(pi: ExtensionAPI) {
     }
   });
   pi.on("tool_execution_end", event => {
+    editSnapshots.delete(event.toolCallId);
     pending.delete(event.toolCallId);
     if (pending.size === 0) stop();
   });
@@ -1367,7 +1399,7 @@ export default function compactTools(pi: ExtensionAPI) {
           : 0;
         if (bash && !tailRows) delete context.state.bashTail;
         if (toolName === "bash" && !expanded && !search && !tailRows) return new Text("", 0, 0);
-        const details = result.details as { diff?: unknown; patch?: unknown } | undefined;
+        const details = result.details as { diff?: unknown; patch?: unknown; scopeLabels?: DiffScopeLabels } | undefined;
         const diff = typeof details?.diff === "string" ? clean(details.diff) : undefined;
         let prepared = context.state.preparedDiff as PreparedDiff | undefined;
         if (toolName === "edit" && !isPartial && !context.isError && prepared?.diff !== diff) {
@@ -1434,21 +1466,25 @@ export default function compactTools(pi: ExtensionAPI) {
         const render = (width: number) => {
           const paint = (rows: string[]) => expandedRows(rows, expanded, width, theme);
           if (showDiff) {
+            const metadata = (text: string) => quietMetadata(theme, clean(text).replace(/\s+/g, " "), expanded);
+            const labels = details?.scopeLabels;
+            let rows: string[];
             if (deltaOutput) {
-              const rows = expanded ? deltaOutput.full : deltaOutput.preview;
-              const text = rows.map(row => {
-                if (!row.number) return quietMetadata(theme, row.text, expanded);
+              const format = (row: DeltaRow) => {
+                if (!row.number) return metadata(row.text);
                 const body = row.kind === " " ? theme.fg("toolDiffContext", " " + row.text) : row.text;
                 return diffNumber(row.number, deltaOutput.digits, row.kind, theme, expanded) + body;
-              }).join("\n");
-              return paint(indentedLines(text, padding, width));
+              };
+              const kind = (row: DeltaRow) => row.number ? row.kind : "";
+              rows = expanded ? deltaOutput.full.map(format) : editPreview(deltaOutput.full, kind, format, labels, metadata);
+            } else {
+              const format = (row: DiffRow) => quietDiff(row, showDiff.digits, theme, expanded);
+              const kind = (row: DiffRow) => "sign" in row ? row.sign : row.number ? " " : "";
+              rows = expanded ? showDiff.full.map(format) : editPreview(showDiff.compact, kind, format, labels, metadata);
             }
-            const rows = showDiff.rows;
-            const shown = expanded ? rows : rows.slice(0, editPreviewLines);
-            const digits = rows.reduce((max, row) => Math.max(max, row.number?.length ?? 0), 0);
-            const text = quietDiff(shown, digits, theme, expanded);
-            const remaining = rows.length - shown.length;
-            return paint(indentedLines(text + (remaining ? `\n${quietMetadata(theme, `… ${remaining} more lines`, expanded)}` : ""), padding, width));
+            if (expanded) return paint(indentedLines(rows.join("\n"), padding, width));
+            const indent = padding + " ";
+            return rows.map(row => truncateToWidth(indent + row.replace(/\t/g, "    "), width, "…"));
           }
           if (service && toolName.startsWith("list_") && !isPartial && !context.isError) {
             const page = context.state.servicePage as ReturnType<typeof serviceItems>;
@@ -1540,7 +1576,7 @@ export default function compactTools(pi: ExtensionAPI) {
           return paint(indentedLines(highlighted(output, outputLanguage, plain), padding, width));
         };
         return isPartial ? cacheLines(render) : finishedComponent(context.state, expanded ? "result:open" : "result:closed",
-          [theme.colors, result.content, result.structuredContent, showDiff, deltaOutput, language, padding, tailRows, context.isError], render);
+          [theme.colors, result.content, result.structuredContent, showDiff, deltaOutput, details?.scopeLabels, language, padding, tailRows, context.isError], render);
       },
     };
     return renderers;

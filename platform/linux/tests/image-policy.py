@@ -65,7 +65,9 @@ with tempfile.TemporaryDirectory() as directory:
     base = commit()
     manifest = (repo/LINUX/'image-inputs').read_text().splitlines()
     workflow = (ROOT/'.github/workflows/devcontainer-image.yml').read_text()
-    paths = re.findall(r"^      - '([^']+)'$", workflow.split('  schedule:')[0], re.M)
+    triggers = workflow.split('\non:\n', 1)[1].split('\n\n', 1)[0]
+    assert re.findall(r'^  (\w+):', triggers, re.M) == ['push', 'workflow_dispatch']
+    paths = re.findall(r"^      - '([^']+)'$", triggers, re.M)
     assert paths == [*manifest, '.github/workflows/devcontainer-image.yml']
     file_pattern = r'tools/pi/subagents/[\w.-]+'
     flake = (ROOT/'platform/nix/flake.nix').read_text()

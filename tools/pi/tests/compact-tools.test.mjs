@@ -15,6 +15,7 @@ const { ToolExecutionComponent } = await load("@earendil-works/pi-coding-agent/d
 const themes = await load("@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js");
 const { mixColors, rgbColor, visibleWidth, wrapTextWithAnsi } = await load("@earendil-works/pi-tui/dist/index.js");
 const { generateDiffString, generateUnifiedPatch } = await load("@earendil-works/pi-coding-agent/dist/core/tools/edit-diff.js");
+const { createEditToolDefinition } = await load("@earendil-works/pi-coding-agent/dist/core/tools/edit.js");
 themes.initTheme("dark", false);
 const extensionPath = fileURLToPath(new URL("../extensions/compact-tools.ts", import.meta.url));
 const { createEventBus } = await load("@earendil-works/pi-coding-agent/dist/core/event-bus.js");
@@ -50,7 +51,11 @@ mock.method(globalThis, "setInterval", callback => {
 });
 mock.method(globalThis, "clearInterval", handle => timers.delete(handle));
 async function emit(type, event = {}) {
-  for (const handler of extension.handlers.get(type) ?? []) await handler({ type, ...event }, ctx);
+  let result;
+  for (const handler of extension.handlers.get(type) ?? []) {
+    result = await handler({ type, ...event }, ctx) ?? result;
+  }
+  return result;
 }
 const darkMetadata = { fg: rgbColor(89, 102, 106), dim: false };
 const metadataStyle = theme => theme.appearance === "light"
@@ -319,25 +324,24 @@ try {
   read.setExpanded(false);
 
   const edit = tool("edit", { path: "src/app.ts", edits: [{ oldText: "old", newText: "new" }] });
-  const editDiff = ["-1 const count = 1;", "+1 const count = 2;", " 2 // context", ...Array.from({ length: 12 }, (_, i) => `+${i + 3} // line ${i + 3}`)].join("\n");
+  const editDiff = ["-1 const count = 1;", "+1 const count = 2;", " 2 // context", "+3 // small addition", " 4 // context",
+    ...Array.from({ length: 12 }, (_, i) => `+${i + 5} // line ${i + 5}`)].join("\n");
   finish(edit, "Applied", false, { diff: editDiff }, 10_000);
   await Promise.resolve();
-  assert.match(rows(edit)[0], /10\.0 s · \+13 −1 {3}$/);
-  assert.match(body(edit), /^ {2}1 {2}- const count = 1/m);
-  assert.match(body(edit), /^ {2}1 {2}\+ const count = 2/m);
-  assert.match(body(edit), /^ {2}10 \+ \/\/ line 10/m);
-  assert.match(body(edit), /… 3 more lines/);
-  assert.doesNotMatch(body(edit), /line 14/);
+  assert.match(rows(edit)[0], /10\.0 s · \+14 −1 {3}$/);
+  assert.deepEqual(rows(edit).slice(1), [
+    "  1  - const count = 1;", "  1  + const count = 2;", "  3  + // small addition", "  … 1 hidden block",
+  ]);
   const diffAnsi = edit.render(100).join("\n");
-  assert.ok(diffAnsi.includes(themes.theme.style(" · +13 −1", darkMetadata)));
-  assert.ok(diffAnsi.includes(themes.theme.style("… 3 more lines", darkMetadata)));
+  assert.ok(diffAnsi.includes(themes.theme.style(" · +14 −1", darkMetadata)));
+  assert.ok(diffAnsi.includes(themes.theme.style("… 1 hidden block", darkMetadata)));
   for (const [color, sign, value] of [["toolDiffAdded", "+", "2"], ["toolDiffRemoved", "-", "1"]]) {
     assert.ok(diffAnsi.includes(themes.theme.fg(color, sign) + " const count = " + themes.theme.fg(color, value) + ";"));
   }
-  assert.ok(diffAnsi.includes(themes.theme.fg("toolDiffAdded", "+") + " // line 3"));
+  assert.ok(diffAnsi.includes(themes.theme.fg("toolDiffAdded", "+") + " // small addition"));
   edit.setExpanded(true);
-  assert.match(body(edit), /line 13/);
-  assert.doesNotMatch(body(edit), /more lines|oldText|[├│]/);
+  assert.match(body(edit), /line 16/);
+  assert.doesNotMatch(body(edit), /hidden block|oldText|[├│]/);
 
   const inline = tool("edit", { path: "items.ts" }, "inline-edit");
   const before = ["far before", "near before 2", "near before 1", "[left, right]", "near after 1", "near after 2", "gap middle 1", "gap middle 2", "near second 2", "near second 1", "version = 1", "after second 1", "after second 2", "far after"].join("\n");
@@ -348,13 +352,54 @@ try {
   assert.match(body(inline), /~ \[left, center, right\]/);
   assert.doesNotMatch(body(inline), /\[left, right\]/);
   assert.ok(inline.render(100).join("\n").includes(themes.theme.fg("toolDiffAdded", "center")));
-  for (const text of ["near before 1", "near before 2", "near after 1", "near after 2", "near second 1", "near second 2", "after second 1", "after second 2"]) {
-    assert.ok(body(inline).includes(text));
-  }
+  assert.match(body(inline), /~ \[left, center, right\]\n {2}…\n[^\n]*11 - version = 1/);
+  assert.doesNotMatch(body(inline), /near |far |gap middle|after second/);
   inline.setExpanded(true);
-  assert.doesNotMatch(body(inline), /far before|far after|gap middle/);
+  assert.match(body(inline), /far before[\s\S]*- \[left, right\][\s\S]*gap middle[\s\S]*far after/);
   assert.match(body(inline), /11 - version = 1[\s\S]*11 \+ version = 2/);
-  assert.match(body(inline), /near after 2[^\n]*\n {2}… *\n[^\n]*near second 2/);
+
+  const singleEdit = tool("edit", { path: "config.txt" }, "single-hunk-edit");
+  const singleBefore = "far before\nnear before 2\nnear before 1\nvalue = 1\nafter\n";
+  finish(singleEdit, "Applied", false, generateDiffString(singleBefore, singleBefore.replace("= 1", "= 2")));
+  assert.match(body(singleEdit), /near before 2[\s\S]*near before 1[\s\S]*\+ value = 2/);
+  assert.doesNotMatch(body(singleEdit), /far before|after/);
+
+  const narrowEdit = tool("edit", { path: "wide.ts" }, "narrow-edit");
+  const longChange = (i) => `界界\t${"very long ".repeat(12)}TAIL ${i}`;
+  const wideBefore = `${Array.from({ length: 14 }, (_, i) => `old ${i}`).join("\n")}\nUNCHANGED\nlate = 1\n`;
+  const wideAfter = `${Array.from({ length: 14 }, (_, i) => longChange(i)).join("\n")}\nUNCHANGED\nlate = 2 ${longChange(100)}\n`;
+  finish(narrowEdit, "Applied", false, generateDiffString(wideBefore, wideAfter));
+  assert.match(body(narrowEdit), /- late = 1\n[^\n]*\+ late = 2 界界[^\n]*…\n *… 1 hidden block$/);
+  assert.doesNotMatch(body(narrowEdit), /- old /, "an oversized replacement is hidden whole");
+  for (const width of [1, 2, 20, 40, 100]) {
+    const compact = rows(narrowEdit, width);
+    assert.ok(compact.length <= 13 && compact.every(row => visibleWidth(row) <= width));
+    assert.doesNotMatch(compact.join("\n"), /TAIL|UNCHANGED/);
+  }
+  narrowEdit.setExpanded(true);
+  assert.match(body(narrowEdit), /TAIL 13[\s\S]*UNCHANGED[\s\S]*late = 2[\s\S]*TAIL 100/);
+  assert.ok(rows(narrowEdit, 20).length > 13);
+
+  const crowdedEdit = tool("edit", { path: "crowded.txt" }, "crowded-edit");
+  const crowdedText = Array.from({ length: 8 }, (_, i) => `before ${i}\nkeep ${i}\n`).join("");
+  finish(crowdedEdit, "Applied", false, generateDiffString(crowdedText, crowdedText.replaceAll("before", "after")));
+  assert.deepEqual(rows(crowdedEdit).slice(1).map(row => row.trim().replace(/^\d+ +/, "")), [
+    ...Array.from({ length: 5 }, (_, i) => [`- before ${i}`, `+ after ${i}`]).flat(),
+    "… 3 hidden blocks",
+  ]);
+  const exactFit = crowdedText.split("\n").slice(0, 12).join("\n") + "\n";
+  finish(crowdedEdit, "Applied", false, generateDiffString(exactFit, exactFit.replaceAll("before", "after")));
+  assert.equal(rows(crowdedEdit).length, 13, "twelve diff rows fit when there are no hidden blocks");
+  assert.doesNotMatch(body(crowdedEdit), /…|keep /);
+
+  const clustered = tool("edit", { path: "near-and-far.ts" }, "clustered-edit");
+  const changedLines = new Set([7, 11, 20, 23]);
+  const clusteredText = sign => Array.from({ length: 24 }, (_, i) => changedLines.has(i + 1) ? `${sign} ${i + 1}` : `keep ${i + 1}`).join("\n");
+  finish(clustered, "Applied", false, generateDiffString(clusteredText("old"), clusteredText("new")));
+  assert.deepEqual(rows(clustered).slice(1).map(row => row.trim().replace(/ +/g, " ")), [
+    "7 - old 7", "7 + new 7", "11 - old 11", "11 + new 11", "…",
+    "20 - old 20", "20 + new 20", "23 - old 23", "23 + new 23",
+  ]);
   if (spawnSync("delta", ["--version"]).status === 0) for (const appearance of ["dark", "light"]) {
     themes.initTheme(appearance, false);
     const [removed, added] = appearance === "light"
@@ -373,6 +418,7 @@ try {
       };
       finish(deltaEdit, "Applied", false, {
         ...generateDiffString(oldText, newText), patch: generateUnifiedPatch("version.txt", oldText, newText),
+        scopeLabels: { "-5": "first()", "+5": "first()", "+7": "second()" },
       });
     });
     const deltaAnsi = deltaEdit.render(100).join("\n");
@@ -390,15 +436,12 @@ try {
     const quiet = appearance === "light"
       ? { fg: mixColors(themes.theme.colors.borderMuted, rgbColor(255, 249, 234), 0.20, "srgb"), dim: true }
       : darkMetadata;
-    assert.ok(deltaAnsi.includes(themes.theme.style("3  ", quiet) + themes.theme.fg("toolDiffContext", "  near before 2")));
+    assert.ok(deltaAnsi.includes(themes.theme.style("… second()", quiet)));
     assert.doesNotMatch(deltaAnsi, /\x1b\[[0-9]*K/, "delta must not erase terminal cells");
     assert.match(body(deltaEdit), /^ {2}5 {2}- version = "5\.6\.1"/m);
     assert.match(body(deltaEdit), /^ {2}5 {2}\+ version = "6\.2"/m);
-    assert.match(body(deltaEdit), /^ {2}3 {4}near before 2/m);
-    assert.match(body(deltaEdit), /^ {2}7 {2}\+ extra \| line/m);
-    assert.match(body(deltaEdit), /^ {2}8 {4}near after 2/m);
-    assert.match(body(deltaEdit), /near before 2[\s\S]*near after 2/);
-    assert.doesNotMatch(body(deltaEdit), /\bdelta\b|@@|---|far before|more before|far after/);
+    assert.match(body(deltaEdit), /↳ first\(\)[\s\S]*\+ version = "6\.2"\n {2}… second\(\)\n {2}7 {2}\+ extra \| line/);
+    assert.doesNotMatch(body(deltaEdit), /\bdelta\b|@@|---|before|after/);
     assert.doesNotMatch(rows(deltaEdit)[0], /[▸▾]/);
     deltaEdit.setExpanded(true);
     assert.match(body(deltaEdit), /far before[\s\S]*far after/);
@@ -410,6 +453,52 @@ try {
     assert.equal(deltaEdit.render(100).join("\n"), deltaAnsi, "collapsing reuses the cached delta preview");
   }
   themes.initTheme("dark", false);
+  if (spawnSync("nvim", ["--version"]).status === 0) {
+    const workspace = mkdtempSync(join(tmpdir(), "pi-edit-scopes-"));
+    const baseEdit = createEditToolDefinition(workspace);
+    try {
+      async function applyEdit(path, source, edits, concurrentWrite) {
+        const input = { path, edits };
+        const target = join(workspace, path);
+        writeFileSync(target, source);
+        await emit("tool_call", { toolName: "edit", toolCallId: path, input: { ...input, path: target } });
+        const result = await baseEdit.execute(path, input);
+        if (concurrentWrite) writeFileSync(target, concurrentWrite);
+        const enriched = await emit("tool_result", { toolName: "edit", toolCallId: path, input, ...result });
+        if (enriched) assert.equal(enriched.details.diff, result.details.diff);
+        const card = tool("edit", { path }, path, workspace);
+        finish(card, result.content[0].text, false, { diff: result.details.diff, scopeLabels: enriched?.details.scopeLabels });
+        return { result, enriched, card };
+      }
+      const fillers = Array.from({ length: 12 }, (_, i) => `  -- filler ${i + 1}`).join("\n");
+      const source = `local function outer()\n  local function inner()\n${fillers}\n    return 'old'\n  end\n  return inner()\nend\n\nlocal function cleanup()\n  local value = 42\n  return true\nend\n`;
+      const edits = [{ oldText: "return 'old'", newText: "return 'new'" }, { oldText: "  local value = 42\n", newText: "" }];
+      const { result, enriched, card } = await applyEdit("example.lua", source, edits);
+      assert.deepEqual(Object.values(enriched?.details.scopeLabels ?? {}), ["inner()", "inner()", "cleanup()"]);
+      assert.match(body(card), /↳ inner\(\)[\s\S]*\+ .*return 'new'\n {2}… cleanup\(\)\n[^\n]*- .*local value = 42/);
+      assert.doesNotMatch(body(card), /outer\(\)|filler/);
+      writeFileSync(join(workspace, "example.lua"), "local function other() end\n");
+      const reopened = tool("edit", { path: "example.lua" }, "reopened-edit", workspace);
+      finish(reopened, result.content[0].text, false, { ...enriched.details, patch: undefined });
+      assert.match(body(reopened), /↳ inner\(\)[\s\S]*… cleanup\(\)/);
+      assert.doesNotMatch(body(reopened), /other\(\)/);
+      const changed = source.replace("return 'old'", "return 'new'").replace("  local value = 42\n", "");
+      const stale = await applyEdit("stale.lua", source, edits, changed.replace("function outer", "function other"));
+      assert.equal(stale.enriched, undefined, "a concurrent write outside the hunk must not lend its scope to the edit");
+      const markdown = await applyEdit("notes.md", `# Main\n\n## Scope\n\n\`\`\`md\n# Not a heading\n\`\`\`\n\n${"Filler\n\n".repeat(10)}Old prose.\n`, [{ oldText: "Old prose.", newText: "New prose." }]);
+      assert.match(body(markdown.card), /↳ Scope\n[\s\S]*\+ New prose\./);
+      assert.doesNotMatch(body(markdown.card), /Not a heading|Filler/);
+      const tsAvailable = spawnSync("nvim", ["--headless", "-u", "NONE", "-i", "NONE",
+        '+lua if not vim.treesitter.language.add("typescript") then vim.cmd("cquit") end', "+qa!"]).status === 0;
+      if (tsAvailable) {
+        const typed = `export const render = (count: number): number => {\n${"  // Filler\n".repeat(12)}  return count * 2;\n};\n`;
+        const ts = await applyEdit("render.ts", typed, [{ oldText: "count * 2", newText: "count * 3" }]);
+        assert.match(body(ts.card), /↳ render\(\)\n[\s\S]*\+ .*return count \* 3/);
+      }
+    } finally {
+      rmSync(workspace, { recursive: true, force: true });
+    }
+  }
   const fixture = mkdtempSync(join(tmpdir(), "pi-file-scope-"));
   try {
     const project = join(fixture, "project");

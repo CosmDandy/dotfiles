@@ -18,7 +18,6 @@
 name: devcontainer-cleanup
 
 on:
-  # two hours after the Sunday image build
   schedule:
     - cron: '0 2 * * 0'
   workflow_dispatch:
