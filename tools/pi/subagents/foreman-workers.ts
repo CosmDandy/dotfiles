@@ -4,22 +4,23 @@ import { isAbsolute } from "node:path";
 import { StringEnum } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import { bindProgressAttempt, forgetProgressAttempt, progressDetail, progressSummary, readProgress, uuid, workerName } from "./foreman-progress.ts";
 
-export const workerName = "foreman-worker";
 const entryType = "work-mode-foreman";
 const limit = 10;
-const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+const nativeStates = new Set(["queued", "running", "complete", "failed", "partial", "paused", "stopped"]);
 const labelPattern = /^[a-zA-Z][a-zA-Z0-9_-]{0,31}$/;
 type Worker = {
   workerId: string; label: string; cwd: string; runId?: string; terminal?: boolean;
   pending?: { runId?: string; alias: string };
+  nativeState?: string;
   legacyScopeUnknown?: boolean;
 };
 type Saved = { version: 2; sessionId: string; enabled: boolean; workers: Worker[] };
 type Legacy = { id?: string; pending?: string };
 type Details = {
   mode?: string; asyncId?: string; runId?: string; foremanLabel?: string;
-  lifecycleStatus?: { processTerminal?: { state: string } };
+  lifecycleStatus?: { processTerminal?: { state: string }; state?: string };
 };
 type RpcData = { text?: string; details?: Details };
 type RpcReply = { success: true; data: RpcData } | { success: false; error: { message: string } };
@@ -79,30 +80,48 @@ export function registerForemanWorkers(pi: ExtensionAPI, available: () => boolea
     return true;
   }
 
-  async function inspect(worker: Worker, verbose = false, recovering = false) {
-    if (busy.has(worker.workerId) && !recovering) return `Operation in progress for ${worker.label}.`;
-    if (worker.terminal && !verbose) return "Process exited.";
+  async function inspect(worker: Worker, diagnostics = false, recovering = false) {
+    if (busy.has(worker.workerId) && !recovering) return "operation in progress";
+    const exited = () => worker.nativeState && nativeStates.has(worker.nativeState) ? `exited (${worker.nativeState})` : "exited";
+    if (worker.terminal && !diagnostics) return exited();
     const pending = worker.pending;
     const target = pending ? pending.runId ?? pending.alias : worker.runId;
-    if (!target) return "No launch receipt.";
+    if (!target) return "no launch receipt";
     try {
-      const reply = await rpc("status", { id: target });
+      const reply = await rpc("status", diagnostics ? { id: target } : { id: target, view: "lifecycle" });
       const id = reply.details?.runId;
       // A receipt/status from before a resume must never overwrite that newer attempt.
       if (!id || !uuid.test(id) || ((!pending || pending.runId) && id !== target) ||
           worker.pending !== pending || workers.get(worker.workerId) !== worker)
-        return `No status for this attempt (${target}).`;
+        return diagnostics ? "No native status for this attempt." : "status unavailable";
       worker.runId = id;
       worker.pending = undefined;
       const proof = reply.details?.lifecycleStatus?.processTerminal?.state;
       const terminal = proof === "observed" || proof === "not-started";
+      const state = reply.details?.lifecycleStatus?.state;
       if (pending || (terminal && !worker.terminal)) {
-        if (terminal) worker.terminal = true;
+        if (terminal) {
+          worker.terminal = true;
+          worker.nativeState = state;
+        }
         save();
+        if (terminal) forgetProgressAttempt(sessionId, id);
       }
-      return reply.text ?? "No status text.";
+      if (diagnostics) return reply.text ?? "No native status text.";
+      if (worker.terminal) return exited();
+      return state === "running" ? "active" : state && nativeStates.has(state) ? `${state} (exit unconfirmed)` : "exit unconfirmed";
     } catch (error) {
-      return `Status unavailable (${target}): ${String(error)}`;
+      if (diagnostics) return `Native status unavailable: ${String(error)}`;
+      return worker.pending ? "receipt pending" : "status unavailable";
+    }
+  }
+
+  function formatProgress(worker: Worker, detail: boolean) {
+    try {
+      const progress = readProgress(sessionId, worker.workerId);
+      return detail ? progressDetail(progress) : progressSummary(progress);
+    } catch {
+      return "reported progress unavailable";
     }
   }
 
@@ -135,9 +154,9 @@ export function registerForemanWorkers(pi: ExtensionAPI, available: () => boolea
   pi.registerTool({
     name: "foreman_worker",
     label: "Foreman worker",
-    description: "Start ONE background worker after authorization. Label scopes distinctly; cwd is the approved existing worktree (default: current repo). Active workers must use distinct worktrees. Status without a target lists workers. Steer, resume, stop, and targeted status accept an exact worker ID or label, not a native run ID or prefix. Return control instead of polling.",
+    description: "Start ONE background worker after authorization in an approved existing worktree (default: current repo). Active scopes need distinct worktrees and labels. Status lists one line per worker; with an exact worker ID or label it shows the reported checklist. Use diagnostics only for native run troubleshooting (up to 4,000 characters). Steer, resume, stop, and diagnostics also require an exact worker ID or label. Return control instead of polling.",
     parameters: Type.Object({
-      action: StringEnum(["start", "steer", "resume", "status", "stop"] as const),
+      action: StringEnum(["start", "steer", "resume", "status", "stop", "diagnostics"] as const),
       worker: Type.Optional(Type.String()),
       label: Type.Optional(Type.String()),
       cwd: Type.Optional(Type.String()),
@@ -149,8 +168,8 @@ export function registerForemanWorkers(pi: ExtensionAPI, available: () => boolea
       if (!available() || ctx.sessionManager.getSessionId() !== sessionId) throw new Error("Foreman workers are unavailable in this session.");
       if (action !== "start" && (cwd !== undefined || label !== undefined)) throw new Error("Only start accepts cwd or label.");
       if (action === "status" && target === undefined) {
-        await refresh();
-        const rows = [...workers.values()].map(w => `${w.label} [${w.workerId}] ${w.terminal ? "exited" : w.pending ? "receipt pending" : "active"} — ${w.cwd}`);
+        const rows = await Promise.all([...workers.values()].map(async w =>
+          `${w.label} [${w.workerId}] ${await inspect(w)} — ${formatProgress(w, false)}`));
         return result(rows.join("\n") || "No Foreman workers have started.");
       }
       if (action === "start" && target !== undefined) throw new Error("Start takes a label, not an existing worker target.");
@@ -158,7 +177,14 @@ export function registerForemanWorkers(pi: ExtensionAPI, available: () => boolea
       if (["start", "resume", "steer"].includes(action) && !message?.trim()) throw new Error("Provide the approved brief or follow-up.");
       const existing = target === undefined ? undefined : lookup(target);
       if (target !== undefined && !existing) throw new Error("No exact Foreman worker in this session matches that target.");
-      if (action === "status") return result(await inspect(existing!, true));
+      if (action === "status") {
+        const w = existing!;
+        return result(`${w.label} [${w.workerId}] ${await inspect(w)}\n${formatProgress(w, true)}`);
+      }
+      if (action === "diagnostics") {
+        const text = await inspect(existing!, true);
+        return result(text.length <= 4000 ? text : `${text.slice(0, 2200)}\n[Native diagnostics truncated]\n${text.slice(-1760)}`);
+      }
       const workerId = existing?.workerId ?? randomUUID();
       const name = existing?.label ?? label ?? `worker-${workerId.slice(0, 8)}`;
       if (!labelPattern.test(name)) throw new Error("Use a 1–32 character worker label (letters, digits, hyphens, underscores; first character a letter).");
@@ -190,6 +216,7 @@ export function registerForemanWorkers(pi: ExtensionAPI, available: () => boolea
         const method = existing ? "resume" : "spawn";
         const pending = { runId, alias: `rpc-${method}-${requestId}` };
         const next: Worker = { workerId, label: name, cwd: root, runId: existing?.runId, pending };
+        bindProgressAttempt(sessionId, runId, workerId);
         workers.set(workerId, next);
         save();
         try {
@@ -199,6 +226,7 @@ export function registerForemanWorkers(pi: ExtensionAPI, available: () => boolea
           if (!reply.details?.asyncId || !uuid.test(reply.details.asyncId)) throw new RpcTimeout("No valid launch receipt.");
           next.runId = reply.details.asyncId;
           next.pending = undefined;
+          if (next.runId !== runId) forgetProgressAttempt(sessionId, runId);
           return result(`${name} [${workerId}] started in the background. Return control; completion will wake this session.`,
             { ...reply.details, foremanLabel: name });
         } catch (error) {
@@ -207,6 +235,7 @@ export function registerForemanWorkers(pi: ExtensionAPI, available: () => boolea
             return result(`${name} [${workerId}]: receipt pending. Use status; do not retry the launch.`, { asyncId: runId, foremanLabel: name });
           }
           if (existing) workers.set(workerId, existing); else workers.delete(workerId);
+          forgetProgressAttempt(sessionId, runId);
           throw error;
         } finally {
           save();

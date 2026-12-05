@@ -1,14 +1,15 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { Type } from "typebox";
 import { getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { fleetFooterContext } from "../subagents/fleet-footer.ts";
-import { registerForemanWorkers, workerName } from "../subagents/foreman-workers.ts";
+import { registerForemanWorkers } from "../subagents/foreman-workers.ts";
+import { progressTool, registerForemanProgress, workerName } from "../subagents/foreman-progress.ts";
 import { registerTuiLiveness } from "../subagents/session-liveness.ts";
 
 const childTools = ["read", "grep", "find", "ls", "bash", "contact_supervisor"];
-const workerTools = ["read", "grep", "find", "ls", "bash", "edit", "write"];
+const workerTools = ["read", "grep", "find", "ls", "bash", "edit", "write", progressTool];
 const foremanTools = new Set(["foreman_worker", "foreman_diff"]);
 
 type Mode = "execute" | "explore" | "foreman";
@@ -58,7 +59,10 @@ type CeilingRegistration = {
 };
 
 export default async function (pi: ExtensionAPI) {
-  if (process.env.PI_SUBAGENT_CHILD === "1") return;
+  if (process.env.PI_SUBAGENT_CHILD === "1") {
+    registerForemanProgress(pi);
+    return;
+  }
   let mode: Mode = "execute";
   let executeTools: string[] | undefined;
   let profile = profiles[0];
@@ -88,7 +92,7 @@ export default async function (pi: ExtensionAPI) {
         description: "Local implementation worker for Foreman mode",
         systemPrompt: "Implement only the approved brief in the current working copy. Preserve unrelated changes. Do not delegate, push, deploy or change system settings. Run relevant checks. If blocked or a decision would change the brief, stop and report it. Return changed paths, observed check results and open issues.",
         systemPromptMode: "append",
-        tools: workerTools,
+        tools: [...workerTools, fileURLToPath(import.meta.url)],
         acceptanceRole: "writer",
         inheritProjectContext: true,
       },
@@ -327,7 +331,7 @@ export default async function (pi: ExtensionAPI) {
       event.systemPromptOptions.sections["work_mode"] = `Execute profile: ${profile.name}. ${profile.instructions}${delegation}`;
     } else if (mode === "foreman") {
       event.systemPromptOptions.sections["work_mode"] = `Foreman mode (${profile.name}): ${profile.instructions}
-You own the discussion, decisions, brief and acceptance. Selecting this mode enables delegation, not permission to implement an unapproved task. After authorization, delegate implementation and test commands through foreman_worker. Use one worker for an ordinary task; start concurrent workers only for genuinely independent approved scopes with distinct existing worktrees and labels. Include the goal, scope, constraints and acceptance checks. Do not implement directly or fall back to another executor. Target steering, stopping and resuming by the exact worker ID or label. After each result, inspect the actual diff and check evidence; resume the same worker for follow-ups. Return control instead of waiting or polling. Do not accept a report without checking it.`;
+You own the discussion, decisions, brief and acceptance. Selecting this mode enables delegation, not permission to implement an unapproved task. After authorization, delegate implementation and test commands through foreman_worker. Use one worker for an ordinary task; start concurrent workers only for genuinely independent approved scopes with distinct existing worktrees and labels. Include the goal, scope, constraints and acceptance checks. Do not implement directly or fall back to another executor. For "what's left?", use foreman_worker status; target an exact worker ID or label for its reported checklist, next check or blocker. A decision in status is a request for you to resolve; resume or steer with the answer. Target steering, stopping and resuming by the exact worker ID or label. After each result, inspect the actual diff and check evidence; resume the same worker for follow-ups. Return control instead of waiting or polling. Do not accept a report without checking it.`;
     } else {
       event.systemPromptOptions.sections["work_mode"] =
         "Explore mode: investigate without changing files or external state. Clarify the goal and scope, surface relevant trade-offs, and propose a next step or concise plan when useful. Wait for the user to switch to Execute before implementing.";

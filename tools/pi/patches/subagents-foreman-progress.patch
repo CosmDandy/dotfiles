@@ -1,0 +1,114 @@
+--- a/src/runs/shared/subagent-prompt-runtime.js
++++ b/src/runs/shared/subagent-prompt-runtime.js
+@@ -718,6 +718,11 @@
+         const sessionManager = ctx?.sessionManager;
+         waitState.currentSessionId = sessionManager ? resolveCurrentSessionId(sessionManager) : null;
+         waitState.supervisorOwnerSessionId = sessionManager?.getSessionId() || null;
++        // Only the runner has these launch identities; they never come from a tool call.
++        if (config.agent === "foreman-worker" && config.childIndex === 0 && config.parentSessionId && config.runId && waitState.supervisorOwnerSessionId)
++            pi.events.emit("pi-subagents:foreman-child:v1", {
++                parentSessionId: config.parentSessionId, runId: config.runId, sessionId: waitState.supervisorOwnerSessionId,
++            });
+         registerNativeSupervisorClientOnce();
+     });
+     onRuntimeEvent("agent_start", () => {
+--- a/bundle/chunk-EBGTTJKP.js
++++ b/bundle/chunk-EBGTTJKP.js
+@@ -899,6 +899,11 @@
+     const sessionManager = ctx?.sessionManager;
+     waitState.currentSessionId = sessionManager ? resolveCurrentSessionId(sessionManager) : null;
+     waitState.supervisorOwnerSessionId = sessionManager?.getSessionId() || null;
++    // Only the runner has these launch identities; they never come from a tool call.
++    if (config.agent === "foreman-worker" && config.childIndex === 0 && config.parentSessionId && config.runId && waitState.supervisorOwnerSessionId)
++        pi.events.emit("pi-subagents:foreman-child:v1", {
++            parentSessionId: config.parentSessionId, runId: config.runId, sessionId: waitState.supervisorOwnerSessionId,
++        });
+     registerNativeSupervisorClientOnce();
+   });
+   onRuntimeEvent("agent_start", () => {
+--- a/src/extension/schemas.js
++++ b/src/extension/schemas.js
+@@ -163,8 +163,8 @@
+     drain: Type.Optional(Type.Boolean({ description: "stop: a live async workflow starts no new children; started ones finish." })),
+     toolCallId: Type.Optional(Type.String({ description: "Command tool-call id." })),
+     view: Type.Optional(Type.String({
+-        enum: ["fleet", "transcript"],
+-        description: "status view: fleet overview or transcript tail with id/dir and optional index.",
++        enum: ["fleet", "transcript", "lifecycle"],
++        description: "status view: fleet overview, transcript tail, or lifecycle only for an owned async run.",
+     })),
+     lines: Type.Optional(Type.Integer({ minimum: 1, maximum: 500, description: "Transcript tail lines; default 80." })),
+     topic: Type.Optional(Type.String()),
+--- a/bundle/chunk-RIBMW6V3.js
++++ b/bundle/chunk-RIBMW6V3.js
+@@ -842,8 +842,8 @@
+   drain: Type2.Optional(Type2.Boolean({ description: "stop: a live async workflow starts no new children; started ones finish." })),
+   toolCallId: Type2.Optional(Type2.String({ description: "Command tool-call id." })),
+   view: Type2.Optional(Type2.String({
+-    enum: ["fleet", "transcript"],
+-    description: "status view: fleet overview or transcript tail with id/dir and optional index."
++    enum: ["fleet", "transcript", "lifecycle"],
++    description: "status view: fleet overview, transcript tail, or lifecycle only for an owned async run."
+   })),
+   lines: Type2.Optional(Type2.Integer({ minimum: 1, maximum: 500, description: "Transcript tail lines; default 80." })),
+   topic: Type2.Optional(Type2.String()),
+--- a/src/runs/background/run-status.js
++++ b/src/runs/background/run-status.js
+@@ -364,7 +364,7 @@
+     const resultsDir = deps.resultsDir ?? DIRS.results;
+     const currentSessionId = deps.state?.currentSessionId ?? undefined;
+     const foreign = (sessionId) => Boolean(currentSessionId) && !ownsRun(currentSessionId, sessionId);
+-    if (params.view && params.view !== "fleet" && params.view !== "transcript") {
++    if (params.view && params.view !== "fleet" && params.view !== "transcript" && params.view !== "lifecycle") {
+         return {
+             content: [{ type: "text", text: `Unknown status view: ${params.view}. Valid: fleet, transcript.` }],
+             isError: true,
+@@ -500,6 +500,18 @@
+             };
+         }
+         const status = reconciliation.status;
++        if (params.view === "lifecycle") {
++            const owned = status ?? diskStatus;
++            if (!owned || !currentSessionId || foreign(owned.sessionId))
++                return { content: [{ type: "text", text: "No owned async run found." }], isError: true, details: { mode: "single", results: [] } };
++            const { sidecar, overlay } = debugProcessTerminal(asyncDir, owned);
++            const proof = sidecar ?? overlay;
++            return { content: [{ type: "text", text: "Async lifecycle status." }], details: {
++                mode: "single", runId: owned.runId, results: [], lifecycleStatus: {
++                    state: owned.state, ...(proof ? { processTerminal: { state: proof.state } } : {}),
++                },
++            } };
++        }
+         if (!status && diskStatus?.displayDismissedAt !== undefined) {
+             if (params.action === "debug.run") {
+                 const { sidecar, overlay } = debugProcessTerminal(asyncDir, diskStatus);
+--- a/bundle/chunk-AJWRYQPH.js
++++ b/bundle/chunk-AJWRYQPH.js
+@@ -8692,7 +8692,7 @@
+   const resultsDir = deps.resultsDir ?? DIRS.results;
+   const currentSessionId = deps.state?.currentSessionId ?? void 0;
+   const foreign = (sessionId) => Boolean(currentSessionId) && !ownsRun(currentSessionId, sessionId);
+-  if (params.view && params.view !== "fleet" && params.view !== "transcript") {
++  if (params.view && params.view !== "fleet" && params.view !== "transcript" && params.view !== "lifecycle") {
+     return {
+       content: [{ type: "text", text: `Unknown status view: ${params.view}. Valid: fleet, transcript.` }],
+       isError: true,
+@@ -8816,6 +8816,18 @@
+       };
+     }
+     const status = reconciliation.status;
++    if (params.view === "lifecycle") {
++        const owned = status ?? diskStatus;
++        if (!owned || !currentSessionId || foreign(owned.sessionId))
++            return { content: [{ type: "text", text: "No owned async run found." }], isError: true, details: { mode: "single", results: [] } };
++        const { sidecar, overlay } = debugProcessTerminal(asyncDir, owned);
++        const proof = sidecar ?? overlay;
++        return { content: [{ type: "text", text: "Async lifecycle status." }], details: {
++            mode: "single", runId: owned.runId, results: [], lifecycleStatus: {
++                state: owned.state, ...(proof ? { processTerminal: { state: proof.state } } : {}),
++            },
++        } };
++    }
+     if (!status && diskStatus?.displayDismissedAt !== void 0) {
+       if (params.action === "debug.run") {
+         const { sidecar, overlay } = debugProcessTerminal(asyncDir, diskStatus);
