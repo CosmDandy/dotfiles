@@ -437,13 +437,31 @@ type KnowledgeCard = { summary: string; fields: [string, string][] };
 
 function knowledgeCard(action: string, data: Record<string, unknown> | undefined): KnowledgeCard | undefined {
   if (!data) return undefined;
-  if (action === "propose_note" || action === "propose_edit") {
-    if (typeof data.pr !== "string" || typeof data.path !== "string") return undefined;
+  const proposal = action === "propose_note" || action === "propose_edit" || action === "stage_section";
+  if (proposal || action === "resolve_target") {
+    const status = proposal ? data.state : data.state ?? data.source;
+    const states: Record<string, string> = { staged: "Draft staged", unchanged: "No change", withdrawn: "Draft withdrawn",
+      conflict: "Conflict", disabled: "Writing disabled", ambiguous: "Ambiguous target", unknown: "Unknown target",
+      draft: "Draft", publishing: "Pending delivery", published: "Published note", review: "Open review" };
+    const summary = typeof status === "string" && Object.hasOwn(states, status) ? states[status] : undefined;
+    const fields: KnowledgeCard["fields"] = [];
+    if (typeof data.error === "string") fields.push(["Reason", data.error]);
+    if (typeof data.path === "string") fields.push(["Note", data.path]);
+    if (typeof data.heading === "string") fields.push(["Section", data.heading]);
+    if (typeof data.topic === "string") fields.push(["Topic", data.topic]);
+    if (action === "resolve_target") {
+      if (typeof data.body === "string" && data.body) fields.push(["Body", data.body]);
+      if (typeof data.pr === "string") fields.push(["Existing review", data.pr]);
+      if (data.can_create_child === true && !data.body) return { summary: "Eligible for first fact", fields };
+    }
+    if (summary || typeof data.error === "string") return { summary: summary ?? "Not applied", fields };
+    // Historical synchronous replies only; a queue result takes precedence over any PR field.
+    if (!proposal || status !== undefined || typeof data.new_pr !== "boolean"
+        || typeof data.pr !== "string" || typeof data.path !== "string") return undefined;
     const number = /\/pull\/(\d+)\/?$/.exec(data.pr)?.[1];
-    const state = data.new_pr === true ? "Opened" : data.new_pr === false ? "Updated" : "";
-    const fields: KnowledgeCard["fields"] = [["Note", data.path], ["Pull request", data.pr]];
+    fields.push(["Pull request", data.pr]);
     if (typeof data.branch === "string") fields.push(["Branch", data.branch]);
-    return { summary: `${state} PR${number ? ` #${number}` : ""}`.trim(), fields };
+    return { summary: `${data.new_pr ? "Opened" : "Updated"} PR${number ? ` #${number}` : ""}`, fields };
   }
   if (action === "list_proposals" && Array.isArray(data)) {
     const fields: KnowledgeCard["fields"] = [];
@@ -473,7 +491,12 @@ function knowledgeCard(action: string, data: Record<string, unknown> | undefined
       if (typeof value === "number" || typeof value === "string") fields.push([label, String(value)]);
     }
     if (Array.isArray(data.parent_cycles)) fields.push(["Parent cycles", data.parent_cycles.length ? JSON.stringify(data.parent_cycles) : "None"]);
-    return { summary: `${data.notes} ${data.notes === 1 ? "note" : "notes"}`, fields };
+    if (Array.isArray(data.drafts)) for (const draft of data.drafts) {
+      if (typeof draft?.topic === "string" && typeof draft.state === "string") fields.push([draft.topic, draft.failure || draft.state]);
+    }
+    if (data.routes && typeof data.routes === "object") fields.push(["Draft routes", JSON.stringify(data.routes)]);
+    const delayed = Array.isArray(data.drafts) && data.drafts.some(d => d?.failure);
+    return { summary: `${data.notes} ${data.notes === 1 ? "note" : "notes"}${delayed ? " · delivery delayed" : ""}`, fields };
   }
   return undefined;
 }
@@ -1135,7 +1158,7 @@ export default function compactTools(pi: ExtensionAPI) {
     const exa = server === "exa" && (action === "web_search_exa" || action === "web_fetch_exa");
     const searchMcp = action === "search" || action === "web_search_exa";
     const proposal = server === "knowledge" && (action === "propose_note" || action === "propose_edit");
-    const cardTool = proposal || (server === "knowledge" && ["list_proposals", "related", "status"].includes(action));
+    const cardTool = proposal || (server === "knowledge" && ["list_proposals", "related", "status", "resolve_target", "stage_section"].includes(action));
     const service = services.get(toolName);
     const friendlyMcp = knowledge || exa || cardTool || service;
     const matchesFor = (output: string, structured: unknown) => knowledge
@@ -1175,7 +1198,7 @@ export default function compactTools(pi: ExtensionAPI) {
         const label = service ? service : exa ? `${searchMcp ? "search" : "fetch"} · exa`
           : clean(action ? `${action.replaceAll("_", " ")} · ${server}` : toolName);
         const target = action === "propose_note" && proposal ? args?.title
-          : cardTool ? args?.path : knowledge ? searchMcp ? args?.text : args?.path : args?.query;
+          : cardTool ? args?.object_name ?? args?.path : knowledge ? searchMcp ? args?.text : args?.path : args?.query;
         const urls = exa && !searchMcp && Array.isArray(args?.urls) ? args.urls : [];
         const argsPreview = service ? clean([args?.query, args?.server, args?.uri].filter(x => typeof x === "string").join(" · ") || (toolName.startsWith("list_") ? "all servers" : "")).replace(/\s+/g, " ") : friendlyMcp
           ? searchMcp && typeof target === "string" ? preview({ query: JSON.stringify(target) })

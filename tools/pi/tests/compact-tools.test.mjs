@@ -605,6 +605,16 @@ try {
     assert.ok(component.render(20).every(line => visibleWidth(line) <= 20));
   }
   for (const [action, payload, count, detail] of [
+    ["propose_edit", { state: "staged", path: "N.md", heading: "VM", pr: "ignored", new_pr: true }, "Draft staged", "Section: VM"],
+    ["propose_note", { state: "staged", path: "N.md", topic: "vm" }, "Draft staged", "Topic: vm"],
+    ["propose_note", { state: "withdrawn", path: "N.md" }, "Draft withdrawn", "Note: N.md"],
+    ["propose_edit", { state: "unchanged", path: "N.md" }, "No change", "Note: N.md"],
+    ["propose_edit", { state: "conflict", error: "stale revision" }, "Conflict", "Reason: stale revision"],
+    ["propose_note", { state: "disabled", error: "no token" }, "Writing disabled", "Reason: no token"],
+    ["resolve_target", { source: "review", path: "N.md", heading: "VM" }, "Open review", "Note: N.md"],
+    ["resolve_target", { source: "published", path: "N.md", heading: "VM", can_create_child: true, body: "" }, "Eligible for first fact", "Section: VM"],
+    ["stage_section", { error: "stale revision" }, "Not applied", "Reason: stale revision"],
+    ["status", { notes: 1, drafts: [{ topic: "vm", state: "publishing", failure: "review closed" }] }, "delivery delayed", "vm: review closed"],
     ["status", { notes: 7, unresolved_links: 2, parent_cycles: [] }, "7 notes", "Unresolved links: 2"],
     ["related", { parents: [], children: [{ path: "Notes/child.md" }], links_out: [], backlinks: [] }, "1 relation", "Children: Notes/child.md"],
     ["list_proposals", [{ topic: "devpod", pr: "https://github.com/org/vault/pull/42" }], "1 open PR", "devpod: https://github.com/org/vault/pull/42"],
@@ -615,6 +625,7 @@ try {
     assert.ok(body(component).includes(count));
     component.setExpanded(true);
     assert.ok(body(component).includes(detail));
+    if (action.startsWith("propose_")) assert.doesNotMatch(body(component), /Opened PR|Updated PR|Pull request:|ignored/);
   }
   for (const [name, args, data, details, summary, expanded] of [
     ["tool_search", { query: "docs" }, undefined, { loaded: ["lookup"] }, "1 tool", "lookup"],
