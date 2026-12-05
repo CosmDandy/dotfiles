@@ -17,6 +17,15 @@
       "url": "https://mcp.exa.ai/mcp?tools=web_search_exa,web_fetch_exa",
       "exposure": "deferred",
       "description": "Search the public web and fetch readable content from URLs."
+    },
+    "itsaplan": {
+      "url": "https://192.168.20.210:18443/api/mcp",
+      "headers": {
+        "Authorization": "!token=$(tr -d '[:space:]' < \"${ITSAPLAN_TOKEN_FILE:-$HOME/.config/itsaplan/token}\") && test -n \"$token\" && printf 'Bearer %s' \"$token\""
+      },
+      "exposure": "deferred",
+      "enabled": false,
+      "description": "Find and manage projects, issues, and tasks in the private It’s a Plan instance."
     }
   }
 }

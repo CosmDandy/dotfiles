@@ -1671,10 +1671,7 @@ _dp_new() {
               "check «dp doctor $id» and fix it with «dp recreate $id»."
     return 1
   fi
-  # NOTE: every registered secret by name, NOT the bare call. Without names
-  # _dp_secrets opens the picker and waits — which turns an automatic restore
-  # after a rebuild into a command that hangs forever when nobody is looking.
-  _dp_secrets "$id" ${DP_SECRETS%%\|*}
+  _dp_restore_secrets "$id"
 }
 
 # Deleting, as a function so it can run detached like the others and be logged
@@ -1772,10 +1769,7 @@ _dp_recreate() {
   _dp_log up $_ms 0 "id=$id" mode=recreate
   # NOTE: the container is new, so its home is new — the secrets went with the
   # old one. This is the gap that cost a session before it became a verb.
-  # NOTE: every registered secret by name, NOT the bare call. Without names
-  # _dp_secrets opens the picker and waits — which turns an automatic restore
-  # after a rebuild into a command that hangs forever when nobody is looking.
-  _dp_secrets "$id" ${DP_SECRETS%%\|*}
+  _dp_restore_secrets "$id"
   local -i rc=$?
   (( _ms = (EPOCHREALTIME - _t0) * 1000 ))
   # End to end: pull, up, and the secret delivery after it. The parts have rows
@@ -1785,11 +1779,9 @@ _dp_recreate() {
 }
 
 # What a workspace can be handed, and what puts it there. One line per secret:
-#   name|description|function|position in the probe-host.sh report
-# The delivery function takes the workspace id and is free to ask its own
-# questions — dpkey opens the Bitwarden picker when no entry is pinned. Adding a
-# third secret means adding a line here and a test in probe-host.sh, nothing
-# else: the picker, the progress output and the preview all read this list.
+#   name|description|function|position in the probe-host.sh report (0 if unprobed)
+# The delivery function takes the workspace id and can ask its own questions.
+# dpkey opens the Bitwarden picker when no entry is pinned.
 typeset -ga DP_SECRETS=(
   "claude|Claude Code token|_dp_put_claude|1"
   "age|zone age key for sops|_dp_put_age|2"
@@ -1797,7 +1789,15 @@ typeset -ga DP_SECRETS=(
   "github|GitHub token for gh|_dp_put_github|4"
   "gitlab|GitLab token and host for glab|_dp_put_gitlab|5"
   "knowledge|MCP Knowledge bearer token|_dp_put_knowledge|6"
+  "itsaplan|It’s a Plan MCP token|_dp_put_itsaplan|0"
 )
+
+_dp_restore_secrets() {
+  emulate -L zsh
+  local -a names=( ${DP_SECRETS%%\|*} )
+  # Only send this personal token to workspaces the owner explicitly chooses.
+  _dp_secrets "$1" ${names:#itsaplan}
+}
 
 # Where the work variables live inside a container.
 : ${DP_ENV_DEST:='$HOME/.config/dp/work.env'}
@@ -1852,6 +1852,25 @@ _dp_put_knowledge() {
     print "knowledge: token delivered to $id"
   else
     print -u2 "knowledge: token not delivered to $id"
+    return 1
+  fi
+}
+
+_dp_put_itsaplan() {
+  emulate -L zsh
+  local id=$1 token
+  token=$(rbw get plan-token 2>/dev/null) || {
+    print -u2 'itsaplan: cannot read plan-token from Bitwarden'
+    return 1
+  }
+  if [[ -z $token || $token == *[[:space:]]* ]]; then
+    print -u2 'itsaplan: plan-token must be a non-empty API token without whitespace'
+    return 1
+  fi
+  if print -r -- "$token" | _dp_put_file "$id" '$HOME/.config/itsaplan/token'; then
+    print "itsaplan: token delivered to $id"
+  else
+    print -u2 "itsaplan: token not delivered to $id"
     return 1
   fi
 }
