@@ -25,12 +25,17 @@ try {
   const loaded = loadMcpConfig({ agentDir: testAgentDir, cwd, projectTrusted: false });
   assert.deepEqual(loaded.errors, []);
   const servers = new Map(loaded.servers.map(({ name, config }) => [name, config]));
-  assert.deepEqual([...servers.keys()].sort(), ["context7", "exa", "knowledge"]);
+  assert.deepEqual([...servers.keys()].sort(), ["context7", "exa", "itsaplan", "knowledge"]);
   assert.equal(servers.get("context7").url, "https://mcp.context7.com/mcp");
   assert.equal(servers.get("context7").exposure, "deferred");
   assert.equal(servers.get("knowledge").exposure, "deferred");
   assert.equal(servers.get("knowledge").url, "http://100.64.0.1:7234/mcp");
   assert.equal(servers.get("exa").exposure, "deferred");
+  const itsaplan = servers.get("itsaplan");
+  assert.equal(itsaplan.url, "https://192.168.20.210:18443/api/mcp");
+  assert.equal(itsaplan.enabled, false);
+  assert.equal(itsaplan.exposure, "deferred");
+  assert.equal(itsaplan.headers?.Authorization, undefined);
 
   const tokenFile = join(sandbox, "token with spaces");
   process.env.KNOWLEDGE_TOKEN_FILE = tokenFile;
