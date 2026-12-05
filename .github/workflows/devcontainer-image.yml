@@ -42,11 +42,6 @@ on:
       - 'tools/nvim/lua/plugins/**/*.lua'
       - 'tools/zsh/plugins.zsh'
       - '.github/workflows/devcontainer-image.yml'
-  # A rebuild with no repo changes still picks up fresh apt packages and
-  # base-image patches; the nix half stays identical because flake.lock holds it.
-  # NOTE: GitHub disables schedule in repositories with no activity for 60 days.
-  schedule:
-    - cron: '0 0 * * 0'
   workflow_dispatch:
 
 # NOTE: empty at workflow level — `packages: write` here would mean every step
@@ -116,13 +111,6 @@ jobs:
       # already-built layer blobs, so core and devops still share identical
       # blobs: the devops build resolves its core stage from the same builder
       # (local cache after the first build) and the same ref.
-      # NOTE: scheduled runs read no cache. The first Dockerfile RUN is the apt
-      # install and every later layer hangs off it, so the cache would freeze
-      # apt packages (and the ssh-keyscan host keys) forever; the weekly rebuild
-      # exists precisely to refresh them. Busting just that layer would bust all
-      # of them anyway, so the schedule does a full rebuild and still WRITES the
-      # cache, which makes the next push builds start from fresh apt. Push
-      # builds therefore carry apt packages at most a week old.
       # NOTE: the ref shows up as a tag (buildcache-<arch>) in the public
       # package. It is an OCI image manifest holding cache layers, not a runnable
       # image, and devcontainer-cleanup ignores it (no immutable tag).
@@ -141,7 +129,7 @@ jobs:
           target: core
           build-args: |
             REVISION=${{ github.sha }}
-          cache-from: ${{ github.event_name != 'schedule' && format('type=registry,ref={0}:buildcache-{1}', env.IMAGE, matrix.arch) || '' }}
+          cache-from: type=registry,ref=${{ env.IMAGE }}:buildcache-${{ matrix.arch }}
           outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
       # The second build runs on the same builder immediately after, taking the
       # core stage from its local cache — that is what makes the lower layers
@@ -154,7 +142,7 @@ jobs:
           target: devops
           build-args: |
             REVISION=${{ github.sha }}
-          cache-from: ${{ github.event_name != 'schedule' && format('type=registry,ref={0}:buildcache-{1}', env.IMAGE, matrix.arch) || '' }}
+          cache-from: type=registry,ref=${{ env.IMAGE }}:buildcache-${{ matrix.arch }}
           cache-to: type=registry,ref=${{ env.IMAGE }}:buildcache-${{ matrix.arch }},mode=max,image-manifest=true,oci-mediatypes=true,ignore-error=true
           outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
       # NOTE: matrix jobs cannot return outputs reliably — the last one
@@ -201,10 +189,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       # One manifest: latest profile, immutable release and compatibility key.
-      # Weekly rebuilds may refresh the same key; pin by digest for exact bytes.
-      # NOTE: the date is required — the weekly schedule rebuilds the same
-      # commit, and without it the new image would overwrite the existing
-      # <profile>-<sha>.
+      # A manual rebuild can reuse the same SHA and compatibility key; pin by digest for exact bytes.
       - name: Merge per-arch digests into multi-arch manifests
         id: merge
         run: |
