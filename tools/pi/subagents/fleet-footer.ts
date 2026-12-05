@@ -29,11 +29,16 @@ export function fleetFooterContext(pi: ExtensionAPI) {
             render(width) {
               const lines = widget.render(width);
               // FleetView's collapsed summary is one row; leave the interactive roster to the package.
-              const summary = lines.length === 1 ? stripVTControlCharacters(lines[0]).trimStart() : "";
-              const count = /^(\d+) active agents?\b/.exec(summary)?.[1];
-              const label = count ? `${count} agent${count === "1" ? "" : "s"} ↓`
-                : /^Async runs \d+\//.test(summary) ? "0 agents ↓" : undefined;
-              return publish(label) && label ? [] : lines;
+              let summary = lines.length === 1 ? stripVTControlCharacters(lines[0]).trim() : "";
+              // Read past truncation before distinguishing capacity-only summaries from pane summaries.
+              if (width < 120 && /(?:\.{3}|^\.{1,2})$/.test(summary)) {
+                summary = stripVTControlCharacters(widget.render(120)[0] ?? "").trim();
+              }
+              const count = Number(/^(\d+) active agents?\b/.exec(summary)?.[1]);
+              const label = count > 0 ? `${count} agent${count === 1 ? "" : "s"} ↓` : undefined;
+              const capacityOnly = /^Async runs \d+\/(?:\d+|∞)(?: · (?:↓ 0 tokens|usage on child rows) · ↓\/← to inspect)?$/.test(summary);
+              const workflowOnly = summary === "usage on child rows · ↓/← to inspect";
+              return publish(label) && (label || count === 0 || capacityOnly || workflowOnly) ? [] : lines;
             },
             invalidate: () => widget.invalidate(),
             dispose() {

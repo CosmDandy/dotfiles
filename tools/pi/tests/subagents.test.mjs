@@ -282,7 +282,8 @@ export default pi => {
   await waitFor(() => requests().some(r => r.key === "child_card_first_sentinel" && r.result?.some(x => x.text === "private_stdout")), "background shell completed");
   const settledCard = () => !liveCard() && /^ subagents · scout 80 tok, reviewer 30 tok +\d+ s *$/m.test(frame());
   await waitFor(settledCard, "background compact history");
-  await waitFor(() => !/agents? ↓/.test(frame()), "footer label clears after the last child finishes");
+  const fleetIdle = () => !/agents? ↓|\b\d+ active agents?\b|\bAsync runs \d+\//.test(frame());
+  await waitFor(fleetIdle, "last Execute child clears the footer without a native capacity row");
   assert.doesNotMatch(frame(), /private_stdout|Run fan-out:/);
   const sessions = join(agent, "sessions");
   await waitFor(() => globSync("**/*.jsonl", { cwd: sessions }).some(file =>
@@ -354,6 +355,7 @@ export default pi => {
   prompt("foreman_fleet");
   await waitFor(() => fleet.every(started), "all ten background workers start", 70000);
   await waitFor(() => frame().includes("DONE foreman_fleet") && /^ {3}● fleet-10\b/m.test(frame()), "Foreman uses the native live card and returns to the editor");
+  await waitFor(() => footerAgents(10), "Foreman uses the same positive fleet footer");
   assert.match(frame(), /^ subagents · fleet-10\s*$/m);
   assert.ok(fleet.every(key => requests().filter(r => r.key === key && r.model === "other" && r.phase === "start").length === 1), "all workers overlap at distinct live gates");
   const launchEntries = globSync("*/*.jsonl", { cwd: sessions }).flatMap(file =>
@@ -373,7 +375,8 @@ export default pi => {
   prompt("foreman_exact");
   await waitFor(() => frame().includes("DONE foreman_exact") && requests().some(r => r.key === "foreman_exact" && JSON.stringify(r.result)?.includes("No exact Foreman worker")), "prefix targets are rejected");
   prompt("/reload");
-  await waitFor(() => /reloaded/i.test(frame()) && /^ {3}● fleet-10\b/m.test(frame()), "running Foreman card replays after isolated Pi reload");
+  await waitFor(() => /reloaded/i.test(frame()) && /^ {3}● fleet-10\b/m.test(frame()) && footerAgents(10),
+    "running Foreman card and footer replay after isolated Pi reload");
   prompt("foreman_status");
   await waitFor(() => requests().some(r => r.key === "foreman_status" && (JSON.stringify(r.result)?.match(/fleet-(?:[1-9]|10) \[[a-f0-9-]+\] active/g) ?? []).length === 10), "all ten stable worker IDs restored");
   prompt("foreman_steer");
@@ -391,7 +394,9 @@ export default pi => {
   const settledFleet = () => /^ subagents · replacement \d+ tok +\d+ s\s*$/m.test(frame()) &&
     /^ subagents · fleet-10 .*acceptance rejected/m.test(tmux("capture-pane", "-p", "-S", "-", "-t", pane));
   await waitFor(settledFleet, "same compact success and failure cards");
-  await waitFor(() => /^ {3}FOREMAN +· Ready *$/m.test(frame()) && !/agents? ↓/.test(frame()), "idle after completion notifications");
+  await waitFor(() => /^ {3}FOREMAN +· Ready *$/m.test(frame()) && fleetIdle(), "last Foreman worker clears the footer without a native capacity row");
+  await waitFor(() => requests().some(r => /^child_fleet_(?:\d+|replacement)_sentinel$/.test(r.key ?? "") && r.model === "main" && r.phase === "end") &&
+    /^ {3}FOREMAN +· Ready *$/m.test(frame()), "coalesced fleet completion reply settles before reload");
   prompt("/reload");
   await waitFor(() => /reloaded/i.test(frame()) && settledFleet(), "Foreman compact terminal cards replay");
   await waitFor(() => !/agents? ↓/.test(frame()), "all foreground footer jobs released");

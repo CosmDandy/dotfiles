@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { stripVTControlCharacters } from "node:util";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import fs from "node:fs";
-import { syncBuiltinESMExports } from "node:module";
+import { registerHooks, syncBuiltinESMExports } from "node:module";
 import { spawn } from "node:child_process";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -40,7 +40,21 @@ const { UserMessageComponent } = await load("@earendil-works/pi-coding-agent/dis
 const { FooterComponent } = await load("@earendil-works/pi-coding-agent/dist/modes/interactive/components/footer.js");
 const { KeybindingsManager } = await load("@earendil-works/pi-coding-agent/dist/core/keybindings.js");
 const themes = await load("@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js");
-const { Markdown, colorToRgb, mixColors, rgbColor, visibleWidth } = await load("@earendil-works/pi-tui/dist/index.js");
+const { Container, Markdown, colorToRgb, mixColors, rgbColor, visibleWidth } = await load("@earendil-works/pi-tui/dist/index.js");
+const { InteractiveMode } = await load("@earendil-works/pi-coding-agent/dist/modes/interactive/interactive-mode.js");
+const subagentModules = process.env.PI_TEST_SUBAGENTS ?? join(installedAgentDir, "subagent-package");
+const { SubagentFleetStatus } = await loadFleet();
+async function loadFleet() {
+  const parentURL = pathToFileURL(join(modules, "test.mjs")).href;
+  const hooks = registerHooks({ resolve(specifier, context, next) {
+    return next(specifier, specifier.startsWith("@earendil-works/") ? { ...context, parentURL } : context);
+  } });
+  try {
+    return await import(pathToFileURL(join(subagentModules, "pi-subagents/bundle/chunk-ZWGOHOGI.js")).href);
+  } finally {
+    hooks.deregister();
+  }
+}
 themes.initTheme("dark", false);
 let now = 10_000;
 let wall = 1_000_000;
@@ -129,7 +143,9 @@ try {
   const packageDir = join(agentDir, "subagent-package", "pi-subagents");
   mkdirSync(join(packageDir, "bundle"), { recursive: true });
   mkdirSync(join(packageDir, "src", "api"), { recursive: true });
-  writeFileSync(join(packageDir, "bundle", "index.js"), `export default function(pi) {
+  const packageEntry = join(packageDir, "bundle", "index.js");
+  writeFileSync(packageEntry, `export default function(pi) {
+    pi.on("session_start", (_event, ctx) => pi.events.emit("fixture:fleet-context", ctx));
     pi.registerTool({ name: "subagent", description: "Delegate", parameters: {} });
     pi.registerCommand("subagents-fleet", { handler: (_args, ctx) => ctx.ui.notify("Fleet opened") });
     pi.registerCommand("run", { handler: (_args, ctx) => ctx.ui.notify("Agent launched") });
@@ -141,6 +157,8 @@ try {
   const modes = await loadExtensions([fileURLToPath(new URL("../extensions/work-mode.ts", import.meta.url))], "/tmp", events);
   assert.deepEqual(modes.errors, []);
   const mode = modes.extensions[0];
+  let fleetCtx;
+  events.on("fixture:fleet-context", data => { fleetCtx = data; });
   const buildTools = ["read", "bash", "write", "edit", "codemode", "mcp__knowledge__propose_edit"];
   let activeTools = buildTools, idle = true;
   const subagent = mode.tools.get("subagent").definition;
@@ -151,7 +169,15 @@ try {
   modes.runtime.getActiveTools = () => activeTools;
   modes.runtime.getAllTools = () => [...buildTools, "subagent", "grep", "mcp__knowledge__read", "mcp__context7__resolve_library_id", "mcp__context7__query_docs"].map(name => ({ name }));
   modes.runtime.setActiveTools = names => { activeTools = names; };
-  const modeContext = { ...ctx, isIdle: () => idle, sessionManager: { ...ctx.sessionManager, getEntries: () => [] }, ui: { ...ctx.ui,
+  let fleetKey;
+  const widgetHost = Object.assign(Object.create(InteractiveMode.prototype), {
+    ui: { ...tui, get focusedComponent() { return editor; } },
+    extensionWidgetsAbove: new Map(), extensionWidgetsBelow: new Map(),
+    widgetContainerAbove: new Container(), widgetContainerBelow: new Container(), whichKey: new Container(),
+  });
+  const modeContext = { ...ctx, hasUI: true, isIdle: () => idle, sessionManager: { ...ctx.sessionManager, getEntries: () => [] }, ui: { ...ctx.ui,
+    setWidget: widgetHost.setExtensionWidget.bind(widgetHost), getEditorText: () => editor.getText(),
+    onTerminalInput(handler) { fleetKey = handler; return () => { fleetKey = undefined; }; },
     setStatus: (key, value) => statuses.set(key, value), notify: text => notifications.push(text),
     select: async (_title, options) => { menu = options; return choice; },
   } };
@@ -295,15 +321,75 @@ try {
   assert.equal(plain(editor.render(151)[1]), ` ╭${"─".repeat(147)}╮ `);
   assert.match(plain(footer.render(151)[0]), /Shell timeout display {3}$/);
   assert.equal(visibleWidth(footer.render(151)[0]), 151);
-  const fleet = { label: "2 agents ↓" };
-  events.emit("dotfiles:fleet-footer", fleet);
-  assert.equal(fleet.shown, true);
-  assert.match(plain(footer.render(151)[0]), /^ {3}GPT-6\.1 SOL · medium · 24% · 2 agents ↓ +Shell timeout display {3}$/);
-  assert.doesNotMatch(top(), /agents ↓/);
-  assert.match(plain(footer.render(30)[0]), /2 agents ↓/);
-  assert.ok(footer.render(30).every(row => visibleWidth(row) <= 30));
-  events.emit("dotfiles:fleet-footer", {});
-  assert.doesNotMatch(plain(footer.render(151)[0]), /agents ↓/);
+  assert.ok(fleetCtx, "managed pi-subagents received a session context");
+  const fleetWidget = "subagent-fleet-status";
+  const below = { placement: "belowEditor" };
+  const mountFleetSummary = lines => fleetCtx.ui.setWidget(fleetWidget, () => ({ render: () => lines, invalidate() {} }), below);
+  const fleetFrame = (width = 151) => [...widgetHost.widgetContainerBelow.render(width), ...footer.render(width)].map(plain);
+  const idleFrame = fleetFrame();
+  const narrowIdleFrame = fleetFrame(12);
+  const worker = id => ({ asyncId: id, mode: "single", status: "running", startedAt: wall });
+  const first = worker("first"), second = worker("second");
+  const fleetState = { foregroundControls: new Map(), asyncJobs: new Map([[first.asyncId, first], [second.asyncId, second]]),
+    activeAsyncCapacity: { used: 2, limit: 10 } };
+  const roster = new SubagentFleetStatus(fleetState, () => {});
+  try {
+    roster.setContext(fleetCtx);
+    assert.match(fleetFrame()[0], /^ {3}GPT-6\.1 SOL · medium · 24% · 2 agents ↓ +Shell timeout display {3}$/);
+    assert.equal(fleetFrame().length, idleFrame.length);
+    assert.doesNotMatch(top(), /agents ↓/);
+    assert.match(fleetFrame(30)[0], /2 agents ↓/);
+    assert.ok(footer.render(30).every(row => visibleWidth(row) <= 30));
+    first.status = "complete";
+    fleetState.activeAsyncCapacity.used = 1;
+    roster.refresh();
+    assert.match(fleetFrame()[0], / · 1 agent ↓ +Shell timeout display/);
+    second.status = "complete";
+    // The just-finished run can still occupy a slot in the latest capacity snapshot.
+    roster.refresh();
+    assert.match(roster.render(151, themes.theme).map(plain)[0], /^  Async runs 1\/10 · ↓ 0 tokens · ↓\/← to inspect$/);
+    const retainedCapacity = fleetFrame();
+    const narrowCapacity = fleetFrame(12);
+    const next = worker("next");
+    fleetState.asyncJobs.set(next.asyncId, next);
+    roster.refresh();
+    assert.match(fleetFrame()[0], / · 1 agent ↓ +Shell timeout display/);
+    assert.deepEqual(fleetKey("\x1b[B"), { consume: true });
+    assert.deepEqual(fleetKey("j"), { consume: true });
+    assert.equal(roster.selectedKey, "async:next");
+    assert.match(fleetFrame().join("\n"), /↑↓\/jk select · enter inspect · esc back[\s\S]*● single/);
+    assert.doesNotMatch(fleetFrame().at(-1), /agent ↓/);
+    assert.deepEqual(fleetKey("\x1b"), { consume: true });
+    assert.match(fleetFrame()[0], / · 1 agent ↓/);
+    next.status = "complete";
+    fleetState.activeAsyncCapacity.used = 0;
+    roster.refresh();
+    assert.equal(widgetHost.extensionWidgetsBelow.has(fleetWidget), false, "Pi removed the widget despite retained history and a nonzero limit");
+    assert.deepEqual(fleetFrame(), idleFrame, "Pi disposal clears the last positive count before the next paint");
+    // A surviving workflow wrapper can be opened even though it has no active leaf agents.
+    const workflow = { ...worker("workflow"), mode: "workflow", steps: [{ agent: "finished", status: "complete" }] };
+    fleetState.asyncJobs.set(workflow.asyncId, workflow);
+    roster.refresh();
+    assert.deepEqual(fleetFrame(), idleFrame, "a workflow-only capacity row is not a live count");
+    assert.deepEqual(fleetKey("\x1b[B"), { consume: true });
+    assert.match(fleetFrame().join("\n"), /↑↓\/jk select[\s\S]*workflow/);
+    assert.deepEqual(fleetKey("\x1b"), { consume: true });
+    fleetState.activeAsyncCapacity = undefined;
+    roster.refresh();
+    assert.deepEqual(fleetFrame(), idleFrame, "the workflow's usage-only summary is also hidden");
+
+    mountFleetSummary([themes.theme.fg("muted", "  0 active agents · ↓/← to inspect")]);
+    assert.deepEqual({ retainedCapacity, narrowCapacity, explicitZero: fleetFrame() },
+      { retainedCapacity: idleFrame, narrowCapacity: narrowIdleFrame, explicitZero: idleFrame });
+    const paneSummary = "  Async runs 1/10 · 1 pane · ↓ 0 tokens · ↓/← to inspect";
+    mountFleetSummary([paneSummary]);
+    fleetCtx.ui.setWidget("another-widget", ["Unrelated widget"], below);
+    assert.deepEqual(fleetFrame().map(row => row.trim()), [paneSummary.trim(), "Unrelated widget", ...idleFrame.map(row => row.trim())]);
+  } finally {
+    roster.dispose();
+    fleetCtx.ui.setWidget(fleetWidget, undefined);
+    fleetCtx.ui.setWidget("another-widget", undefined);
+  }
   sessionName = "\x1b[31m日本語のセッション\x1b[0m";
   assert.match(plain(footer.render(40)[0]), /日本… {3}$/);
   assert.equal(visibleWidth(footer.render(40)[0]), 40);
@@ -742,9 +828,10 @@ try {
   assert.equal(editor, undefined);
   assert.equal(footer, undefined);
   assert.equal(workingVisible, true);
-  const disabledFleet = { label: "2 agents ↓" };
-  events.emit("dotfiles:fleet-footer", disabledFleet);
-  assert.equal(disabledFleet.shown, undefined, "a disposed footer cannot claim the native summary");
+  const stockSummary = "  2 active agents · ↓/← to inspect";
+  mountFleetSummary([stockSummary]);
+  assert.deepEqual(widgetHost.widgetContainerBelow.render(151), [stockSummary], "the stock summary survives with no ribbon subscriber");
+  fleetCtx.ui.setWidget(fleetWidget, undefined);
   assert.equal(widgets.has("statusline-spacing"), false);
   assert.equal(widgets.has("statusline-half-edge"), false);
   await extension.commands.get("statusline").handler("", ctx);
@@ -791,6 +878,8 @@ try {
   await emit("agent_settled", { aborted: false });
   await waitForWindow("3");
   children = 2;
+  mountFleetSummary(["2 active agents · ↓/← to inspect"]);
+  assert.match(fleetFrame().join("\n"), /2 agents ↓/);
   events.emit("subagent:async-started", { id: "delegation" });
   await delay(0);
   assert.equal(ownSession().state, "running", "slash launch from an idle parent");
@@ -822,11 +911,15 @@ try {
   await emit("message_end", { message: assistant() });
   await emit("agent_settled", { aborted: false });
   assert.equal(ownSession().state, "idle");
+  mountFleetSummary(["Async runs 1/10 · ↓ 0 tokens · ↓/← to inspect"]);
+  assert.doesNotMatch(fleetFrame().join("\n"), /agents? ↓|Async runs/);
   await waitForWindow("3");
   await modeEvent("session_shutdown", { reason: "reload" });
   assert.equal(globalThis[Symbol.for("@agegr/pi-web/session-liveness/v1")], undefined);
   writeFileSync(probe, "@42 0\n" + unfocused);
   await waitForWindow("0");
+  assert.doesNotMatch(fleetFrame().join("\n"), /agents? ↓|Async runs/, "unread completion does not restore the idle count");
+  fleetCtx.ui.setWidget(fleetWidget, undefined);
   writeFileSync(probe, "@42 0\n@42 0 %42 attached,focused,UTF-8 0\n");
   await waitForWindow(undefined);
   await emit("session_shutdown");
