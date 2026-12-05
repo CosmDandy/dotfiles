@@ -48,7 +48,12 @@
   },
   "defaultTools": ["+codemode"],
   "doubleEscapeAction": "none",
-  "showCacheMissNotices": true,
+  "notices": {
+    "cacheMisses": false,
+    "cacheWarming": true,
+    "compactionCosts": true,
+    "reasoningDrops": true
+  },
   "fullscreenExitOutput": "resume-hint",
   "treeFilterMode": "user-only",
   "terminal": { "showTerminalProgress": true },
