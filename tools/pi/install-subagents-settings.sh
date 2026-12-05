@@ -19,6 +19,7 @@ jq -e --slurpfile defaults "$defaults" '
          else .
          end)) as $subagents
   | .subagents = $subagents
+  | .httpIdleTimeoutMs = $defaults[0].httpIdleTimeoutMs
   | if (.compaction.modelOverrides | type) == "object" then
       # Remove only the old managed reserves; this settings file may also be opened by stock Pi.
       .compaction.modelOverrides |= with_entries(

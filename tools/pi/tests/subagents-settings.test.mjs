@@ -10,6 +10,12 @@ const script = fileURLToPath(new URL("../install-subagents-settings.sh", import.
 const defaultsPath = fileURLToPath(new URL("../settings.json", import.meta.url));
 const defaults = JSON.parse(readFileSync(defaultsPath)).subagents;
 
+test("includes the idle timeout and terminal progress in a fresh profile", () => {
+  const settings = JSON.parse(readFileSync(defaultsPath));
+  assert.equal(settings.httpIdleTimeoutMs, 30000);
+  assert.equal(settings.terminal.showTerminalProgress, true);
+});
+
 test("upgrades the old managed agent tool lists, preserving other settings", t => {
   const directory = mkdtempSync(join(tmpdir(), "pi-subagents-settings-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
@@ -23,6 +29,7 @@ test("upgrades the old managed agent tool lists, preserving other settings", t =
   assert.equal(JSON.parse(readFileSync(defaultsPath)).compaction?.modelOverrides, undefined);
   writeFileSync(path, JSON.stringify({
     theme: "custom",
+    httpIdleTimeoutMs: 300000,
     compaction: { enabled: false, modelOverrides: { "openai-codex/gpt-6.2-sol": { reserveTokens: 200000 }, custom: { reserveTokens: 400, keepRecentTokens: 600 } } },
     subagents: {
       agentOverrides: {
@@ -36,6 +43,7 @@ test("upgrades the old managed agent tool lists, preserving other settings", t =
   install();
   assert.deepEqual(JSON.parse(readFileSync(path)), {
     theme: "custom",
+    httpIdleTimeoutMs: 30000,
     compaction: { enabled: false, modelOverrides: { custom: { reserveTokens: 400, keepRecentTokens: 600 } } },
     subagents: {
       ...defaults,
@@ -71,6 +79,7 @@ test("adds Astra pins for the DevPod provider without changing local model choic
   const result = spawnSync("bash", [script, defaultsPath, path], { encoding: "utf8" });
   assert.equal(result.status, 0, result.stderr);
   const updated = JSON.parse(readFileSync(path));
+  assert.equal(updated.httpIdleTimeoutMs, 30000);
   assert.equal(updated.defaultProvider, local.defaultProvider);
   assert.equal(updated.subagents.defaultModel, local.subagents.defaultModel);
   assert.deepEqual(updated.subagents.modelScope, local.subagents.modelScope);

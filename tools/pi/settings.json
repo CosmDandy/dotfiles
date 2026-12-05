@@ -2,6 +2,7 @@
   "$schema": "https://pi.dev/schemas/settings.schema.json",
   "theme": "solarized-light/solarized-dark",
   "transport": "websocket-cached",
+  "httpIdleTimeoutMs": 30000,
   "hideThinkingBlock": true,
   "defaultProvider": "openai-codex",
   "defaultModel": "gpt-6.2-sol",
@@ -50,5 +51,6 @@
   "showCacheMissNotices": true,
   "fullscreenExitOutput": "resume-hint",
   "treeFilterMode": "user-only",
+  "terminal": { "showTerminalProgress": true },
   "markdown": { "mermaid": "final" }
 }
