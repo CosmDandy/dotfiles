@@ -6,6 +6,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { fleetFooterEvent, type FleetFooterUpdate } from "../subagents/fleet-footer.ts";
+import { subagentLivenessEvent } from "../subagents/session-liveness.ts";
 
 const lightReady = rgbColor(152, 161, 106);
 const lightBackground = rgbColor(253, 246, 227);
@@ -223,6 +224,9 @@ export default function (pi: ExtensionAPI) {
   let redraw: (() => void) | undefined;
   let busy = false;
   let waitingForUser = false;
+  let subagentsLive: (() => boolean) | undefined;
+  let awaitingReport = false, parentReplied = false;
+  pi.events.on(subagentLivenessEvent, probe => { subagentsLive = probe as () => boolean; });
   let doneAt: number | undefined;
   let unreadWindow: string | undefined;
   let checkPane: (() => void) | undefined;
@@ -232,15 +236,22 @@ export default function (pi: ExtensionAPI) {
   const sessionsDir = join(root, "cache", "statusline", "sessions");
   const sessionFile = join(sessionsDir, `${process.pid}.json`);
   let sessionContext: ExtensionContext | undefined;
-  function publishSession() {
+  function publishSession(live = subagentsLive?.() === true) {
     if (sessionContext?.mode !== "tui") return;
+    if (live) {
+      awaitingReport = true;
+      doneAt = undefined;
+      unreadWindow = undefined;
+    }
     writeFileSync(sessionFile + ".tmp", JSON.stringify({
       pid: process.pid, at: Date.now(),
-      state: waitingForUser ? "waiting" : busy ? "running" : "idle",
+      state: waitingForUser ? "waiting" : busy || live ? "running" : "idle",
       window: unreadWindow,
     }), { mode: 0o600 });
     renameSync(sessionFile + ".tmp", sessionFile);
   }
+  // Slash launches can start while the parent is idle; sample after the package handles the event.
+  pi.events.on("subagent:async-started", () => queueMicrotask(() => publishSession()));
   let generatingSince: number | undefined;
   let phase: "Waiting" | "Thinking" | "Generating" | "Preparing" = "Waiting";
   let summaryPrefix: string | undefined;
@@ -602,6 +613,7 @@ export default function (pi: ExtensionAPI) {
   pi.on("agent_start", () => {
     startTiming();
     busy = true;
+    parentReplied = false;
     publishSession();
     error = false;
     interrupted = false;
@@ -629,6 +641,10 @@ export default function (pi: ExtensionAPI) {
     }
   });
   pi.on("message_start", event => {
+    if (event.message.role === "custom" && event.message.customType === "subagent-notify") {
+      awaitingReport = true;
+      parentReplied = false;
+    }
     if (event.message.role !== "assistant") return;
     // Provider timestamps include server wait before the stream's start event.
     const beforeStart = Math.max(0, Date.now() - event.message.timestamp);
@@ -684,10 +700,14 @@ export default function (pi: ExtensionAPI) {
     thinkingTitle = "";
     summaryPrefix = undefined;
     activeTools.clear();
-    if (checkPane && !event.aborted) doneAt = Date.now();
+    const live = subagentsLive?.() === true;
+    if (!live && !event.aborted && (!awaitingReport || parentReplied)) {
+      if (checkPane) doneAt = Date.now();
+      awaitingReport = false;
+    }
+    publishSession(live);
     // Fullscreen Pi consumes terminal focus sequences before extension input listeners.
     checkPane?.();
-    publishSession();
     redraw?.();
   });
   function publishLimits(provider: string, model: string | undefined, next: ParsedLimits, diagnostic: object) {
@@ -733,6 +753,7 @@ export default function (pi: ExtensionAPI) {
       }
       generatingSince = undefined;
       const failed = message.stopReason === "error" || message.stopReason === "aborted";
+      parentReplied = message.stopReason === "stop" && message.content.some(part => part.type === "text" && part.text.trim() !== "");
       if (message.stopReason === "error") error = true;
       if (elapsed !== undefined && elapsed > 0) {
         const reasoning = message.usage.reasoning;
@@ -763,7 +784,8 @@ export default function (pi: ExtensionAPI) {
   pi.on("session_shutdown", () => {
     clearInterval(sessionTimer);
     clearInterval(paneTimer);
-    hidden = activeCards = false;
+    hidden = activeCards = awaitingReport = parentReplied = false;
+    subagentsLive = undefined;
     doneAt = undefined;
     unreadWindow = undefined;
     checkPane = undefined;

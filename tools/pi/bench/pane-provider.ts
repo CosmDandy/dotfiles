@@ -19,7 +19,8 @@ export default function (pi: ExtensionAPI) {
       const call = !child && n > 0 && !ctx.messages.some(m => m.role === "toolResult" && m.toolCallId === "fleet")
         ? { type: "toolCall" as const, id: "fleet", name: "subagent", arguments: { async: true,
           tasks: Array.from({ length: n }, (_,i) => ({ agent: "scout", task: "LATENCY_CHILD_" + i })) } } : undefined;
-      const text = { type: "text" as const, text: child ? "" : "MOCK_BOOT_DONE" };
+      const report = !child && existsSync(join(home, "hold-report"));
+      const text = { type: "text" as const, text: child ? "" : report ? "MOCK_FINAL_REPORT" : "MOCK_BOOT_DONE" };
       const message = { role: "assistant" as const, api: model.api, provider: model.provider, model: model.id, timestamp: Date.now(),
         content: [call ?? text], stopReason: call ? "toolUse" as const : "stop" as const,
         usage: { input: 3, output: 4, totalTokens: 7, cacheRead: 0, cacheWrite: 0, cost: { ...cost, total: 0 } } };
@@ -41,8 +42,18 @@ export default function (pi: ExtensionAPI) {
             }
           },250);
         } else {
-          stream.push({type:"text_delta",contentIndex:0,delta:text.text,partial:message});
-          stream.push({type:"text_end",contentIndex:0,content:text.text,partial:message});finish();
+          const reply = () => {
+            stream.push({type:"text_delta",contentIndex:0,delta:text.text,partial:message});
+            stream.push({type:"text_end",contentIndex:0,content:text.text,partial:message});finish();
+          };
+          if (!report) reply();
+          else {
+            trace("report started");
+            const clock = setInterval(() => {
+              if (existsSync(join(home, "hold-report")) && !options?.signal?.aborted) return;
+              clearInterval(clock);reply();
+            }, 50);
+          }
         }
       }
       return stream;

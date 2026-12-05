@@ -138,7 +138,7 @@ try {
     globalThis.testCeiling = ceiling;
     return { update(value) { globalThis.testCeiling = value; }, dispose() { delete globalThis.testCeiling; } };
   }`);
-  const modes = await loadExtensions([fileURLToPath(new URL("../extensions/work-mode.ts", import.meta.url))], "/tmp");
+  const modes = await loadExtensions([fileURLToPath(new URL("../extensions/work-mode.ts", import.meta.url))], "/tmp", events);
   assert.deepEqual(modes.errors, []);
   const mode = modes.extensions[0];
   const buildTools = ["read", "bash", "write", "edit", "codemode", "mcp__knowledge__propose_edit"];
@@ -155,7 +155,11 @@ try {
     setStatus: (key, value) => statuses.set(key, value), notify: text => notifications.push(text),
     select: async (_title, options) => { menu = options; return choice; },
   } };
-  const modeEvent = (type, data = {}) => mode.handlers.get(type)[0]({ type, ...data }, modeContext);
+  async function modeEvent(type, data = {}) {
+    let result;
+    for (const handle of mode.handlers.get(type) ?? []) result = await handle({ type, ...data }, modeContext) ?? result;
+    return result;
+  }
   const shortcut = mode.shortcuts.get("shift+tab");
   activeTools = [...buildTools, "subagent"];
   await modeEvent("session_start");
@@ -776,13 +780,51 @@ try {
   process.env.TMUX_PANE = "%42";
   const unfocused = "@42 0 %42 attached,UTF-8 0\n@43 0 %43 attached,focused,UTF-8 0\n";
   writeFileSync(probe, "@42 3\n" + unfocused);
+  await modeEvent("session_start");
+  const registry = globalThis[Symbol.for("@agegr/pi-web/session-liveness/v1")];
+  let children = 0, wakePending = false;
+  registry.register({ name: "pi-subagents", sessionId: "another-session", isActive: () => true });
+  registry.register({ name: "pi-subagents", sessionId: "frame-test", isActive: () => children > 0 || wakePending });
   await emit("session_start");
+  await emit("agent_start");
+  await emit("message_end", { message: assistant() });
+  await emit("agent_settled", { aborted: false });
+  await waitForWindow("3");
+  children = 2;
+  events.emit("subagent:async-started", { id: "delegation" });
+  await delay(0);
+  assert.equal(ownSession().state, "running", "slash launch from an idle parent");
+  assert.equal(ownSession().window, undefined);
+  await emit("agent_start");
+  await emit("message_end", { message: assistant() });
+  await emit("agent_settled", { aborted: false });
+  assert.equal(ownSession().state, "running", "launch acknowledgment is not the final reply");
+  children--;
+  await emit("agent_start");
+  await emit("message_end", { message: assistant() });
+  await emit("agent_settled", { aborted: false });
+  assert.equal(ownSession().state, "running", "partial report still has a live sibling");
+  children--; wakePending = true;
+  await emit("ui_prompt_end");
+  assert.equal(ownSession().state, "running", "the last child finished but its wake is still pending");
+  await delay(120);
+  assert.equal(ownSession().window, undefined);
+  await emit("agent_start");
+  wakePending = false;
+  await emit("message_end", { message: assistant({ content: [] }) });
+  await emit("agent_settled", { aborted: false });
+  await delay(120);
+  assert.equal(ownSession().window, undefined, "silent settlement has no report to read");
   await emit("agent_start");
   await emit("agent_settled", { aborted: true });
   assert.equal(ownSession().window, undefined);
   await emit("agent_start");
+  await emit("message_end", { message: assistant() });
   await emit("agent_settled", { aborted: false });
+  assert.equal(ownSession().state, "idle");
   await waitForWindow("3");
+  await modeEvent("session_shutdown", { reason: "reload" });
+  assert.equal(globalThis[Symbol.for("@agegr/pi-web/session-liveness/v1")], undefined);
   writeFileSync(probe, "@42 0\n" + unfocused);
   await waitForWindow("0");
   writeFileSync(probe, "@42 0\n@42 0 %42 attached,focused,UTF-8 0\n");

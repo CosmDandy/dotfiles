@@ -6,6 +6,7 @@ import { Type } from "typebox";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { fleetFooterContext } from "../subagents/fleet-footer.ts";
+import { registerTuiLiveness } from "../subagents/session-liveness.ts";
 
 const childTools = ["read", "grep", "find", "ls", "bash", "contact_supervisor"];
 const workerName = "foreman-worker";
@@ -160,6 +161,7 @@ export default async function (pi: ExtensionAPI) {
     existsSync(entry) ? (await load(join(packageDir, "src", "api", "capability-ceiling.js"))).registerSubagentCapabilityCeiling : undefined;
 
   if (registerCeiling) {
+    registerTuiLiveness(pi);
     const { default: registerSubagents } = await load(entry);
     const withFleetFooter = fleetFooterContext(pi);
     registerSubagents(new Proxy(pi, {
