@@ -95,7 +95,7 @@ jobs:
       # NOTE: continue-on-error because in a private repo without GHAS the SARIF upload
       # fails — that is a delivery problem, not a finding, and without it the gate step
       # would be skipped entirely (a step after a failed one does not run).
-      - uses: zizmorcore/zizmor-action@45d7276c9ca790aabd705e31ca99c6185c3e76dd # v0.8.1
+      - uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
         continue-on-error: true
 
       # The real gate: the CLI returns 14 on findings and 0 on a clean config. Severity
