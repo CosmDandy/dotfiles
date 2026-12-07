@@ -246,9 +246,9 @@ ChatGPT поддержка известна; другие маршруты вк�
 
 Home Manager на macOS и Linux добавляет `knowledge`, `exa`, `context7` и `itsaplan` из шаблона
 `tools/pi/mcp.json` в `~/.pi/agent/mcp.json`. Если сервер с таким именем уже
-настроен, запись остаётся как есть, включая URL, авторизацию и `enabled: false`.
-Остальные серверы и настройки тоже сохраняются. Для другой сети можно изменить
-URL в пользовательской конфигурации.
+настроен, его параметры сохраняются. Исключение: стандартная запись `itsaplan`
+с токеном из файла переезжает со старого IP на `plan.cosmdandy.dev`; состояние
+`enabled` и остальные параметры не меняются.
 
 Bearer token читается при подключении из `~/.config/knowledge-platform/token`
 или файла `KNOWLEDGE_TOKEN_FILE`. Значение не хранится в конфигурации, dotfiles
@@ -276,14 +276,9 @@ Context7 ищет документацию публичных библиотек
 
 ## It’s a Plan MCP
 
-`itsaplan` выключен по умолчанию: адрес доступен только из офисной сети или
-через VPN, а TLS использует локальный CA. Скопируй публичный сертификат
-с `dev-lab:/home/ops/stack/itsaplan/itsaplan-local-ca.crt` в
-`~/.config/itsaplan/local-ca.crt` по доверенному каналу. Запусти новый процесс Pi:
-
-```sh
-NODE_EXTRA_CA_CERTS="$HOME/.config/itsaplan/local-ca.crt" pi
-```
+`itsaplan` использует `https://plan.cosmdandy.dev/api/mcp` и доступен из
+офисной сети и через VPN. Сертификат Let’s Encrypt проверяется без локального
+CA и `NODE_EXTRA_CA_CERTS`. Сервер выключен по умолчанию: ему нужен личный ключ.
 
 Сохрани личный API-токен It’s a Plan в `~/.config/itsaplan/token` (`0600`)
 и включи `itsaplan` в `/mcp`. OAuth-вход не нужен. При подключении Pi читает
@@ -294,7 +289,7 @@ NODE_EXTRA_CA_CERTS="$HOME/.config/itsaplan/local-ca.crt" pi
 На Mac с разблокированным `rbw` команда `dp secrets <id> itsaplan` берёт пароль
 записи Bitwarden `plan-token` и доставляет его по SSH в файл `0600` выбранного
 DevPod. `dp new` и `dp recreate` этот ключ не раздают; после пересоздания
-доставь его явно. Локальный CA настраивается отдельно.
+доставь его явно.
 
 Файл нужен на той машине или в том DevPod, где запущен Pi. Не клади его
 в workspace. `0600` защищает от других пользователей, но не от инструментов
