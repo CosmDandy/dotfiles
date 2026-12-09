@@ -23,17 +23,26 @@ const preparation = {
   isSplitTurn: false, turnPrefixMessages: [],
 };
 const signal = new AbortController().signal;
-for (const reason of ['manual', 'threshold', 'overflow']) {
+const cases = [
+  { provider: 'devpod-ws', wsOnly: true, marked: true },
+  { provider: 'litellm', wsOnly: true, marked: true },
+  { provider: 'litellm', wsOnly: false, marked: false },
+  { provider: 'openai-codex', wsOnly: true, marked: false },
+].flatMap(target => ['manual', 'threshold', 'overflow'].map(reason => ({ ...target, reason })));
+for (const { provider, wsOnly, marked, reason } of cases) {
   const prompts = [];
   const modelRegistry = { streamSimple(_model, context, options) {
     assert.equal(options.signal, signal);
+    assert.equal(options.reasoning, 'xhigh');
+    assert.deepEqual(options.headers, marked ? { 'x-pi-ws-compaction': '1' } : undefined);
     prompts.push(JSON.stringify(context.messages));
     return { result: async () => ({ stopReason: 'stop', content: [{ type: 'text', text: 'fixture summary' }] }) };
   } };
   const split = reason === 'overflow';
   const result = await handler({ reason, signal, customInstructions: reason === 'manual' ? 'Remember ticket DEMO-42.' : undefined,
     preparation: { ...preparation, isSplitTurn: split, turnPrefixMessages: split ? [user('Continue testing.')] : [] } },
-    { model: { id: 'fixture', contextWindow: 32000 }, modelRegistry });
+    { model: { id: 'fixture', api: 'openai-codex-responses', provider, reasoning: true, contextWindow: 32000,
+      compat: { supportsCodexSse: !wsOnly } }, modelRegistry, thinkingLevel: 'xhigh' });
   assert.equal(result.compaction.firstKeptEntryId, 'kept');
   assert.match(result.compaction.summary, /fixture summary/);
   assert.deepEqual(result.compaction.details.modifiedFiles, ['fixture.conf']);
@@ -45,4 +54,4 @@ for (const reason of ['manual', 'threshold', 'overflow']) {
     assert.equal(prompt.includes('Remember ticket DEMO-42.'), reason === 'manual');
   }
 }
-console.log('PASS: manual focus, threshold, overflow and split-turn requests use native compaction with the additional instructions');
+console.log('PASS: native manual, threshold and split-turn compaction marks only the configured WebSocket gateways');

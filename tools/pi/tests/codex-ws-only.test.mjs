@@ -35,6 +35,7 @@ function fixture(t, onSend) {
   let connections = 0;
   const sent = [];
   const closed = [];
+  const upgrades = [];
   t.mock.method(globalThis, "fetch", async () => {
     const data = completed("resp_sse").map((event) => `data: ${JSON.stringify(event)}\n\n`).join("");
     return new Response(data, { headers: { "content-type": "text/event-stream" } });
@@ -44,8 +45,9 @@ function fixture(t, onSend) {
   globalThis.WebSocket = class extends EventTarget {
     id = ++connections;
     readyState = 1;
-    constructor() {
+    constructor(_url, options) {
       super();
+      upgrades.push(new Headers(options?.headers));
       queueMicrotask(() => this.dispatchEvent(new Event("open")));
     }
     send(data) {
@@ -65,7 +67,7 @@ function fixture(t, onSend) {
     closeOpenAICodexWebSocketSessions();
     globalThis.WebSocket = original;
   });
-  return { sent, closed, fetchMock };
+  return { sent, closed, upgrades, fetchMock };
 }
 
 function response(endpoint, messages, sessionId, transport = "websocket-cached") {
@@ -103,6 +105,19 @@ for (const afterStart of [false, true]) {
     assert.deepEqual(sent[2].body.input.map(({ role }) => role), ["user", "assistant", "user"]);
   });
 }
+
+test("sends compaction metadata on a standalone WebSocket upgrade, not in the provider payload", async (t) => {
+  const { sent, upgrades, fetchMock } = fixture(t, () => completed("resp_compact"));
+  const endpoint = { ...model, compat: { supportsCodexSse: false } };
+  const result = await stream(endpoint, normalizeContext({ messages: [user("summarize")] }), {
+    apiKey, sessionId: "summary", cacheRetention: "none", headers: { "x-pi-ws-compaction": "1" },
+  }).result();
+  assert.equal(result.stopReason, "stop");
+  assert.deepEqual(upgrades.map((headers) => headers.get("x-pi-ws-compaction")), ["1"]);
+  assert.equal(sent[0].body.previous_response_id, undefined);
+  assert.equal(sent[0].body["x-pi-ws-compaction"], undefined);
+  assert.equal(fetchMock.mock.callCount(), 0);
+});
 
 test("keeps the default HTTP fallback for Codex endpoints that support it", async (t) => {
   const { sent, fetchMock } = fixture(t, () => []);
