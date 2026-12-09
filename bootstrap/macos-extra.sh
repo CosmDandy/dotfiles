@@ -32,14 +32,10 @@ if [[ -d "$DOTFILES_ROOT/assets/wallpapers" ]]; then
 fi
 
 setup_app "OrbStack" \
-    "Start at login → on" \
-    "Automatically download updates → on" \
-    "Memory limit → max" \
-    "CPU → max-1" \
-    "Hide OrbStack volume from Finder & Desktop → on"
+    "Automatically download updates → on"
 
 setup_app "Leader Key" \
-    "Shortcut → F10" \
+    "Shortcut → Option + F10" \
     "Theme → Breadcrumbs" \
     "Launch at login → on" \
     "Activation → Reset group selection" \

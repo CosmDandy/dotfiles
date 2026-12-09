@@ -87,9 +87,24 @@ in
     reattach = true;
   };
 
-  home-manager.users.cosmdandy = { config, ... }: {
-    # Routes reference private network endpoints and this Mac's Ardia profile IDs.
-    home.file."Library/Application Support/com.ardia.browser/air-traffic.json".source =
-      config.lib.file.mkOutOfStoreSymlink "${config.home.homeDirectory}/.dotfiles/private/ardia/air-traffic.json";
-  };
+  home-manager.users.cosmdandy =
+    {
+      config,
+      lib,
+      pkgs,
+      ...
+    }:
+    {
+      home.activation.finderViews = lib.hm.dag.entryBetween [ "reportWarnings" ] [ "linkGeneration" ] ''
+        run ${pkgs.python3.withPackages (ps: [ ps.ds-store ])}/bin/python ${../../tools/finder/views.py} \
+          || ${
+            (import ../home/warn.nix { inherit config; }).mk
+              "Finder view settings were not applied; see the error above"
+          }
+      '';
+
+      # Routes reference private network endpoints and this Mac's Ardia profile IDs.
+      home.file."Library/Application Support/com.ardia.browser/air-traffic.json".source =
+        config.lib.file.mkOutOfStoreSymlink "${config.home.homeDirectory}/.dotfiles/private/ardia/air-traffic.json";
+    };
 }

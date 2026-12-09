@@ -53,5 +53,3 @@ MINUTES=$((ELAPSED / 60))
 SECS=$((ELAPSED % 60))
 
 print_section "Setup complete. Script execution time: ${MINUTES}m ${SECS}s"
-
-# TODO: make "sort by kind" the default on the desktop and in Finder windows
