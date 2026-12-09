@@ -152,10 +152,7 @@ not happened; a fix touches only what is broken.
   code and the framework.
 - Leave the work clean, not better: no trace of how you got there, and the
   neighbourhood is not your task.
-- A comment answers why, never what — restating the code is noise, and the comment
-  density of the file around you is not a target to match. Debt and traps carry a
-  marker: TODO: (do later), BUG: (known broken), HACK: (wrong on purpose, don't
-  copy), NOTE: (non-obvious fact).
+- Do not add code comments. Leave existing ones alone unless asked. Propose verified, durable facts not evident from code in the knowledge vault instead.
 
 ## Ops
 
