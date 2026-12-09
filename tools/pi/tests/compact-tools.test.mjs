@@ -278,6 +278,54 @@ try {
   assert.notEqual(pulseFrame(longPulse), longStart, "a long command has a longer cycle");
   finish(shortPulse, "");
   finish(longPulse, "");
+
+  const dotColors = line => {
+    const colors = [];
+    let foreground;
+    for (const [part] of line.matchAll(/\x1b\[(?:38;[\d;]+|0|39)?m|·/g)) {
+      if (part === "·") colors.push(foreground);
+      else foreground = part.startsWith("\x1b[38;") ? part : undefined;
+    }
+    return colors;
+  };
+  for (const appearance of ["dark", "light"]) {
+    themes.initTheme(appearance, false);
+    const command = "cd tools/pi; sleep 30";
+    const direct = tool("bash", { command }, `separator-bash-${appearance}`);
+    direct.setArgsComplete();
+    direct.markExecutionStarted();
+    const id = `separator-codemode-${appearance}`;
+    const codemode = tool("codemode", { code: "text(1);" }, id);
+    codemode.markExecutionStarted();
+    const calls = [command, "sleep 40"].map((command, index) => ({
+      name: "bash", id: `${id}/${index}`, args: JSON.stringify({ command }), status: "running",
+    }));
+    codemode.updateResult({ content: [], details: { calls } }, true);
+    now += 720;
+    for (const expanded of [false, true]) {
+      direct.setExpanded(expanded);
+      codemode.setExpanded(expanded);
+      const frames = Array.from({ length: 16 }, () => {
+        now += 120;
+        for (const tick of timers.values()) tick();
+        return [direct.render(100).find(line => /^ +shell ·/.test(plain(line))),
+          ...codemode.render(100).filter(line => /^ +(codemode|… shell) ·/.test(plain(line)))];
+      });
+      assert.deepEqual(frames[0].map(line => dotColors(line).length), expanded ? [1, 1, 1, 1] : [2, 1, 2, 1]);
+      for (const [index, first] of frames[0].entries()) {
+        const lines = frames.map(frame => frame[index]);
+        const label = `${appearance}, ${expanded ? "expanded" : "collapsed"}: ${plain(first).trim()}`;
+        const colors = dotColors(first);
+        assert.ok(colors.every(Boolean), label);
+        for (const line of lines) assert.deepEqual(dotColors(line), colors, `${label} keeps its separator colors`);
+        assert.ok(new Set(lines).size > 1, `${label} still animates`);
+      }
+    }
+    finish(codemode, "");
+    finish(direct, "");
+  }
+  themes.initTheme("dark", false);
+
   const bash = tool("bash", { command: "npm test\necho done" });
   bash.setArgsComplete();
   bash.markExecutionStarted();
@@ -1245,8 +1293,10 @@ try {
     assert.ok(firstCall >= 0 && script - firstCall > 3, "the long child command wraps across several rows");
     assert.equal(boldText(first[firstCall]), "shell");
     const crest = line => {
-      const colors = redColumns(line).slice(4).filter(value => value !== undefined);
-      const low = Math.min(...colors), high = Math.max(...colors);
+      const separatorColumn = plain(line).indexOf(" · ");
+      const colors = redColumns(line).map((value, column) => separatorColumn >= 0 && column === separatorColumn + 1 ? undefined : value).slice(4);
+      const animated = colors.filter(value => value !== undefined);
+      const low = Math.min(...animated), high = Math.max(...animated);
       assert.ok(high > low, "the row has a visible gradient");
       const bright = colors.flatMap((red, column) => (appearance === "dark" ? red >= (low + high) / 2 : red <= (low + high) / 2) ? [column] : []);
       return { center: (bright[0] + bright.at(-1)) / 2, width: bright.length };

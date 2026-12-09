@@ -45,7 +45,8 @@ function expandedRows(rows: string[], expanded: boolean, width: number, theme: T
 function runningPulse(title: string, theme: Theme, step: number, strongLightPulse: boolean, boldLength = 0, sweepColumns?: number): string {
   const text = stripVTControlCharacters(title);
   const start = text.match(/^ */)![0];
-  const segments = [...graphemes.segment(text.slice(start.length))];
+  const content = text.slice(start.length);
+  const segments = [...graphemes.segment(content)];
   if (segments.length === 0) return text;
   const length = sweepColumns ?? visibleWidth(text) - start.length;
   const { r, g, b } = colorToRgb(theme.colors.toolOutput);
@@ -66,7 +67,9 @@ function runningPulse(title: string, theme: Theme, step: number, strongLightPuls
     const cells = sweepColumns === undefined ? 1 : visibleWidth(segment);
     const distance = Math.min(1, Math.abs(column + (cells - 1) / 2 - peak) / spread);
     const wave = Math.cos(distance * Math.PI);
-    const shade = Math.round(contrast * (strongLightPulse ? -1.5 * (wave + 1) : wave));
+    const separator = segment === "·" && (index === 0 || content[index - 1] === " ")
+      && (index + 1 === content.length || content[index + 1] === " " || content.slice(index + 1) === "…");
+    const shade = separator ? 0 : Math.round(contrast * (strongLightPulse ? -1.5 * (wave + 1) : wave));
     const nextBold = index < boldLength;
     if ((shade !== previous || nextBold !== bold) && run) { output += paint(run, previous); run = ""; }
     run += segment;
