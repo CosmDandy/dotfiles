@@ -36,9 +36,6 @@ in
     ".ssh/config.d".source = link "private/ssh/config.d";
     # rbw reads from Library on macOS, regardless of XDG_CONFIG_HOME.
     "Library/Application Support/rbw/config.json".source = link "private/rbw/config.json";
-    # Routes reference private network endpoints and this Mac's Ardia profile IDs.
-    "Library/Application Support/com.ardia.browser/air-traffic.json".source =
-      link "private/ardia/air-traffic.json";
     "Library/Application Support/Cursor/User/settings.json".source = link "tools/vscode/settings.json";
     "Library/Application Support/Cursor/User/keybindings.json".source =
       link "tools/vscode/keybindings.json";

@@ -4,7 +4,6 @@
   hostname,
   claudeTools,
   piTools,
-  atuinPackage,
   ...
 }:
 {
@@ -54,7 +53,7 @@
     tmux.terminfo
     # The shared tmux config enables prefix+f only if tmux-thumbs is installed.
     tmuxPlugins.tmux-thumbs
-    atuinPackage
+    atuin
     btop
     git
     gh

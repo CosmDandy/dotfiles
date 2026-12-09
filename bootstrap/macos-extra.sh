@@ -10,6 +10,12 @@ if [[ ! -t 0 ]]; then
     exit 0
 fi
 
+if (( $# )); then
+    host=$("$DOTFILES_ROOT/bootstrap/macos-host.sh" "$@")
+else
+    host=$(scutil --get LocalHostName)
+fi
+
 # Keep distribution sources private. Source their functions so they can use the installer helpers.
 EXTRA_SOURCES="$DOTFILES_ROOT/private/macos/extra-apps.sh"
 if [[ -f "$EXTRA_SOURCES" ]]; then
@@ -135,8 +141,12 @@ setup_app "Capture One"
 
 setup_app "DevPod"
 
-setup_app "Karabiner-Elements" \
-    "Disable the built-in keyboard while this device is connected → on"
+if [[ $host == macbook-cosmdandy ]]; then
+    setup_app "Karabiner-Elements" \
+        "Disable the built-in keyboard while this device is connected → on"
+else
+    setup_app "Karabiner-Elements"
+fi
 
 setup_app "Flux" \
     "Pick location"
@@ -145,10 +155,14 @@ setup_app "Flux" \
 # If a snapshot exists, restore it, then restart BetterDisplay:
 #   restic restore --target / --include "$HOME/Library/Preferences/pro.betterdisplay.BetterDisplay.plist" latest
 # If macOS assigns the display a new UUID, transfer settings from the disconnected display.
-setup_app "BetterDisplay" \
-    "Restore plist из бэкапа (см. комментарий) ЛИБО вручную:" \
-    "Mi Monitor -> HiDPI on, Full EDID match, 59.95Hz, 2560x1440" \
-    "Built-in -> 1280x800" \
-    "Groups Work/Home + Layout Protection + Brightness sync"
+if [[ $host == macbook-cosmdandy ]]; then
+    setup_app "BetterDisplay" \
+        "Restore plist из бэкапа (см. комментарий) ЛИБО вручную:" \
+        "Mi Monitor -> HiDPI on, Full EDID match, 59.95Hz, 2560x1440" \
+        "Built-in -> 1280x800" \
+        "Groups Work/Home + Layout Protection + Brightness sync"
+else
+    setup_app "BetterDisplay"
+fi
 
 print_section "All apps configured!"

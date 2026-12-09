@@ -8,6 +8,8 @@
 
 ### macOS
 
+На уже настроенном Mac сначала сверь `brew leaves` и `brew list --cask` со списком своего хоста: уже при первой установке Homebrew удаляет неописанные пакеты. Для Happ нужен App Store с доступом к приложению. Если Claude не установился до настройки туннеля Happ, включи туннель и повтори `upd install`.
+
 Если при первом `git clone` macOS предложит установить Command Line Tools, дождись окончания и повтори команду клонирования. В Terminal (zsh) укажи ключ GitHub с доступом к приватному сабмодулю:
 
 ```zsh
@@ -16,6 +18,8 @@ export GIT_SSH_COMMAND="ssh -o IdentitiesOnly=yes -i ${(q)key_path}"
 git clone git@github.com:CosmDandy/dotfiles.git ~/.dotfiles &&
   cd ~/.dotfiles && ./install.sh --host macbook-cosmdandy
 ```
+
+На Mac mini с Apple Silicon и пользователем `cosmdandy` замени аргумент на `--host macmini-cosmdandy`. Его приложения перечислены отдельно в `nix/hosts/macmini-cosmdandy.nix`. Интерактивные подсказки для дисплея и клавиатуры MacBook на mini не запускаются.
 
 `--host` выбирает конфигурацию при первой установке. Для другого Mac сначала добавь в Git его собственный файл `nix/hosts/<имя>.nix`. После установки `upd` выбирает хост по `LocalHostName`; неизвестное имя останавливает обновление.
 

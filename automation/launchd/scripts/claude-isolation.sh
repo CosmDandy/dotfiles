@@ -5,7 +5,7 @@ set -uo pipefail
 # Without the tunnel every packet to a Claude address is dropped by pf and the
 # Claude domains do not resolve at all.
 #
-# Runs as a root LaunchDaemon (see nix/hosts/macbook-cosmdandy.nix) and
+# Runs as a root LaunchDaemon (see nix/macos-desktop.nix) and
 # every TICK seconds:
 #   1. finds the Happ interface by its address (198.18.0.0/15), because the utunN
 #      number moves between 5, 6 and 7 across reconnects and reboots;

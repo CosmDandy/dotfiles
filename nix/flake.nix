@@ -2,8 +2,6 @@
   description = "Cross-platform configuration with nix-darwin and NixOS";
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
-    # TODO: Remove this pin when Atuin's Darwin tests pass on unstable.
-    nixpkgs-atuin.url = "github:NixOS/nixpkgs/682ba80136e2c8dacd6b8900f578a72329458901";
     pi-source = {
       url = "github:earendil-works/pi/stable";
       flake = false;
@@ -25,7 +23,6 @@
   outputs =
     {
       nixpkgs,
-      nixpkgs-atuin,
       darwin,
       home-manager,
       disko,
@@ -88,7 +85,6 @@
                 _module.args = {
                   inherit piTools;
                   claudeTools = mkClaudeTools system;
-                  atuinPackage = nixpkgs-atuin.legacyPackages.${system}.atuin;
                 };
                 home-manager = {
                   useGlobalPkgs = true;

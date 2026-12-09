@@ -36,12 +36,11 @@ jobs:
       # Run .# from the flake directory so Nix uses the whole Git tree. A path:
       # flake rooted at nix would block pure eval from reading
       # ../automation.
-      - name: Eval darwin configuration
+      - name: Eval all Mac hosts
         working-directory: nix
         run: |
-          nix eval --raw \
-            '.#darwinConfigurations.macbook-cosmdandy.config.system.build.toplevel.drvPath'
-          echo
+          nix eval --json .#darwinConfigurations \
+            --apply 'builtins.mapAttrs (_: host: host.system.drvPath)'
       # Evaluate outputs for all systems, including ones the build matrix does
       # not cover. Leave compilation to the matrix job.
       - name: Flake check (all systems)

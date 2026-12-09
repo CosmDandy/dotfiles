@@ -5,6 +5,10 @@ START_TIME=$(date +%s)
 
 source "${0:A:h}/common.sh"
 host=$("$DOTFILES_ROOT/bootstrap/macos-host.sh" "$@")
+if [[ $(uname -m) != arm64 ]]; then
+  print -u2 "This macOS bootstrap requires Apple Silicon and a native arm64 shell."
+  exit 1
+fi
 
 # Bootstrap of a clean machine: headless-compatible and idempotent.
 
@@ -20,7 +24,7 @@ fi
 
 # NOTE: Rosetta 2 is needed by Intel casks; without it brew bundle fails the whole
 # nix-darwin activation.
-if [[ "$(uname -m)" == "arm64" ]] && ! arch -x86_64 /usr/bin/true 2>/dev/null; then
+if ! arch -x86_64 /usr/bin/true 2>/dev/null; then
   print_section "Installing Rosetta 2"
   sudo softwareupdate --install-rosetta --agree-to-license
 fi
@@ -39,9 +43,9 @@ git -C "$DOTFILES_ROOT" submodule update --init --recursive -- private assets \
 
 "$DOTFILES_ROOT/bootstrap/macos-nix.sh" --host "$host"
 
-if [[ $host == macbook-cosmdandy ]]; then
-  "$DOTFILES_ROOT/bootstrap/macos-extra.sh"
-fi
+case $host in
+  macbook-cosmdandy|macmini-cosmdandy) "$DOTFILES_ROOT/bootstrap/macos-extra.sh" --host "$host" ;;
+esac
 
 END_TIME=$(date +%s)
 ELAPSED=$((END_TIME - START_TIME))
