@@ -75,18 +75,6 @@ in
         "$HOME/Library/Application Support/Leader Key/config.json"
     '';
 
-    # NOTE: trust.json is a direct symlink too — brew writes into the trust
-    # store and refuses a target in /nix/store ("insecure trust store: target
-    # directory not owned by the current user"), which fails brew bundle inside
-    # the activation. Both paths are needed: ~/.config/homebrew for an
-    # interactive shell, ~/.homebrew for brew bundle under darwin-rebuild, where
-    # sudo keeps only PATH.
-    homebrewTrust = after ''
-      run mkdir -p "$HOME/.homebrew" "$HOME/.config/homebrew"
-      run ln -sfn "${dotfiles}/tools/homebrew/trust.json" "$HOME/.homebrew/trust.json"
-      run ln -sfn "${dotfiles}/tools/homebrew/trust.json" "$HOME/.config/homebrew/trust.json"
-    '';
-
     # ControlMaster in private/ssh/config keeps its multiplex sockets here.
     # macOS only — containers get no ssh config and no multiplexing.
     sshSockets = after ''
