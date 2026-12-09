@@ -5,7 +5,6 @@
 #
 # One row per session: a resumed session ends several times, so its earlier row is
 # dropped before the new one is appended (the last run sees the whole transcript).
-# Weekly summaries can be extracted with jq.
 # NOTE: no `set -e` — a missing python3 or transcript must not kill the SessionEnd chain.
 set -uo pipefail
 

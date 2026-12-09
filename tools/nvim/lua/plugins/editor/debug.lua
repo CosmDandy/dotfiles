@@ -1,11 +1,3 @@
--- debug.lua
---
--- Shows how to use the DAP plugin to debug your code.
---
--- Primarily focused on configuring the debugger for Go, but can
--- be extended to other languages as well. That's why it's called
--- kickstart.nvim and not kitchen-sink.nvim ;)
-
 return {
   'mfussenegger/nvim-dap',
   dependencies = {
@@ -13,16 +5,14 @@ return {
     'nvim-neotest/nvim-nio',
     'mason-org/mason.nvim',
     'theHamsta/nvim-dap-virtual-text',
-    -- NOTE: lazy=true instead of ft= on the two adapters — as dependencies they load
-    -- with nvim-dap on the first debug key, while ft= dragged nvim-dap and dap-ui into
-    -- every .py/.go open (~12ms of the first screen, measured). Without any trigger a
-    -- spec that has a config is loaded at startup, which cost 18ms on every start.
+    -- NOTE: Load adapters with nvim-dap on the first debug key; filetype triggers pull the
+    -- stack into ordinary Python and Go opens.
     {
       'mfussenegger/nvim-dap-python',
       lazy = true,
       config = function()
-        -- the debugpy adapter comes from the mason venv; dap-python finds the python
-        -- for the debugged program itself (project .venv / VIRTUAL_ENV)
+        -- Mason supplies the debugpy adapter; dap-python resolves the debuggee's project
+        -- interpreter separately.
         local path = vim.fn.stdpath 'data' .. '/mason/packages/debugpy/venv/bin/python'
         require('dap-python').setup(path)
         require('dap-python').test_runner = 'pytest'
@@ -32,9 +22,7 @@ return {
       'leoluz/nvim-dap-go',
       lazy = true,
       config = function()
-        -- No path argument, unlike dap-python above: delve comes from nixpkgs
-        -- (platform/nix/home/default.nix), so dlv is on the ordinary PATH
-        -- rather than buried in a mason package directory.
+        -- Delve is supplied by Nix on PATH, not by Mason.
         require('dap-go').setup()
       end,
     },
@@ -127,8 +115,7 @@ return {
     {
       '<leader>dt',
       function()
-        -- One key, two runners: dap-python throws on a Go buffer, so the
-        -- dispatch has to happen here rather than in two ft-scoped mappings.
+        -- Dispatch by filetype here: the Python runner errors on Go buffers.
         if vim.bo.filetype == 'go' then
           require('dap-go').debug_test()
         else
@@ -185,7 +172,7 @@ return {
     local dap = require 'dap'
     local dapui = require 'dapui'
 
-    -- debugpy is installed by mason-tool-installer, so mason-nvim-dap is not needed
+    -- Mason already installs debugpy; no DAP installer bridge is needed.
 
     require('nvim-dap-virtual-text').setup {
       -- only the differences from the upstream defaults:
@@ -203,7 +190,6 @@ return {
         current_frame = '',
         expanded = '',
       },
-      -- custom pane proportions (the default is an even 0.25)
       layouts = {
         {
           elements = {
@@ -227,11 +213,9 @@ return {
       render = { max_value_lines = 100 }, -- остальное (controls/floating/mappings/expand_lines) = дефолт
     }
 
-    -- NOTE: .vscode/launch.json is read on demand, so the manual (deprecated)
-    -- load_launchjs is gone. A hand-written dap.configurations.python is gone too — its
-    -- 'Local Python' entry conflicted with what dap-python registers.
+    -- NOTE: nvim-dap reads `launch.json` on demand; let dap-python register the Python
+    -- configurations to avoid duplicates.
 
-    -- Change breakpoint icons
     vim.api.nvim_set_hl(0, 'DapBreak', { fg = '#e51400' })
     vim.api.nvim_set_hl(0, 'DapStop', { fg = '#ffcc00' })
     vim.api.nvim_set_hl(0, 'DapContinue', { fg = '#00ff00' })

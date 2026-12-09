@@ -1,10 +1,5 @@
--- ansible-lint installs the pinned requirements.yml into <project>/.ansible/collections,
--- while the server scans only ANSIBLE_COLLECTIONS_PATH (~/.ansible, /usr/share): modules
--- of project collections had no completion, hover or definition. The project's copy
--- goes first, so the server and ansible-lint agree on versions.
--- NOTE: ahead of, not instead of, what ansible would use — the variable overrides
--- collections_path in ansible.cfg, so that one (relative to the project) and an exported
--- variable are kept behind it.
+-- Prefer pinned project collections when present. The environment variable overrides
+-- `ansible.cfg`, so append the prior environment path, configured path, or defaults.
 local function collections_path(root)
   local project = root .. '/.ansible/collections'
   if not vim.uv.fs_stat(project) then
@@ -47,9 +42,7 @@ return {
       ansible = { path = 'ansible' },
       executionEnvironment = { enabled = false },
       python = { interpreterPath = 'python3' },
-      -- NOTE: linting belongs to nvim-lint (live on TextChanged, like yaml/tf/docker);
-      -- only the LSP's syntactic validation stays here, or one task gets duplicate
-      -- ansible-lint diagnostics.
+      -- NOTE: Keep LSP syntax validation; nvim-lint owns ansible-lint diagnostics.
       validation = {
         enabled = true,
         lint = { enabled = false },

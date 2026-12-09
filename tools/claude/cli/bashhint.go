@@ -102,9 +102,7 @@ func runBashhint(_ []string) {
 		return
 	}
 
-	// NOTE: the hook is registered on two events (PostToolUse and
-	// PostToolUseFailure), and the name must match the one that arrived or
-	// the output risks being discarded.
+	// NOTE: Echo the incoming hook event name so the harness accepts the response.
 	event, _ := in["hook_event_name"].(string)
 	if event == "" {
 		event = "PostToolUse"

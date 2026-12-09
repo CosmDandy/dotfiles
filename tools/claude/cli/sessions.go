@@ -1,40 +1,7 @@
 package main
 
-// Port of tools/claude/claude-sessions.py: Claude session counters for the
-// window title and for the statusline.
-//
-// A session that stops to ask goes silent: hooks run without a controlling
-// terminal, so nothing rings, and noticing it means looking at every window
-// in turn.
-//
-// The source is ~/.claude/sessions/<pid>.json — one file per live session,
-// written by Claude Code itself and covering interactive windows as well as
-// background jobs. ~/.claude/jobs/ was the obvious candidate and is the wrong
-// one: only background tasks ever get a directory there, so every
-// interactive window — the ones actually worth pointing at — was invisible.
-//
-// The two fields that matter are `status` and `waitingFor`, set together:
-//
-//	if (waitingFor !== undefined) return {status:"waiting", waitingFor, ...}
-//	return {status: isLoading||delegatedActive ? "busy" : "idle", ...}
-//
-// `waitingFor` names the kind of wait — "dialog open", "input needed", "goal
-// proposal", "sandbox request" — and falls back to "permission prompt", which
-// is what makes a permission request tellable from an ordinary question.
-// Hence three states:
-//
-//	running   status == busy
-//	waiting   status == waiting, or a background job gone idle (it finished
-//	          and wants an answer; an idle interactive window is just a window)
-//	approval  waitingFor == "permission prompt"
-//
-// Two outputs, because the two places answer different questions. The window
-// title asks "am I needed?" — waiting and approval only, no colour, since the
-// system font draws it. The statusline asks "what is going on?" — all three,
-// coloured.
-//
-// Scope is the machine it runs on: the Mac counts local sessions, a
-// devcontainer the ones inside it, an ssh host the ones there.
+// Read the local Claude session registry, which includes foreground and background sessions. An
+// idle background job counts as waiting; the title omits running counts and color.
 
 import (
 	"encoding/json"
@@ -49,16 +16,7 @@ import (
 
 const permissionWait = "permission prompt"
 
-// Solarized: cyan for work in progress, yellow for "your turn", red for
-// "cannot go on without you".
-// NOTE: palette SLOTS 0-15, not absolute 256-colour tones. 37/136/160 were
-// approximations of the Solarized hues picked out of the xterm cube, so they
-// stayed put when the terminal theme flipped. A slot is resolved by the
-// terminal, so these now ARE the theme's cyan, yellow and red, in both
-// variants. The swap also fixes the worst of the three: red went from 2.78
-// contrast on the dark background to 3.25. Cyan improves on light (2.51 ->
-// 2.93) and yellow is a wash (3.10 -> 2.98) — on base3 those two hues sit
-// near 3 whatever you do, a property of Solarized, not of this choice.
+// Use terminal palette slots so session badges follow either Solarized variant.
 const (
 	runColour     = 6
 	waitColour    = 3
@@ -76,9 +34,7 @@ func runIcon() string     { return envOr("CLAUDE_RUN_ICON", "◉") }
 func waitIcon() string    { return envOr("CLAUDE_WAIT_ICON", "○") }
 func approveIcon() string { return envOr("CLAUDE_APPROVE_ICON", "\U000F033E") }
 
-// sessionsDir returns ~/.claude/sessions, same as the python script's
-// os.path.expanduser("~") — both read $HOME, so the tests point it at
-// their session files by setting HOME, with no extra knob needed.
+// Tests select the session directory through HOME.
 func sessionsDir() string {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -87,8 +43,7 @@ func sessionsDir() string {
 	return filepath.Join(home, ".claude", "sessions")
 }
 
-// alive mirrors the python: os.kill(pid, 0) raising ProcessLookupError means
-// gone; PermissionError (someone else's process) still means "running".
+// Only a missing PID is dead; permission errors still indicate a live process.
 func alive(pid int) bool {
 	err := syscall.Kill(pid, 0)
 	if err == nil {
@@ -100,17 +55,8 @@ func alive(pid int) bool {
 	return true // EPERM or anything else: something is running under that pid
 }
 
-// sessionCounts scans sessionsDir() for interactive/bg session files and
-// tallies running/waiting/approval, excluding selfID (the session drawing
-// its own statusline is busy by definition and would otherwise always show
-// a permanent "1" for itself).
-//
-// selfID mirrors python's `self_id = sys.argv[2] if len(sys.argv) > 2 else
-// None`, then `data.get("sessionId") == self_id`: nil is "no argument given"
-// and matches only a session file whose sessionId is itself absent or null
-// (an edge case, but the comparison must be exact for byte-identical
-// output) — a non-nil, possibly-empty string only matches an equal string
-// value.
+// Exclude the current session. An omitted self ID matches only an absent or null session ID,
+// not an empty string.
 func sessionCounts(selfID *string) (running, waiting, approval int) {
 	dir := sessionsDir()
 	entries, err := os.ReadDir(dir) // ReadDir already sorts by name, like sorted(scandir(), key=name)
@@ -135,9 +81,7 @@ func sessionCounts(selfID *string) (running, waiting, approval int) {
 			continue
 		}
 
-		// spare is a pre-warmed process waiting to be adopted, parked is a job
-		// put aside — neither is a session anyone is waiting on. Stale files
-		// are rare (Claude Code prunes its own) but a crash leaves one behind.
+		// Ignore prewarmed and parked sessions; check PIDs for stale entries.
 		kind, _ := data["kind"].(string)
 		if kind != "interactive" && kind != "bg" {
 			continue
@@ -163,8 +107,7 @@ func sessionCounts(selfID *string) (running, waiting, approval int) {
 		if !ok {
 			continue
 		}
-		// isinstance(pid, int) in python: a JSON number written with a
-		// fraction or exponent decodes as float there and fails the check.
+		// Require integer JSON PID syntax; fractional and exponent forms do not qualify.
 		if strings.ContainsAny(pidNum.String(), ".eE") {
 			continue
 		}
@@ -238,10 +181,7 @@ func piSessions() (summary piSessionSummary) {
 	return
 }
 
-// sessionBadge renders the counters exactly as claude-sessions.py's main()
-// does: bare mode is waiting+approval only, uncoloured (drawn by the system
-// font in the window title); full mode adds running, coloured (the
-// statusline, which draws its own colours already).
+// Bare badges show waiting and approval without color; full badges also show running.
 func sessionBadge(full bool, selfID *string) string {
 	running, waiting, approval := sessionCounts(selfID)
 	pi := piSessions()
@@ -277,8 +217,6 @@ func formatSessionBadge(full bool, running, waiting, approval int) string {
 	return strings.Join(out, " ")
 }
 
-// runSessions implements the `sessions [full [session_id]]` subcommand,
-// argv-compatible with claude-sessions.py.
 func runSessions(args []string) {
 	full := len(args) > 0 && args[0] == "full"
 	var selfID *string

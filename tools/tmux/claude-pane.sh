@@ -18,12 +18,8 @@ action=${1:-toggle}
 origin=${2:-$(tmux display-message -p '#{pane_id}')}
 size=${CLAUDE_PANE_SIZE:-40%}
 
-# NOTE: found by what runs on the pane's tty, never by pane_current_command — that name is
-# whatever launched the process and differs per machine: the version number ("2.1.259") on
-# the Mac, "claude" in a devcontainer, "node" back when the wrapper was one. Filtering on it
-# is what silently broke this script: "claude" matched none of the names it accepted.
-# The pattern is anchored so the script cannot find itself — nvim starts it on the nvim
-# pane's tty, and a bare "claude" matches "claude-pane.sh" too.
+# NOTE: Match Claude's argv on each pane's tty: `pane_current_command` varies by launcher. Match
+# the executable name so `claude-pane.sh` cannot match itself.
 find_claude_pane() {
     session=$(tmux display-message -p -t "$origin" '#{session_name}')
     tmux list-panes -s -t "$session" -F '#{pane_id} #{pane_tty}' |
@@ -50,8 +46,7 @@ show() {
     tmux join-pane -d -h -l "$size" -s "$claude" -t "$origin"
 }
 
-# NOTE: `-a -t <nvim window>` puts claude back immediately AFTER the window it came from,
-# so with renumber-windows on it keeps its previous index. -d keeps the focus here.
+# NOTE: Break Claude out immediately after the origin window; `-d` leaves focus in place.
 hide() {
     [ "$claude_window" = "$origin_window" ] || return 0
     if [ "$(tmux display-message -p -t "$origin_window" '#{window_panes}')" -lt 2 ]; then
@@ -78,9 +73,8 @@ focus)
     show
     tmux select-pane -t "$claude"
     ;;
-# ClaudeCodeFocus semantics: not focused — go there; focused — put it away.
-# NOTE: the active pane is read from the ORIGIN WINDOW, not from the client — the call
-# comes from nvim, outside the active-pane context, where `display-message` without -t lies.
+# `ClaudeCodeFocus` hides Claude if it already has focus; otherwise it focuses Claude. Check
+# focus in the origin window, not the client's implicit target.
 focus_toggle)
     if [ "$claude" = "$(tmux display-message -p -t "$origin_window" '#{pane_id}')" ]; then
         hide

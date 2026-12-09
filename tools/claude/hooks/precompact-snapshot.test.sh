@@ -1,12 +1,5 @@
 #!/usr/bin/env bash
-# Behaviour tests for precompact-snapshot.sh.
-#
-# Every case works against a throwaway git repo (mktemp), so the snapshot never lands next
-# to a real PROGRESS.<sid8>.md and never picks up the real working tree's dirty paths.
-#
-# Usage: bash tools/claude/hooks/precompact-snapshot.test.sh
-# Needs jq (so does the hook).
-# NOTE: no `set -e` — the test counts failures and must reach the end.
+# Use a disposable repo for snapshots and dirty paths. Requires jq; collect all failures.
 set -uo pipefail
 
 HOOK="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/precompact-snapshot.sh"
@@ -38,8 +31,7 @@ run_hook() {
   RC=$?
 }
 
-# mktranscript <assistant text> -> path to a one-line JSONL transcript with a Read tool_use
-# record, so the "already reviewed" tail has something concrete to pick up.
+# Emit a transcript with a Read record to exercise the reviewed-items snapshot.
 mktranscript() {
   local f; f="$(mktemp)"
   jq -nc --arg fp "$1" \

@@ -1,4 +1,3 @@
--- Breaks the bad habits: spamming hjkl or arrows and repeating the same command.
 return {
   'm4xshen/hardtime.nvim',
   dependencies = { 'MunifTanjim/nui.nvim' },
@@ -18,7 +17,7 @@ return {
       ['<Left>'] = {},
       ['<Right>'] = {},
     },
-    -- arrows are treated exactly like hjkl: the same max_count in normal and visual
+    -- Limit arrows and hjkl in normal and Visual mode.
     restricted_keys = {
       ['<Up>'] = { 'n', 'x' },
       ['<Down>'] = { 'n', 'x' },

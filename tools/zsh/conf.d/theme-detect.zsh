@@ -1,8 +1,5 @@
-# Detects the terminal background with an OSC 11 query — the shared helper behind the k9s
-# and lazygit wrappers. Works on the mac and in a container; inside tmux (>= 3.3) tmux
-# forwards the query to the pane.
-# NOTE: passthrough must NOT be used here, or tmux never returns the answer.
-# Exit code: 0 light, 1 dark, 2 the terminal did not answer. Debug with TERM_BG_DEBUG=1.
+# Query OSC 11 directly, not via tmux passthrough. Returns 0 light, 1 dark, 2 no answer;
+# `TERM_BG_DEBUG=1` shows the reply.
 _term_is_light() {
     _TERM_BG_LAST_RESP=""
     [[ -t 1 ]] || { [[ -n "$TERM_BG_DEBUG" ]] && print -u2 "term-bg: stdout не tty"; return 2; }

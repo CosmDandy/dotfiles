@@ -1,5 +1,3 @@
--- LSP config on native vim.lsp.config/vim.lsp.enable (nvim 0.11+); mason only
--- installs the binaries
 return {
   {
     'folke/lazydev.nvim',
@@ -24,10 +22,8 @@ return {
     },
   },
 
-  -- NOTE: loaded by its own commands, not as a dependency of nvim-lspconfig —
-  -- requiring it pulls in the whole mason registry (~8ms before the first file
-  -- is drawn, measured), which only an install needs. The home-manager hook runs
-  -- :MasonToolsInstallSync, and that command is what loads it.
+  -- NOTE: Load Mason's installer via commands, not as an LSP dependency; activation invokes
+  -- `:MasonToolsInstallSync`.
   {
     'WhoIsSethDaniel/mason-tool-installer.nvim',
     dependencies = { 'mason-org/mason.nvim' },
@@ -35,7 +31,6 @@ return {
     config = function()
       -- Mason package names, NOT lspconfig names.
       local ensure_installed = {
-        -- LSP servers
         'basedpyright',
         'lua-language-server',
         'json-lsp',
@@ -44,32 +39,21 @@ return {
         'dockerfile-language-server',
         'docker-compose-language-service',
         'marksman',
-        -- NOTE: nil (the Nix LSP) is deliberately absent — mason installs it
-        -- through cargo, which is not on the system, and the install fails
-        -- silently with ENOENT. It comes from nixpkgs instead, and lspconfig
-        -- picks the binary up from PATH. DAP
+        -- NOTE: Use Nix for `nil` where installed; Mason's build requires Cargo.
         'debugpy',
-        -- Linters
         'ruff',
         'mypy',
         'luacheck',
         'hadolint',
         'yamllint',
         'shellcheck',
-        -- Formatters
         'stylua',
         'yamlfmt',
         'shfmt',
       }
 
-      -- IaC tooling is installed only where it is used. The container profile
-      -- is written by platform/linux/install.sh and baked by the Dockerfile; on
-      -- the mac the file does not exist and everything is installed.
-      -- NOTE: measured in the :core image, these five took 275 MB of the 988 MB
-      -- mason directory in a profile declared as "editor, shell, git".
-      -- NOTE: jsonnet-language-server belongs here too — mason builds it with
-      -- go, which only exists in the devops profile, so in core it failed with
-      -- "Could not find executable go in PATH".
+      -- Skip IaC tools in `core`; Mason builds jsonnet-language-server with Go, which is not in
+      -- that profile.
       local iac_tools = {
         'terraform-ls',
         'ansible-language-server',
@@ -87,11 +71,8 @@ return {
         vim.list_extend(ensure_installed, iac_tools)
       end
 
-      -- NOTE: on Linux these come from nixpkgs (platform/nix/home/default.nix),
-      -- which the lint hook needs on the shell PATH anyway. A mason copy would
-      -- shadow the nix binary inside Neovim, and mason's luacheck rots: luarocks
-      -- bakes a store path into its wrapper that the next GC removes. The mac
-      -- keeps mason's copies — nix-darwin does not install these there.
+      -- NOTE: On Linux use Nix linters for both shell and editor. Mason shadows them and its
+      -- luacheck wrapper can retain a GC'd store path. Keep Mason on macOS.
       if vim.fn.has 'linux' == 1 then
         local from_nix = {
           ruff = true,
@@ -109,9 +90,8 @@ return {
       require('mason-tool-installer').setup {
         ensure_installed = ensure_installed,
         auto_update = false,
-        -- NOTE: false because every home-manager activation already runs
-        -- MasonToolsInstallSync; with true the same walk over 25 packages would
-        -- repeat in every nvim run that happens to load this plugin.
+        -- NOTE: Activation already runs `:MasonToolsInstallSync`; do not repeat package checks
+        -- on startup.
         run_on_start = false,
       }
     end,
@@ -147,9 +127,6 @@ return {
             Snacks.picker.lsp_type_definitions()
           end, 'Type [D]efinition')
 
-          -- document and workspace symbols live in the [s]earch space:
-          -- <leader>so / <leader>sS
-
           map('<leader>rn', vim.lsp.buf.rename, '[R]e[n]ame')
           map('<leader>ca', vim.lsp.buf.code_action, '[C]ode [A]ction', { 'n', 'x' })
           map('gD', vim.lsp.buf.declaration, '[G]oto [D]eclaration')
@@ -166,16 +143,13 @@ return {
             vim.diagnostic.jump { count = -1 }
           end, 'Previous [D]iagnostic')
 
-          -- NOTE: the built-in :lsp (nvim 0.12); nvim-lspconfig stops defining its
-          -- Lsp* commands once :lsp exists, so :LspRestart was E492 here
-          -- not `:lsp restart`: it left terraform-ls stopped (see config/lsp_restart.lua)
+          -- NOTE: Use the shared restart helper: the old command is unavailable on 0.12, and
+          -- built-in restart can stall on terraform-ls.
           map('<leader>lr', function()
             require 'config.lsp_restart'(vim.lsp.get_clients { bufnr = 0 })
           end, '[L]SP [R]estart')
 
           local client = vim.lsp.get_client_by_id(event.data.client_id)
-
-          -- document_highlight and the ]]/[[ jumps are handled by snacks.words
 
           if client and client:supports_method(vim.lsp.protocol.Methods.textDocument_inlayHint) then
             map('<leader>th', function()
@@ -191,29 +165,21 @@ return {
 
       vim.diagnostic.config {
         signs = false,
-        -- no inline text: underline only, with details below through
-        -- virtual_lines
         virtual_text = false,
         float = {
           border = 'rounded',
-          -- NOTE: true, not 'always' — that was the pre-0.10 API value and only
-          -- worked by accident, as a non-empty string.
           source = true,
           header = '',
           focusable = false,
         },
         virtual_lines = true,
         severity_sort = true,
-        -- NOTE: update_in_insert is deliberately left off. :h
-        -- vim.diagnostic.Opts calls it expensive, and here the price would be
-        -- triple: with virtual_lines above, every keystroke rebuilds a
-        -- multi-line virtual block while nvim-lint also runs on TextChanged.
-        -- The insert-mode flicker it was once enabled for is caused by it.
+        -- NOTE: Leave `update_in_insert` off: rebuilding diagnostic blocks on each edit adds
+        -- work and flicker.
       }
 
-      -- virtual_lines appear under the cursor after 500ms of rest, so scrolling
-      -- does not jerk the viewport. vl_auto is the under-cursor display
-      -- (<leader>td), vl_all is "expand everything" (<leader>tD).
+      -- In current-line mode, wait for the cursor to rest before expanding diagnostics to avoid
+      -- viewport jumps.
       local vl_auto = true
       local vl_all = true
       local vl_shown = false
@@ -262,20 +228,9 @@ return {
         end
       end, { desc = '[T]oggle auto under-cursor [d]iagnostics' })
 
-      -- Per-server deltas live in after/lsp/<name>.lua and nvim loads them on
-      -- vim.lsp.enable.
-      -- NOTE: after/, not lsp/ — nvim merges every lsp/<name>.lua on the rtp in rtp
-      -- order and the later file wins, so nvim-lspconfig's copy (a plugin, after the
-      -- config dir) silently overrode every key both set: yamlls lost yaml.ansible,
-      -- ansiblels ran ansible-lint again, terraformls dropped its on_attach.
-      -- blink.cmp is lazy on InsertEnter (see plugins/editor/blink-cmp.lua) and must
-      -- NOT be a dependency here: nvim-lspconfig loads on BufReadPre/BufNewFile, and a
-      -- dependency loads with its parent regardless of the dependency's own `event`,
-      -- which used to force blink.cmp in on every buffer open (~10-25ms, measured).
-      -- Its plugin/ file would normally set these completion capabilities as the
-      -- '*' default before any client starts; since it now loads too late for that,
-      -- the same static table (blink.cmp.sources.lib.get_lsp_capabilities, no
-      -- config/setup involved) is copied here by hand. Keep in sync with upstream.
+      -- Keep overrides in `after/lsp/` so they win over nvim-lspconfig on the runtime path. Do
+      -- not make blink an LSP dependency: keep it on `InsertEnter` and sync this static
+      -- capability table with blink upstream for clients that start earlier.
       vim.lsp.config('*', {
         capabilities = {
           textDocument = {
@@ -302,17 +257,8 @@ return {
         },
       })
 
-      -- The servers, by lspconfig name. An explicit list, so linters and formatters
-      -- mason also installs (ruff, tflint, stylua) never attach as LSP servers.
-      -- NOTE: no executable check — for a missing binary (the core profile has no
-      -- terraform-ls, ansiblels or gopls) vim.lsp.enable skips the server and only
-      -- logs it to lsp.log. mason's bin and nixpkgs (gopls) are both on PATH.
-      -- NOTE: scheduled because enabling resolves every config below and the first
-      -- buffer's FileType then spawns its client, ~10ms (measured) before that buffer
-      -- is first drawn. vim.lsp.enable replays FileType on the buffers already open
-      -- only once vim_did_enter is set; a tick that runs earlier (anything calling
-      -- vim.wait during startup) would leave the first buffer without a client, so
-      -- that case is replayed by hand below.
+      -- Enable servers explicitly; missing profile binaries need no precheck. Defer activation
+      -- off the first-buffer path and cover early ticks where core has not replayed `FileType`.
       vim.schedule(function()
         vim.lsp.enable {
           'basedpyright',
@@ -327,9 +273,7 @@ return {
           'jsonnet_ls',
           'docker_compose_language_service',
           'gopls',
-          -- markdown links/headings; installed by mason above but never enabled before
           'marksman',
-          -- Nix, from nixpkgs (nix-darwin on the mac); absent in containers, so skipped there
           'nil_ls',
         }
         if vim.v.vim_did_enter == 0 then

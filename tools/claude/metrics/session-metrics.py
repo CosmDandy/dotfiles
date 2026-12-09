@@ -57,8 +57,7 @@ HEREDOC_WRITE = re.compile(
 )
 ECHO_WRITE = re.compile(r"^\s*(echo|printf)\b[^|]*>{1,2}\s*\S", re.MULTILINE)
 SED_I = re.compile(r"\bsed\s+(-[a-zA-Z]*i|--in-place)")
-# A denied permission-rule result carries the hook's own reason as its text; the
-# harness's "Permission to use X ... has been denied" is an ask nobody granted.
+# Distinguish a hook denial reason from the harness's ungranted-permission message.
 ASK_DENIED = "Permission to use "
 MIN_TEXT = 40
 
@@ -151,9 +150,7 @@ def analyze(path):
             if kind == "user":
                 content = blocks(rec)
                 if content and content[0].get("type") != "tool_result":
-                    # isMeta and "<…>" strings are harness injections (goal
-                    # check-ins, task notifications); the compaction summary is
-                    # "This session is being continued…". None of them is a person.
+                    # Do not count harness injections or compaction summaries as human turns.
                     first = content[0].get("text", "").lstrip()
                     if not rec.get("isMeta") and not first.startswith(
                         ("<", "This session is being continued")
@@ -176,9 +173,7 @@ def analyze(path):
             if kind != "assistant":
                 continue
 
-            # One API message is streamed as several records sharing message.id
-            # (one per content block), each carrying the whole message's usage:
-            # count calls and tokens per id, not per record.
+            # Count API calls and usage once per message ID; streamed records repeat totals.
             msg = rec.get("message", {})
             mid = msg.get("id") or rec.get("uuid") or str(len(per_msg))
             entry = per_msg.setdefault(mid, {"calls": 0, "usage": {}})

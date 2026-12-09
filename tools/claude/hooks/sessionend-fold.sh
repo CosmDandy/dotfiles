@@ -1,16 +1,5 @@
 #!/usr/bin/env bash
-# SessionEnd: fold this session's files into the shared PROGRESS.md and delete them.
-#
-# A hook rather than a rule because the rule already existed and was not followed: five
-# PROGRESS fragments from five sessions and two TODOs had piled up in the repo root. An
-# end-of-session ritual gets done by neither the human nor the model — by then neither has
-# the context or a reason. A hook does.
-#
-# NOTE: the scope is deliberately narrow — only this session's fragment is folded. There is
-# no reliable way to tell that another session has ended, and folding a live fragment would
-# pull work out from under a running session. SessionStart still surfaces the others.
-#
-# NOTE: no `set -e` — this is cleanup, and a partial failure must not kill the rest.
+# Fold only this session's files. Other sessions may still be active. Keep cleanup best-effort.
 set -uo pipefail
 
 input="$(cat)"
@@ -23,10 +12,8 @@ cd "$cwd" 2>/dev/null || exit 0
 root="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
 [[ -n "$root" ]] || exit 0
 
-# NOTE: in a worktree the fragment lives in the MAIN checkout (the next session would never
-# find it under .claude/worktrees/<name>/), while --show-toplevel points at the worktree —
-# so the hook would look where nothing is and exit silently, leaving the files forever. A
-# worktree is told apart by git-dir differing from common-dir; in a submodule they match.
+# NOTE: Use the main checkout for linked worktrees; a submodule's Git directory is its own
+# common directory.
 gitdir="$(git rev-parse --path-format=absolute --git-dir 2>/dev/null)"
 common="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"
 if [[ -n "$common" && "$gitdir" != "$common" ]]; then
@@ -59,8 +46,7 @@ trap 'rmdir "$lock" 2>/dev/null' EXIT
 stamp="$(date '+%Y-%m-%d %H:%M')"
 [[ -f "$main" ]] || printf '# PROGRESS\n\n## Done\n\n## In progress\n\n## Next\n\n## Notes\n' > "$main"
 
-# Unfinished items go to ## Next — they are what the next session picks up. Closed ones are
-# history and stay in git.
+# Carry only open items into Next.
 if [[ -f "$todo" ]]; then
   open_items="$(grep -E '^[[:space:]]*- \[ \]' "$todo" 2>/dev/null)"
   if [[ -n "$open_items" ]]; then
@@ -81,8 +67,7 @@ if [[ -f "$todo" ]]; then
   rm -f "$todo"
 fi
 
-# The fragment itself goes to the end under a dated heading.
-# NOTE: its first title line is dropped, or PROGRESS.md gets a second `# PROGRESS`.
+# Append under a dated heading without duplicating the fragment's top-level title.
 if [[ -f "$frag" ]]; then
   body="$(sed '1{/^#[[:space:]]/d;}' "$frag")"
   if [[ -n "${body//[[:space:]]/}" ]]; then

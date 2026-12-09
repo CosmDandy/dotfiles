@@ -5,7 +5,7 @@ return {
   'saghen/blink.cmp',
   event = 'InsertEnter',
   version = '*',
-  -- blink finds friendly-snippets on the rtp itself; LuaSnip is no longer needed
+  -- Blink reads friendly-snippets from the runtime path; no separate snippet engine is needed.
   dependencies = {
     'rafamadriz/friendly-snippets',
   },
@@ -23,7 +23,6 @@ return {
       ['<C-j>'] = { 'snippet_backward', 'fallback' },
     },
 
-    -- native vim.snippet (default preset)
     snippets = { preset = 'default' },
 
     sources = {
@@ -34,13 +33,13 @@ return {
           module = 'lazydev.integrations.blink',
           score_offset = 100,
         },
-        -- helm inherits the yaml snippets (the luasnip filetype_extend equivalent)
+        -- Reuse YAML snippets in Helm templates.
         snippets = {
           opts = {
             extended_filetypes = { helm = { 'yaml' } },
           },
         },
-        -- paths relative to the project root rather than the file's folder, for monorepos
+        -- Resolve paths from the project root for monorepos.
         path = {
           opts = {
             get_cwd = function(_)
@@ -48,12 +47,10 @@ return {
             end,
           },
         },
-        -- words from OPEN buffers as a fallback, ranked below LSP
         buffer = {
           min_keyword_length = 2,
           score_offset = -3,
           opts = {
-            -- from every loaded normal buffer, not just the current one
             get_bufnrs = function()
               return vim.tbl_filter(function(b)
                 return vim.bo[b].buftype == '' and vim.api.nvim_buf_is_loaded(b)
@@ -81,7 +78,6 @@ return {
         auto_show = false,
         window = {
           border = 'rounded',
-          -- documentation opens to the right of the menu, not over the number column
           direction_priority = {
             menu_north = { 'e', 'w' },
             menu_south = { 'e', 'w' },
@@ -97,7 +93,6 @@ return {
 
     fuzzy = {
       implementation = 'rust',
-      -- exact keyword matches (resource, apiVersion) rank first
       sorts = { 'exact', 'score', 'sort_text' },
     },
   },

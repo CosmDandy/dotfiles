@@ -54,7 +54,7 @@ _upd_nvim() {
   nvim --headless '+Lazy! update' +qa || return
   nvim --headless "+lua local h = require('nvim-treesitter').update(); if h then h:wait(600000) end" \
     '+MasonToolsUpdateSync' +qa || return
-  # Mason reports installation errors in its log but still exits Neovim with zero.
+  # Mason can log a failed install and exit successfully; read only new log entries.
   if [[ -f $log ]]; then
     failed=$(tail -c "+$(( offset + 1 ))" "$log" | grep -o 'Installation failed for Package(name=[^)]*)' | sort -u) || true
     if [[ -n $failed ]]; then

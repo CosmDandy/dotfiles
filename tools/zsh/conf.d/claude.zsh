@@ -1,33 +1,9 @@
-# Claude Code — launch aliases. Identical on the mac and in containers.
-
-# NOTE: the autocompact threshold IS in the env block of settings.json, but that is not
-# enough: from there variables are handed to CHILD processes (Bash tools, hooks), while
-# Claude Code itself reads the threshold from its own process.env — i.e. only what was in
-# the environment at launch. A session started by the daemon inherits it; `claude` run by
-# hand from a shell does not and falls back to "window − 13000" (~987K instead of 650K on
-# a 1M window). Measured in one container: the daemon session compacted 4 times by 258K,
-# the shell session reached 819K with no autocompact at all.
+# Both settings must reach Claude at launch, not just its child processes.
 export CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=45
-
-# Inside tmux Claude Code caps its own palette at 256 colours — the check is literally
-# `if (TMUX && level > 2) level = 2`, with this variable as the documented way out. The
-# cap is not harmless: 24-bit theme colours get rounded to the nearest xterm cube entry,
-# and those are not Solarized. The message plate #164450 came out as a washed blue and
-# the body text #93a1a1 as 38;5;103 — #8787af, visibly violet. Verified by reading the
-# bytes tmux writes to the pty: with the variable set they are 38;2;... again.
-# tmux itself is innocent — a printf of a 24-bit sequence passes through it untouched.
-# NOTE: the shell, not the env block of settings.json. Claude Code reads this from its
-# OWN process.env at startup, and settings.json env only reaches child processes — the
-# same reason CLAUDE_AUTOCOMPACT_PCT_OVERRIDE lives here.
+# Without the override, Claude reduces its palette to 256 colors inside tmux.
 export CLAUDE_CODE_TMUX_TRUECOLOR=1
 
-# The everyday one.
-# NOTE: the auto-mode classifier is off — an audit of five containers showed it caused 100%
-# of the interruptions in background sessions, while interactively 135 of 136 prompts were
-# approved unchanged. The barrier is the deny rules plus the PreToolUse guard
-# (tools/claude/guard), which was written for exactly this mode and applies in full here.
-# The flag duplicates defaultMode from settings.json on purpose: it does not depend on the
-# client honouring bypass from the file.
+# Set the everyday mode explicitly rather than relying on client defaults.
 alias cl='claude --permission-mode bypassPermissions'
 # Back to semantic checks when needed for one run: swapped remotes or endpoints, deleting
 # somebody's stateful resources, pushing secrets, boundaries stated in words.
@@ -36,13 +12,8 @@ alias cla='claude --permission-mode auto'
 # and tokens closed. Strict — there is no fallback outward.
 alias cls='claude --settings ~/.dotfiles/tools/claude/settings.sandbox.json --permission-mode auto'
 
-# Repoints ~/.claude/themes/solarized.json at the dark or light file. settings.json keeps
-# `"theme": "custom:solarized"`, so the slug never changes — only what the file holds.
-# Solarized both sides: base02/base2 for the message plate, the same pair nvim uses for
-# CursorLine and fzf for bg+, so a session reads as part of the same desktop.
-# The copy itself is tools/claude/themes/apply.sh, shared with the tmux theme hooks that
-# switch running sessions when the system flips; this picks the side at launch and for
-# `term-theme`. With a custom theme Claude stops polling the terminal on its own.
+# Keep `custom:solarized` stable; the launcher, `term-theme`, and tmux hooks share
+# `tools/claude/themes/apply.sh`.
 _claude_theme_apply() {
     emulate -L zsh
     local theme="$1"
@@ -62,8 +33,7 @@ _claude_theme_apply() {
     "${DOTFILES_DIR:-$HOME/.dotfiles}/tools/claude/themes/apply.sh" "$theme"
 }
 
-# The wrapper picks the theme at launch, where asking the terminal is free — the same
-# moment k9s and lazygit ask. Override with CLAUDE_THEME=light|dark.
+# Probe at launch unless `CLAUDE_THEME=light|dark` is set.
 claude() {
     _claude_theme_apply "$CLAUDE_THEME"
     command claude "$@"

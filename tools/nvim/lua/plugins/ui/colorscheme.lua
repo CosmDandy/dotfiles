@@ -5,16 +5,14 @@ return {
   opts = function()
     return {
       style = 'night',
-      -- transparent + the styles below hand Normal/NormalNC/LineNr and every floating
-      -- group NONE through the theme's own mechanism, instead of manual highlights.
+      -- Set transparency through the theme so it covers normal, sidebar and floating
+      -- highlights.
       transparent = true,
       styles = {
         sidebars = 'transparent',
         floats = 'transparent',
       },
-      -- NOTE: these are the exact standard solarized values, not the theme's palette,
-      -- which uses slightly different shades — so naming them here shifts nothing
-      -- visually while giving the highlights below one place to change.
+      -- NOTE: Use canonical Solarized values here; the theme's palette differs slightly.
       on_colors = function(c)
         c.bg_dark = 'NONE'
         c.sol_red = '#dc322f'
@@ -22,7 +20,6 @@ return {
         c.sol_blue = '#268bd2'
         c.sol_cyan = '#2aa198'
         c.muted = '#586e75'
-        -- muted inline word-diff tints (gitsigns)
         c.gs_add = '#0f3a28'
         c.gs_change = '#3a3418'
         c.gs_delete = '#4a1f1f'
@@ -88,7 +85,6 @@ return {
           bold = true,
         }
 
-        -- Diagnostics: coloured text only, no background.
         hl.DiagnosticError = { fg = c.sol_red, bg = 'NONE' }
         hl.DiagnosticVirtualTextError = { fg = c.sol_red, bg = 'NONE' }
         hl.DiagnosticUnderlineError = { sp = c.sol_red, underline = true }
@@ -121,7 +117,6 @@ return {
         hl.MiniStatuslineInactive = {
           bg = 'NONE',
         }
-        -- One accent per mode; the foreground inverts so it reads on both themes.
         hl.MiniStatuslineModeNormal = {
           fg = is_dark() and '#002B36' or '#FDF6E3',
           bg = '#2aa198', -- cyan
@@ -179,14 +174,12 @@ return {
           bg = '#2aa198',
         }
 
-        -- Matching bracket: inverted, so it is visible without hunting for it.
         hl.MatchParen = {
           fg = is_dark() and '#002B36' or '#FDF6E3',
           bg = '#cb4b16',
           bold = true,
         }
 
-        -- LSP occurrences: background only, no underline.
         hl.LspReferenceText = { bg = is_dark() and '#073642' or '#eee8d5' }
         hl.LspReferenceRead = { bg = is_dark() and '#073642' or '#eee8d5' }
         hl.LspReferenceWrite = { bg = is_dark() and '#073642' or '#eee8d5' }
@@ -225,22 +218,18 @@ return {
           bg = c.bg_dark,
           fg = c.red,
         }
-        -- NOTE: inline word-diff is invisible on a transparent theme without an explicit
-        -- background, hence the muted tints.
+        -- NOTE: Inline word diffs need explicit backgrounds on a transparent theme.
         hl.GitSignsAddLnInline = { bg = is_dark() and c.gs_add or c.gs_add_l }
         hl.GitSignsChangeLnInline = { bg = is_dark() and c.gs_change or c.gs_change_l }
         hl.GitSignsDeleteLnInline = { bg = is_dark() and c.gs_delete or c.gs_delete_l }
-        -- NOTE: the theme paints additions teal, which reads as blue. This one override
-        -- covers EVERY diff preview — the gitsigns float, :diffthis and snacks git
-        -- previews all resolve to DiffAdd.
+        -- NOTE: Override shared `DiffAdd` so additions read green across diff previews.
         hl.DiffAdd = { bg = is_dark() and c.gs_add or c.gs_add_l }
-        -- current-line blame: muted italic, so it does not pull attention
         hl.GitSignsCurrentLineBlame = { fg = c.muted, italic = true }
 
         hl.SnacksDashboardHeader = { fg = '#dc322f', bold = true }
         hl.SnacksDashboardFooter = { fg = is_dark() and c.muted or '#93a1a1' }
 
-        -- NOTE: indent guides default to linking against NonText and are nearly invisible.
+        -- NOTE: Give indent guides a visible colour instead of inheriting `NonText`.
         hl.SnacksIndent = { fg = is_dark() and '#3a4d52' or '#93a1a1' }
         hl.SnacksIndentScope = { fg = is_dark() and '#2aa198' or '#268bd2' }
         hl.SnacksIndent1 = { fg = '#268bd2' } -- blue
@@ -271,16 +260,15 @@ return {
         hl.SnacksPickerPreviewTitle = { bg = 'NONE', fg = is_dark() and '#2aa198' or '#268bd2', bold = true }
         hl.SnacksPickerBoxBorder = { bg = 'NONE', fg = c.muted }
         hl.SnacksPickerTitle = { bg = 'NONE', fg = is_dark() and '#2aa198' or '#268bd2', bold = true }
-        -- titles sitting on the border ("files" at the top) need a transparent background
-        -- of their own, or they inherit the dark FloatTitle
+        -- Keep picker border titles transparent instead of inheriting `FloatTitle`'s fill.
         hl.SnacksPickerBorderTitle = { bg = 'NONE', fg = is_dark() and '#2aa198' or '#268bd2', bold = true }
         hl.SnacksPickerInputTitle = { bg = 'NONE', fg = is_dark() and '#2aa198' or '#268bd2', bold = true }
         hl.SnacksPickerListTitle = { bg = 'NONE', fg = is_dark() and '#2aa198' or '#268bd2', bold = true }
         hl.FloatTitle = { bg = 'NONE', fg = is_dark() and '#2aa198' or '#268bd2', bold = true }
-        -- match highlighting in results: yellow, not the red Special it defaults to
+        -- Use yellow for matches instead of the default red `Special`.
         hl.SnacksPickerMatch = { fg = '#b58900', bold = true }
-        -- NOTE: snacks links the selected row to Visual (bold, recoloured text, gray in
-        -- light theme) — follow CursorLine instead, like the editor itself.
+        -- NOTE: Link the picker selection to `CursorLine`, not `Visual`, to match editor
+        -- selection styling.
         hl.SnacksPickerListCursorLine = { bg = is_dark() and '#073642' or '#eee8d5' }
         hl.SnacksPickerPreviewCursorLine = { bg = is_dark() and '#073642' or '#eee8d5' }
         hl.SnacksPickerDir = { fg = c.muted }
@@ -290,7 +278,5 @@ return {
   end,
   init = function()
     vim.cmd.colorscheme 'solarized-osaka'
-    -- NOTE: manual `highlight … guibg=NONE` calls are not needed — transparent=true plus
-    -- styles.floats/sidebars handle it inside the theme, and EndOfBuffer is covered above.
   end,
 }

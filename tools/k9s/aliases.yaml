@@ -1,11 +1,8 @@
-# Custom short names for the : command only — k9s already understands the built-in
-# kubectl/k9s shortnames (sts, ds, cm, sec, pvc, ing, crd, …) without an alias.
+# Only add aliases not covered by built-in short names.
 aliases:
-  # Workloads
   dp: deployments
-  # Network
   np: networkpolicies
-  # RBAC has no kubectl shortnames
+  # RBAC
   ro: roles
   rb: rolebindings
   cr: clusterroles

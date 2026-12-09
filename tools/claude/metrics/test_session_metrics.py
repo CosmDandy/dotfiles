@@ -140,8 +140,7 @@ class MetricsTest(unittest.TestCase):
         self.assertEqual(m["code_fences"], 1)
 
     def test_interstitial_narration(self):
-        # RU text precedes a Read in the same turn; EN text precedes the final
-        # report with no tool call between — only the first is chatter
+        # Count pre-tool chatter, not the final report.
         self.assertEqual(self.m["interstitial_texts"], 1)
 
     def test_report(self):

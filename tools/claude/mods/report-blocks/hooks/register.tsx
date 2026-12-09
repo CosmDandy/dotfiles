@@ -1,11 +1,7 @@
 import type { Color, Register } from 'claude-code'
 
-// Splits a reply's markdown into plain runs and report blocks.
-// A block opens on a line that starts with one of the five report glyphs (bold
-// markers around it allowed) and runs to the first blank line outside fenced
-// code: the card holds the claim and the list glued to it, while an explanation
-// set off by a blank line stays plain text under it. Fenced code is never a
-// block opener.
+// A report block starts with a report glyph outside a fence and ends at the first blank line
+// outside a fence.
 
 export type Kind = 'done' | 'failed' | 'found' | 'decide' | 'act'
 
@@ -50,8 +46,7 @@ export function split(text: string): Part[] {
     if (m && !FENCE.test(line)) {
       flushBlock()
       flushPlain()
-      // the glyph moves to the card's edge; a bold marker opened before it stays
-      // with the rest of the line so the markdown still closes it
+      // Move the glyph without breaking its Markdown emphasis.
       block = { kind: GLYPHS[m[2]], glyph: m[2], lines: [(m[1] ?? '') + line.slice(m[0].length)] }
       continue
     }
@@ -72,9 +67,7 @@ export function split(text: string): Part[] {
 
 
 
-// Splits a block's text into its label and the rest: the label is a leading
-// bold run (`**Сделано:**`) or, without one, the words up to the first colon;
-// a line with neither has no label.
+// Read a label from leading bold text or a short colon prefix.
 export function label(text: string): { label: string; rest: string } {
   const bold = /^(\*\*|__)(.+?)\1[ \t]*/.exec(text)
   if (bold) return { label: bold[2], rest: text.slice(bold[0].length) }
@@ -83,7 +76,6 @@ export function label(text: string): { label: string; rest: string } {
   return { label: '', rest: text }
 }
 
-// Theme keys, so the cards follow the person's theme (Solarized light and dark).
 const COLOR: Record<Kind, Color> = {
   done: 'success',
   failed: 'error',
@@ -92,9 +84,7 @@ const COLOR: Record<Kind, Color> = {
   act: 'suggestion',
 }
 
-// A card only for what needs the person's attention; the rest is a coloured
-// label alone, since a terminal selection across a frame takes its `│` along
-// with the text, and done, found and act blocks are the ones read and copied.
+// Frame decisions and failures only; borders pollute copied text.
 const FRAME: Record<Kind, { borderStyle?: string; paddingX?: number }> = {
   done: {},
   failed: { borderStyle: 'round', paddingX: 1 },
@@ -110,15 +100,12 @@ export const register: Register = on => {
     if (!parts.some(p => p.kind !== 'text')) return next(e)
 
     const { Box, Text, Markdown } = $.ui.resolve(e)
-    // NOTE: the first part goes through the engine, which is what keeps the bullet
-    // that opens a reply and its indent; a report leads with its point anyway, so
-    // that part is plain text in practice.
+    // NOTE: Let the engine render the opening prose so it preserves the reply bullet and
+    // indent.
     const [first, ...rest] = parts
     const head = await next({ ...e, props: { ...e.props, text: first.text } })
 
     return (
-      // each part after the first sits one blank line below the one before, as
-      // the paragraphs of a reply do
       <Box flexDirection="column">
         {head}
         {rest.map((p, i) => {

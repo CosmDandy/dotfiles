@@ -32,19 +32,15 @@ local a="${F}${M}"
 local tmux_word=tmux tmux_short=tmux tmux_colour=$R
 case $mode in
   on)   tmux_colour=$G ;;
-  # The short form keeps a single "+": on and exit are both green, and without
-  # it the two on-states are indistinguishable in a narrow window.
+  # Keep `+` in the compact label to distinguish the two green modes.
   exit) tmux_colour=$G; tmux_word='tmux+close'; tmux_short='tmux+' ;;
 esac
 
 local -i cols=${FZF_COLUMNS:-${COLUMNS:-120}}
-# 54% for the list, minus the border and the padding fzf puts around it.
+# `FZF_COLUMNS` is the full width; reserve 46% for the preview and four columns for chrome.
 local -i room=$(( cols * 54 / 100 - 4 ))
 
-# Four progressively shorter forms, and the one that actually FITS wins —
-# measured, not guessed from a width threshold. The flag's own label changes
-# length ("tmux" vs "tmux+close"), and picking the tier by width alone cut the
-# last word in half exactly when the flag was on.
+# Fit the actual labels: the tmux mode changes their length.
 if [[ $2 == simple ]]; then
   local -a sk=(Enter ⇥ ^T) sl=(open mark "$tmux_word")
   local -i sn=0 si

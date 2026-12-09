@@ -4,7 +4,6 @@ return {
   opts = {
     preset = 'modern',
     delay = 300,
-    -- hide mappings without a description — unnamed plugin noise
     filter = function(mapping)
       return mapping.desc and mapping.desc ~= ''
     end,

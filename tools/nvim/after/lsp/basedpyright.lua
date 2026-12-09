@@ -1,5 +1,3 @@
--- basedpyright is the strict pyright fork with Pylance features; it replaced pyright.
--- The interpreter is resolved dynamically: .venv -> venv -> $VIRTUAL_ENV -> system.
 local function detect_python(root)
   -- NOTE: root may arrive as vim.NIL (userdata) or nil, hence the guard
   if type(root) ~= 'string' then
@@ -22,9 +20,8 @@ local function detect_python(root)
 end
 
 return {
-  -- NOTE: basedpyright reads only the basedpyright.* section; python.analysis.* is
-  -- silently ignored and the server falls back to its strict 'recommended' mode.
-  -- python.pythonPath (before_init below) is still read from the python section.
+  -- NOTE: Use `basedpyright.analysis`; `python.analysis` is ignored. The interpreter still goes
+  -- in `python.pythonPath`.
   settings = {
     basedpyright = {
       analysis = {
@@ -33,8 +30,8 @@ return {
         autoSearchPaths = true,
         useLibraryCodeForTypes = true,
         diagnosticMode = 'openFilesOnly',
-        -- rule levels go through overrides, not as keys of analysis; 'basic' already
-        -- reports missing imports and optional access, this is the one deviation
+        -- Per-rule severities belong under `diagnosticSeverityOverrides`, not directly under
+        -- `analysis`.
         diagnosticSeverityOverrides = {
           reportPrivateImportUsage = 'none',
         },
@@ -42,7 +39,6 @@ return {
     },
   },
 
-  -- pythonPath is resolved from the project root when the server starts
   before_init = function(params, config)
     local root
     local wf = params.workspaceFolders

@@ -1,9 +1,6 @@
 #!/usr/bin/env bash
-# Tests for sessionend-leftovers.sh: branches and worktrees a session created and left
-# behind become open TODO items; clean sessions write nothing.
-#
-# Usage: bash tools/claude/hooks/sessionend-leftovers.test.sh
-# NOTE: no `set -e` — the test counts failures and must reach the end.
+# Test reporting of leftovers without deleting them; clean sessions write nothing. Collect all
+# failures.
 set -uo pipefail
 
 HOOK="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/sessionend-leftovers.sh"

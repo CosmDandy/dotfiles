@@ -146,7 +146,7 @@ function loadSharedObservations(cache: string, provider: string, now: number, la
     if (!/^limits-\d+\.json$/.test(name)) continue;
     try { merge(JSON.parse(readFileSync(join(directory, name), "utf8"))); } catch { /* Ignore incomplete or corrupt cache files. */ }
   }
-  // Older loaded runtimes publish this diagnostic but do not have shared snapshots yet.
+  // Also read diagnostics from runtimes that do not publish per-process snapshots.
   try {
     const diagnostic = JSON.parse(readFileSync(join(cache, "transport-diagnostic.json"), "utf8"));
     if (diagnostic.provider === provider) {
@@ -521,7 +521,7 @@ export default function (pi: ExtensionAPI) {
           } else {
             rows = line.split("\n");
             const row = rows[0];
-            // Before --segments, the widest gap separates the Go renderer's two groups.
+            // For unsegmented output, use the widest gap to split the renderer's two groups.
             const gap = rows.length === 1
               ? [...row.matchAll(/ {2,}/g)].reduce<RegExpMatchArray | undefined>((longest, match) =>
                 !longest || match[0].length > longest[0].length ? match : longest, undefined) : undefined;

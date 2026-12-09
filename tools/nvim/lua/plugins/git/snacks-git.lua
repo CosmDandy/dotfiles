@@ -1,16 +1,12 @@
--- snacks.lazygit + snacks.gitbrowse, replacing kdheepak/lazygit.nvim and gitlinker.
--- NOTE: another snacks fragment — lazy merges opts/keys with ui/snacks.lua.
+-- NOTE: Lazy merges this Snacks spec with `ui/snacks.lua`.
 return {
   'folke/snacks.nvim',
   opts = {
-    -- lazygit in a terminal float — the same binary, opened inside nvim.
-    -- NOTE: configure=false so snacks does NOT overwrite lazygit's theme with nvim's
-    -- transparent colours; its own config is used instead.
+    -- NOTE: Keep LazyGit's theme; do not generate it from transparent Neovim colours.
     lazygit = {
       configure = false,
       win = { style = 'lazygit', border = 'rounded' },
     },
-    -- gitbrowse: a permalink by SHA to the line or selection; notify shows the URL
     gitbrowse = {
       notify = true,
       what = 'permalink',
@@ -20,8 +16,8 @@ return {
     {
       '<leader>gg',
       function()
-        -- NOTE: the shell lg() wrapper does not apply here — snacks calls the binary
-        -- directly, so the light/dark overlay is chosen by vim.o.background instead.
+        -- NOTE: Snacks bypasses the shell `lg` wrapper; choose the overlay from
+        -- `vim.o.background`.
         local d = vim.fn.expand '~/.config/lazygit'
         local overlay = (vim.o.background == 'light') and 'theme-light.yml' or 'theme-dark.yml'
         Snacks.lazygit { args = { '--use-config-file=' .. d .. '/config.yml,' .. d .. '/' .. overlay } }
@@ -32,7 +28,6 @@ return {
       '<leader>gy',
       mode = { 'n', 'v' },
       function()
-        -- copy the permalink to the system clipboard (open is redirected to setreg)
         Snacks.gitbrowse {
           what = 'permalink',
           open = function(url)

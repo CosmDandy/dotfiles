@@ -1,10 +1,6 @@
--- helm-ls runs its own yaml-language-server as a subprocess and proxies requests to it
--- with Go templating in mind, so templates/*.yaml get both .Values/.Release completion
--- (from helm-ls) and k8s JSON-schema validation (from the inner yamlls).
--- NOTE: the ordinary yamlls does NOT attach to filetype 'helm' — its filetypes list is
--- yaml/yaml.ansible only — or there would be a double attach and junk errors.
+-- Helm-ls proxies a private yamlls for chart templates. Keep `helm` out of standalone yamlls to
+-- avoid duplicate diagnostics.
 return {
-  -- yaml.helm-values: a chart's values*.yaml (autocmds.lua), linked with its templates
   filetypes = { 'helm', 'yaml.helm-values' },
   settings = {
     ['helm-ls'] = {
@@ -19,7 +15,6 @@ return {
       },
       yamlls = {
         enabled = true,
-        -- mason puts the binary on PATH at nvim startup, so a bare name resolves
         path = 'yaml-language-server',
         diagnosticsLimit = 50,
         showDiagnosticsDirectly = false,
@@ -27,7 +22,6 @@ return {
         initTimeoutSeconds = 3,
         config = {
           schemas = {
-            -- the built-in k8s trigger for everything under templates/, from the chart root
             kubernetes = 'templates/**',
           },
           completion = true,

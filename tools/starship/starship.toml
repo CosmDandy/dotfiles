@@ -1,11 +1,6 @@
 add_newline = false
 palette = "solarized"
-# An explicit list instead of $all: a module not named here is never even
-# probed. $all ran every language module, and nodejs alone spawned
-# `node --version` on each prompt in any directory holding a .js file — 9 of
-# 14.6 ms in a devpod. Order follows starship's default; a new tool gets added
-# here on purpose, never by a starship upgrade.
-# ${env_var.STARSHIP_VM} opens the second line next to the container icon.
+# List modules explicitly: $all can run external commands on every prompt.
 format = """\
 $username$hostname$kubernetes$directory$git_branch$git_commit$git_state\
 $docker_context$golang$helm$python$rust$terraform$nix_shell\
@@ -44,10 +39,7 @@ format = '[$symbol$number]($style) '
 symbol = '󰆧'
 format = '[$symbol]($style) '
 
-# VM badge without a fork: STARSHIP_VM is exported once per shell by
-# tools/zsh/conf.d/tab-title.zsh, which already runs systemd-detect-virt at load
-# (set only inside a VM, never in a container). The previous custom.vm ran
-# `bash -c 'systemd-detect-virt …'` on EVERY prompt — 9 of 23 ms on the devpod.
+# Read the VM badge set at shell startup rather than probing on every prompt.
 [env_var.STARSHIP_VM]
 variable = 'STARSHIP_VM'
 symbol = '󰒋'
@@ -71,11 +63,8 @@ disabled = false
 format = '[$symbol$context( \($namespace\))]($style) '
 symbol = '☸ '
 
-# Production goes red. Every team names it differently, so one case-insensitive
-# pattern covers them all; the name itself is shown as is.
-# NOTE: starship wraps the pattern in ^…$ and its regex engine rejects (?i), so
-# case is spelled out, and the outer group keeps the `|` inside the anchors.
-# `live` needs a non-letter on both sides, or it would match delivery and olive.
+# Starship anchors this regex. Group alternatives and match live at word edges so delivery and
+# olive stay unhighlighted.
 [[kubernetes.contexts]]
 context_pattern = '(.*(prod|prd|master|PROD|PRD|MASTER).*|(.*[^a-zA-Z])?(live|LIVE)([^a-zA-Z].*)?)'
 style = 'bold red'
@@ -133,13 +122,9 @@ min_time = 3_000
 format = '[$duration]($style) '
 style = 'yellow'
 
-# NOTE: the [sudo] block is deliberately absent — it was the most expensive module in the
-# prompt (48 ms per `starship timings`) because it ran `sudo -n -v` before EVERY render, and
-# almost always printed nothing. The module defaults to disabled, so its absence is the
-# off state.
+# NOTE: Keep the external sudo credential check off the prompt path.
 
 [palettes.solarized]
-# Solarized accent colours, readable on both light and dark backgrounds
 red     = "#dc322f"
 orange  = "#cb4b16"
 yellow  = "#b58900"

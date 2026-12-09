@@ -17,8 +17,7 @@ local id=$1 snap=$2 jobs=$3
 local M=$'\e[38;2;88;110;117m' G=$'\e[38;2;133;153;0m' Y=$'\e[38;2;181;137;0m' \
       B=$'\e[38;2;38;139;210m' R=$'\e[38;2;220;50;47m' O=$'\e[0m'
 
-# A background action outranks everything below: while one runs, what the
-# snapshot says about this workspace is already out of date.
+# Show job status first; the snapshot may lag behind a running action.
 if [[ -n $jobs && -r $jobs/$id.status ]]; then
   local job=$(< $jobs/$id.status)
   local jv=${job%%$'\t'*} js=${job##*$'\t'}
@@ -48,17 +47,12 @@ local state_word
 case $state in
   running) state_word="${G}running${O}" ;;
   exited)  state_word="${B}stopped${O}" ;;
-  # NOTE: told apart on purpose. "gone" means the host answered and the
-  # container is not there; "silent" means nobody answered, which is a network
-  # problem and not a reason to recreate anything.
+  # NOTE: An unanswered probe means unknown state, not evidence that the container is gone.
   unknown) state_word="${Y}host did not answer — state unknown${O}" ;;
   *)       state_word="${Y}workspace exists, container gone${O}" ;;
 esac
 
-# NOTE: the profile comes from the image pinned at creation. A workspace made
-# without that flag has none recorded, and then the tag of the image actually
-# running is the next best answer — better than a dash next to a perfectly
-# informative image name.
+# NOTE: If no profile was recorded, fall back to the observed image tag.
 [[ $profile == - && $image == *:* ]] && profile="${image##*:} (from image)"
 
 print -r -- "${M}repository ${O}  ${src:--}"
@@ -72,24 +66,19 @@ print -r -- "${M}state      ${O}  $state_word"
 }
 print -r -- ""
 
-# The one check that costs nothing and has already bitten: a workspace pinned to
-# our registry tag but running something else means the override was lost and
-# the repository's own devcontainer.json won.
+# Classify the observed image; the category does not diagnose why it was chosen.
 setopt local_options extended_glob
 case $image in
   ghcr.io/cosmdandy/devcontainer:*) print -r -- "${G}✓${O} image from the registry" ;;
   vsc-*|*devpod-*)                  print -r -- "${Y}⚠${O} image built locally, not from the registry" ;;
   -|'')                             : ;;
-  # a bare 12-hex id is what docker reports when the tag it was built from is gone
+  # A bare 12-hex image ID is treated as untagged here.
   [0-9a-f](#c12))                   print -r -- "${Y}⚠${O} untagged image (${image}) — the registry has moved on" ;;
   *)                                print -r -- "${Y}⚠${O} foreign image, not from our registry" ;;
 esac
 
-# NOTE: anything inside the container (secrets, git state) needs it running, so
-# say so rather than showing a blank where a check should be.
-# Secrets are the one piece of container state that goes missing on its own:
-# they live in the container's home and a recreate takes them with it. So they
-# get a line of their own rather than a pointer to the doctor.
+# NOTE: Presence checks need a running container; recreation can discard secrets stored in its
+# unmounted home.
 if [[ $state == running ]]; then
   local cl=${secrets[1]} ag=${secrets[2]} ev=${secrets[3]} gh=${secrets[4]} \
         gl=${secrets[5]} kn=${secrets[6]} mark

@@ -20,8 +20,7 @@ case "$file" in
     run terraform terraform fmt -check -diff "$(dirname "$file")"
     ;;
   *.py)
-    # NOTE: ruff is usually not on PATH (installed through uv), and without the fallback
-    # this branch silently did nothing, leaving Python unlinted.
+    # NOTE: Fall back to uv when Ruff is not on PATH.
     if command -v ruff >/dev/null 2>&1; then
       run ruff ruff check "$file"
     else

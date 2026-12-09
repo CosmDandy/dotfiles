@@ -1,7 +1,4 @@
--- Filetype detection
-
--- A play outside playbooks/ (site.yml, support/deploy.yml next to an ansible.cfg): the
--- document is a list whose items carry hosts: or import_playbook:.
+-- Detect plays outside `playbooks/` by top-level `hosts` or `import_playbook` list entries.
 local function ansible_play(_, bufnr)
   if not bufnr then
     return
@@ -22,8 +19,7 @@ local function ansible_play(_, bufnr)
   end
 end
 
--- inventory variables get the same ansible-lint rules as role vars; encrypted files (sops,
--- a whole-file ansible-vault) stay yaml — nothing in them for ansible-lint to read
+-- Leave encrypted inventory variables as plain YAML so ansible-lint does not read ciphertext.
 local function ansible_vars(path, bufnr)
   if path:match '%.sops%.ya?ml$' then
     return
@@ -34,8 +30,7 @@ local function ansible_vars(path, bufnr)
   return 'yaml.ansible'
 end
 
--- helm only inside a chart: an ansible role's templates/, GitLab CI templates/ or a
--- Fluent Bit config are not Go templates
+-- Require `Chart.yaml`; not every `templates/` directory contains Helm templates.
 local function helm_in_chart(path)
   if vim.fs.root(path, 'Chart.yaml') then
     return 'helm'
@@ -47,36 +42,32 @@ vim.filetype.add {
     nomad = 'hcl',
     j2 = 'jinja',
     tf = 'terraform',
-    -- NOTE: .tfvars keeps nvim's own 'terraform-vars' — terraform-ls then checks the
-    -- values against variables.tf instead of parsing the file as a module.
+    -- NOTE: Keep native `terraform-vars` for `.tfvars` so terraform-ls checks values against
+    -- declarations.
     tftpl = 'terraform',
     tpl = 'yaml',
   },
   filename = {
     ['.terraformrc'] = 'hcl',
     ['.terraform.tfrc'] = 'hcl',
-    -- ansible-lint's config is YAML (schemastore has its schema); nvim reads it as conf
+    -- Detect `.ansible-lint` as YAML so SchemaStore can validate it.
     ['.ansible-lint'] = 'yaml',
-    -- INI; nvim leaves it 'cfg', which has no treesitter parser
+    -- Use `dosini` so `ansible.cfg` gets the INI parser.
     ['ansible.cfg'] = 'dosini',
   },
-  -- NOTE: gitlab-ci stays plain yaml — yamlls picks its schema by glob.
+  -- NOTE: Keep GitLab CI as YAML; yamlls selects its schema by glob.
   pattern = {
-    -- compose gets its own filetype so docker-compose-language-service attaches (image
-    -- and service-name completion) next to yamlls; nvim itself leaves it plain yaml
+    -- Attach Compose LSP alongside yamlls using a compound filetype.
     ['docker%-compose.*%.ya?ml'] = 'yaml.docker-compose',
     ['compose.*%.ya?ml'] = 'yaml.docker-compose',
-    -- a values file next to a Chart.yaml: helm-ls then links it with the templates
     ['.*values.*%.ya?ml'] = function(path)
       if vim.uv.fs_stat(vim.fs.dirname(path) .. '/Chart.yaml') then
         return 'yaml.helm-values'
       end
     end,
     ['.*playbook.*%.ya?ml'] = 'yaml.ansible',
-    -- NOTE: a pattern without '/' is matched against the file name only, so the one
-    -- above never sees the directory — playbooks/site.yml opened as plain yaml.
+    -- NOTE: Include `/` so filetype detection checks the path, not just the basename.
     ['.*/playbooks/.*%.ya?ml'] = 'yaml.ansible',
-    -- role variables: ansible-lint's var-naming and yaml rules instead of bare yamllint
     ['.*/roles/.*/defaults/.*%.ya?ml'] = 'yaml.ansible',
     ['.*/roles/.*/vars/.*%.ya?ml'] = 'yaml.ansible',
     ['.*/roles/.*/meta/.*%.ya?ml'] = 'yaml.ansible',
@@ -86,17 +77,15 @@ vim.filetype.add {
     ['.*/group_vars/.*%.ya?ml'] = ansible_vars,
     ['.*/host_vars/.*%.ya?ml'] = ansible_vars,
     ['.*%.ya?ml'] = ansible_play,
-    -- NOTE: patterns of equal priority run in no fixed order; a role template must stay
-    -- jinja even when it renders a play, hence the priority.
+    -- NOTE: Prioritize role templates over YAML play detection; equal-priority patterns are
+    -- unordered.
     ['.*/roles/.*/templates/.*%.ya?ml'] = { 'jinja', { priority = 1 } },
     ['.*/roles/.*/templates/.*%.tpl'] = { 'jinja', { priority = 1 } },
-    -- Nomad agent configs rendered by a role: terraform fmt fails on {% %}
+    -- Use Jinja for role-rendered HCL; Terraform formatting cannot parse `{% … %}`.
     ['.*/roles/.*/templates/.*%.hcl'] = { 'jinja', { priority = 1 } },
     ['.*/templates/.*%.ya?ml'] = helm_in_chart,
     ['.*/templates/.*%.tpl'] = helm_in_chart,
-    -- GitHub Actions .tpl
     ['.*%.github/workflows/.*%.tpl'] = 'yaml',
-    -- Ansible .tpl
     ['.*playbook.*%.tpl'] = 'yaml.ansible',
     ['.*/playbooks/.*%.tpl'] = 'yaml.ansible',
     ['.*requirements.*%.tpl'] = 'yaml.ansible',
@@ -104,8 +93,6 @@ vim.filetype.add {
     ['.*roles/.*/handlers/.*%.tpl'] = 'yaml.ansible',
   },
 }
-
--- Autocommands
 
 vim.api.nvim_create_autocmd('TextYankPost', {
   desc = 'Highlight when yanking (copying) text',
@@ -115,7 +102,6 @@ vim.api.nvim_create_autocmd('TextYankPost', {
   end,
 })
 
--- restore the cursor to its last position when reopening a file
 vim.api.nvim_create_autocmd('BufReadPost', {
   desc = 'Restore last cursor position',
   group = vim.api.nvim_create_augroup('restore-cursor', { clear = true }),
@@ -128,7 +114,6 @@ vim.api.nvim_create_autocmd('BufReadPost', {
   end,
 })
 
--- reread files changed outside nvim (git pull/checkout in the terminal)
 vim.api.nvim_create_autocmd({ 'FocusGained', 'TermClose', 'TermLeave' }, {
   desc = 'Check for external file changes',
   group = vim.api.nvim_create_augroup('checktime', { clear = true }),
@@ -139,7 +124,6 @@ vim.api.nvim_create_autocmd({ 'FocusGained', 'TermClose', 'TermLeave' }, {
   end,
 })
 
--- close scratch buffers with q
 vim.api.nvim_create_autocmd('FileType', {
   desc = 'Close utility buffers with q',
   group = vim.api.nvim_create_augroup('q-close', { clear = true }),
@@ -150,10 +134,8 @@ vim.api.nvim_create_autocmd('FileType', {
   end,
 })
 
--- Dim the editor when its tmux pane loses focus, in step with tmux's
--- window-style: the theme is transparent, so nvim keeps emitting a reset
--- background that tmux cannot shade. Same hex as tools/tmux/.tmux.conf —
--- one shade, two painters.
+-- Transparent Neovim backgrounds escape tmux dimming. Match the inactive colours in
+-- `tools/tmux/.tmux.conf`.
 local focus_dim = vim.api.nvim_create_augroup('focus-dim', { clear = true })
 local function set_editor_bg(bg)
   for _, name in ipairs { 'Normal', 'NormalNC', 'EndOfBuffer' } do
@@ -177,7 +159,6 @@ vim.api.nvim_create_autocmd('FocusGained', {
   end,
 })
 
--- reload the colorscheme when background flips
 vim.api.nvim_create_autocmd('OptionSet', {
   pattern = 'background',
   group = vim.api.nvim_create_augroup('background-change', { clear = true }),

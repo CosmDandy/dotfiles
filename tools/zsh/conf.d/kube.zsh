@@ -1,6 +1,4 @@
-# KUBECONFIG is assembled automatically from ~/.kube/configs/*.yaml, merged with ':'.
-# Drop a cluster config in there and kubectl/k9s/kubectx see every context at once, with no
-# manual export. Switching: kubectx for the context, kubens for the namespace.
+# Leave the existing KUBECONFIG alone when there are no per-cluster files.
 () {
   local -a cfgs
   cfgs=(~/.kube/configs/*.yaml(N) ~/.kube/configs/*.yml(N))

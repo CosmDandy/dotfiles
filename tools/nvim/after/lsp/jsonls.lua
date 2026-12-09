@@ -1,5 +1,5 @@
 return {
-  -- schemastore is loaded in before_init, which is safe with lazy=true (see yamlls.lua)
+  -- Load SchemaStore during client initialization, not config evaluation (see yamlls.lua).
   before_init = function(_, new_config)
     new_config.settings = new_config.settings or {}
     new_config.settings.json = new_config.settings.json or {}

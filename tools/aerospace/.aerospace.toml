@@ -1,10 +1,10 @@
 
-# NOTE: required for persistent-workspaces and other v2 options.
+# NOTE: Persistent workspaces require config version 2.
 config-version = 2
 
 start-at-login = true
 
-# NOTE: after enabling this, one manual reload is still needed.
+# NOTE: Reload once manually to enable auto-reload.
 auto-reload-config = true
 
 enable-normalization-flatten-containers = true
@@ -19,16 +19,13 @@ on-focused-monitor-changed = ['move-mouse monitor-lazy-center']
 
 automatically-unhide-macos-hidden-apps = false
 
-# Keeps the 0-9 layout below always present, even with no windows.
+# Keep empty workspaces on their assigned displays.
 persistent-workspaces = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9']
 
 [key-mapping]
 preset = 'qwerty'
 
-# All zero: a window takes the whole screen. outer used to hold 4px for the
-# active-window border (jankyborders), which is centred on the window contour
-# and lost half its width to the screen edge without a gap. The border is gone,
-# and so is the reason for the gaps.
+# Let windows tile edge to edge.
 [gaps]
 inner.horizontal = 0
 inner.vertical =   0
@@ -113,9 +110,7 @@ alt-shift-e = ['join-with right', 'mode main']
 8 = 'secondary'
 9 = 'secondary'
 
-# NOTE: only the FIRST matching rule runs, so a floating rule that also moves
-# the window must carry both actions — a separate move rule further down would
-# never fire.
+# NOTE: First match wins: combine float and move in the same rule.
 [[on-window-detected]]
 if.app-id = 'com.apple.finder'
 run = 'layout floating'
@@ -159,7 +154,6 @@ run = 'layout floating'
 if.app-id = 'com.timpler.screenstudio'
 run = 'layout floating'
 
-# 0
 [[on-window-detected]]
 if.app-id = 'com.mitchellh.ghostty'
 run = 'move-node-to-workspace 0'
@@ -179,9 +173,7 @@ run = 'move-node-to-workspace 0'
 if.app-id = 'com.tinyapp.TablePlus'
 run = 'move-node-to-workspace 0'
 
-# 1
-# NOTE: the picture-in-picture rule must stay ABOVE the general browser rule —
-# first match wins, and otherwise the PiP window is dragged off to workspace 1.
+# NOTE: Match picture-in-picture before the browser rule so it stays on the current workspace.
 [[on-window-detected]]
 if.app-id = 'com.ardia.browser'
 if.window-title-regex-substring = 'picture.in.picture'
@@ -193,7 +185,6 @@ run = 'move-node-to-workspace 1'
 if.app-id = 'app.zen-browser.zen'
 run = 'move-node-to-workspace 1'
 
-# 2
 [[on-window-detected]]
 if.app-id = 'md.obsidian'
 run = 'move-node-to-workspace 2'
@@ -201,7 +192,6 @@ run = 'move-node-to-workspace 2'
 if.app-id = 'com.captureone.captureone16'
 run = 'move-node-to-workspace 2'
 
-# 3
 [[on-window-detected]]
 if.app-id = 'dev.kdrag0n.MacVirt'
 run = 'move-node-to-workspace 3'
@@ -212,7 +202,6 @@ run = 'move-node-to-workspace 3'
 if.app-id = 'com.electron.dockerdesktop'
 run = 'move-node-to-workspace 3'
 
-# 5
 [[on-window-detected]]
 if.app-id = 'com.philipyoungg.session'
 run = 'move-node-to-workspace 5'
@@ -232,7 +221,6 @@ run = 'move-node-to-workspace 5'
 if.app-id = 'com.apple.shortcuts'
 run = 'move-node-to-workspace 5'
 
-# 6
 [[on-window-detected]]
 if.app-id = 'com.openai.codex'
 run = 'move-node-to-workspace 6'
@@ -246,7 +234,6 @@ run = 'move-node-to-workspace 6'
 if.app-id = 'ai.perplexity.mac'
 run = 'move-node-to-workspace 6'
 
-# 7
 [[on-window-detected]]
 if.app-id = 'com.brnbw.Leader-Key'
 run = 'move-node-to-workspace 7'
@@ -278,7 +265,6 @@ run = 'move-node-to-workspace 7'
 if.app-id = 'com.yourcompany.AmneziaVPN'
 run = 'move-node-to-workspace 7'
 
-# 8
 [[on-window-detected]]
 if.app-id = 'com.apple.Music'
 run = 'move-node-to-workspace 8'
@@ -289,7 +275,6 @@ run = 'move-node-to-workspace 8'
 if.app-id = 'com.apple.systempreferences'
 run = 'move-node-to-workspace 8'
 
-# 9
 [[on-window-detected]]
 if.app-id = 'ru.keepcoder.Telegram'
 run = 'move-node-to-workspace 9'

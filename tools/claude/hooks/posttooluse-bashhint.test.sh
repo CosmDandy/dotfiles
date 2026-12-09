@@ -1,19 +1,8 @@
 #!/usr/bin/env bash
-# Behaviour tests for the PostToolUse(Failure) bash-trap hint — `claude-cli bashhint`
-# (tools/claude/cli), the Go port of what used to be posttooluse-bashhint.sh.
-#
-# Each case is the shape of a real tool result from a transcript: the hook must answer with
-# a hint on exactly these and stay silent on everything else — a hint on every Bash call
-# would be noise the model learns to skip.
-#
-# Usage: bash tools/claude/hooks/posttooluse-bashhint.test.sh
-# Needs jq and, unless BASHHINT_HOOK is set, go (to build claude-cli on the fly).
-# NOTE: no `set -e` — the test counts failures and must reach the end.
+# Transcript cases cover both hints and silence. All cases require jq; only building the hook needs Go.
 set -uo pipefail
 
-# BASHHINT_HOOK, like the guard test's GUARD_HOOK, points this suite at a specific
-# implementation — e.g. "/path/to/claude-cli bashhint". Word-split on purpose: a binary
-# plus its subcommand is two words, not one path. Unset, it builds claude-cli fresh.
+# BASHHINT_HOOK may include a subcommand, so split it into words intentionally.
 if [[ -n ${BASHHINT_HOOK:-} ]]; then
   # shellcheck disable=SC2206
   HOOK_CMD=($BASHHINT_HOOK)
@@ -63,10 +52,7 @@ h=$(run "git push" "To github.com:o/r.git
 [[ -z $h ]] && ok "push в ветку с PR — тишина" || bad "лишняя подсказка на обычный push" "$h"
 h=$(run "gh pr view 12" "$PUSH_OUT")
 [[ -z $h ]] && ok "тот же текст не от push — тишина" || bad "подсказка не на push" "$h"
-# Regression: grep never lets a match span two physical lines, so "git" alone
-# on one line and "push" starting the next must NOT read as a push — a
-# multiline-mode port of the regex (rather than testing line by line) matched
-# this and fired the hint spuriously.
+# A hint match must not cross a physical line.
 h=$(run "$(printf 'git\npush')" "$PUSH_OUT")
 [[ -z $h ]] && ok "git и push на разных строках — не пуш, тишина" || bad "лишняя подсказка: git/push через перевод строки" "$h"
 

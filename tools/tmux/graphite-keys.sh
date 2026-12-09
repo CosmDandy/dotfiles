@@ -5,8 +5,8 @@ set -euo pipefail
 abc=({a..z} {A..Z} - _ "\\'" '\;' "\\\\" ',' / . '\"' : '|' '<' '?' '>')
 read -r -a graphite <<< 'л й м у д г п о ж з т ц с ф ш ь я ы а в щ и к ч р е Л Й М У Д Г П О Ж З Т Ц С Ф Ш Ь Я Ы А В Щ И К Ч Р Е ю Ю н х ё э ъ б Н Х Ё Э Ъ Б'
 
-# modifyOtherKeys loses the physical key. Route modified letters back through
-# the client so tmux can still handle and encode them for each pane.
+# `modifyOtherKeys` loses physical key identity. Reinject Latin equivalents with `send-keys -K`
+# so tmux can resolve bindings and encode input for the app.
 {
   for mod in C- M- C-M-; do
     for i in "${!abc[@]}"; do

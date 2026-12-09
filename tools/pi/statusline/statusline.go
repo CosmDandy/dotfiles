@@ -2,16 +2,6 @@ package main
 
 // Port of tools/claude/statusline.sh: session JSON on stdin, a styled ribbon
 // on stdout. With --segments the TUI receives independent blocks for layout.
-//
-// The original forked jq once (still ~130ms saved over per-field forks) plus
-// python for the session badge, awk for the rate-limit history and a
-// handful of date/stat/readlink calls — around 30 subshells per render, on
-// every statusline update and every refreshInterval tick in every live
-// session. This binary decodes the same stdin JSON directly and keeps the
-// rate-limit and session-cost state in memory-backed file reads, at the
-// cost of re-implementing jq's default-and-floor semantics by hand — see
-// the comments below wherever a Go type does not obviously match a jq
-// expression.
 
 import (
 	"encoding/json"
@@ -25,8 +15,6 @@ import (
 	"strings"
 	"time"
 )
-
-// --- palette -----------------------------------------------------------
 
 const esc = "\x1b"
 
@@ -53,46 +41,36 @@ const (
 	ctxYellow = 45
 	ctxRed    = 55
 
-	// The cache is shown only when it actually dips — it sits at 85-95%
-	// normally, and an evergreen indicator carried no information.
+	// Hide healthy cache-hit rates unless debug output is enabled.
 	cacheShow = 80
 	cacheRed  = 50
 
-	// The 5h window is always visible: it drains in bursts (a batch of
-	// workflow agents eats tens of percent in minutes), and without a
-	// baseline the acceleration is noticed too late.
+	// Show any available five-hour window, even at zero usage; bursts can drain it quickly.
 	fiveHourShow   = 0
 	fiveHourYellow = 70
 	fiveHourRed    = 90
-	// NOTE: no percentage threshold on the deviation on purpose. "How much
-	// is spent" and "will it last" are different questions, and tying the
-	// second to the first is always late: parallel agents drive the window
-	// to zero from 40%.
+	// NOTE: Do not gate the forecast on usage percentage: remaining budget and time to
+	// exhaustion answer different questions.
 	devShowSec  = 3600 // more than an hour of slack — nothing to decide
 	devFlatSec  = 300  // band around zero where the deviation itself drives the colour
 	trendLag    = 900  // how far back the deviation is compared against for the trend
 	trendMinSec = 300  // smaller shifts are noise
 	weekSeconds = 7 * 24 * 3600
 	weekWarnSec = 16 * 3600 // One day minus eight hours of sleep.
-	// NOTE: an hour is too short an arm against a week — extrapolation
-	// amplifies it x168 and any early burst draws a deviation several
-	// times the truth.
+	// NOTE: Delay the weekly exhaustion forecast until early bursts have less influence.
 	weekMinElapsed = 43200
 	limitWindow    = 900 // rate averaging window, sec
 	idleWindow     = 300 // silence longer than this means spending stopped
-	// A 5h window cannot reset further ahead than its own length.
+	// Reject five-hour resets more than one window plus a tolerance ahead.
 	fiveHourMaxAhead = 5*3600 + 600
 	// Provider reset timestamps can drift by a few seconds inside the same window.
 	windowResetTolerance = 60
-	// An unchanged percentage is recorded at most this often: every session
-	// on the machine appends to one file, and a line per tick per session
-	// buys no precision the minute-scale arithmetic below can use.
+	// Throttle unchanged samples: all sessions using this state directory append to the same
+	// history.
 	sampleEvery = 60
 	// Nothing older is ever read (the trend's baseline is the oldest sample).
 	historyKeep = trendLag + 2*limitWindow
 )
-
-// --- glyphs --------------------------------------------------------------
 
 type glyphSet struct {
 	think, fiveHour, week, approve, refresh, arrow string
@@ -103,10 +81,8 @@ type glyphSet struct {
 func pickGlyphs() glyphSet {
 	mode := os.Getenv("CLAUDE_STATUSLINE_GLYPHS")
 	if mode != "nerd" && mode != "ascii" {
-		// NOTE: glyphs are drawn by the TERMINAL, not by the machine
-		// running this — a devcontainer is entered from the same Ghostty.
-		// Detection is impossible, so assume the font is there and fall
-		// back only on known non-graphical TERMs.
+		// NOTE: The client terminal renders glyphs, even for containers. Default to Nerd Font
+		// except for known non-graphical TERMs.
 		term := os.Getenv("TERM")
 		if asciiTerm(term) {
 			mode = "ascii"
@@ -120,9 +96,7 @@ func pickGlyphs() glyphSet {
 			cols: 1,
 		}
 	}
-	// NOTE: Nerd Font icons take TWO columns in font variants without the
-	// Mono suffix. Without this correction the right block overflowed and
-	// Claude Code cut the tail.
+	// NOTE: Allow two columns for Nerd Font icons in non-Mono fonts.
 	return glyphSet{
 		think:    "\U000F09D1", // md-brain
 		fiveHour: "\U000F0996", // md-progress_clock
@@ -156,8 +130,6 @@ func effortParts(level string) (label, color string) {
 		return strings.ToLower(level), gray
 	}
 }
-
-// --- input payload ---------------------------------------------------------
 
 type statuslinePayload struct {
 	ContextWindow struct {
@@ -221,12 +193,8 @@ type statuslineFields struct {
 	modelID       string
 }
 
-// parseFields mirrors the statusline's one jq call: a JSON field that is
-// absent or null falls back to a default (0, "", "Claude", ...); one that
-// is present, even as an empty string, is used as-is. That distinction is
-// jq's `//` operator, not "falsy" in the usual scripting-language sense, so
-// it is implemented here as "nil pointer means missing/null", not "zero
-// value means missing".
+// In `parseFields`, missing or null fields keep their defaults; explicit zero and empty values
+// are not missing.
 func parseFields(p *statuslinePayload) statuslineFields {
 	f := statuslineFields{model: "Pi", styleName: "default"}
 	if p.ContextWindow.UsedPercentage != nil {
@@ -281,11 +249,7 @@ func parseFields(p *statuslinePayload) statuslineFields {
 	return f
 }
 
-// --- limits ----------------------------------------------------------------
-
-// fmtClock mirrors fmt_clock(): minutes are mandatory since this is a
-// deadline, and truncating to the hour lies by almost an hour, always in
-// the direction of "less time than you have".
+// Show minutes in reset deadlines; hours alone can understate the time left by nearly an hour.
 func fmtClock(ts int64) string {
 	t := time.Unix(ts, 0)
 	return fmt.Sprintf("%d:%02d", t.Hour(), t.Minute())
@@ -339,14 +303,11 @@ type awkSample struct {
 	ts, pct int64
 }
 
-// fiveHourDev ports five_hour_dev(): will the current rate last until the
-// 5h window resets. Percentages are kept in hundredths, and the sample file
-// is shared across sessions — the limit is per-account, not per-session.
+// Estimate whether the five-hour budget will last until reset. History is shared by sessions
+// using the same state directory; percentages are stored in hundredths.
 func fiveHourDev(pct100 int64, reset *int64, now int64) fiveHourResult {
-	// NOTE: Claude Code has sent resets_at = 2030-01-01 right after a window
-	// reset. Taken at face value it became the window marker below, every
-	// real payload after it looked stale, and the segment froze on
-	// "0% (3:00)" until the marker file was deleted by hand.
+	// NOTE: Reject implausibly distant resets before they can make valid observations look
+	// stale.
 	if reset != nil && *reset > now+fiveHourMaxAhead {
 		reset = nil
 	}
@@ -401,10 +362,8 @@ func fiveHourDev(pct100 int64, reset *int64, now int64) fiveHourResult {
 	switch {
 	case pct100 == last && now-lastTS < sampleEvery:
 	default:
-		// NOTE: append only. Rewriting the file through `awk > tmp && mv`
-		// on every tick let parallel sessions overwrite each other, so the
-		// history lived seconds and never reached span >= 60. A short
-		// append is atomic; the window is selected on READ.
+		// NOTE: Append ordinary samples instead of rewriting per tick, so concurrent sessions
+		// do not discard each other's samples. Select the time window when reading.
 		appendLine(f, fmt.Sprintf("%d %d\n", now, pct100))
 	}
 
@@ -458,9 +417,8 @@ func fiveHourDev(pct100 int64, reset *int64, now int64) fiveHourResult {
 		pbTS, pbPct, plTS, plPct = &zero, &zero, &zero, &zero
 	}
 
-	// Keep the file bounded by age, not by count: a count cut left minutes of
-	// history when several sessions appended, and the trend needs 45.
-	// Rare enough (~200 minutes of samples) that a race does not matter.
+	// Trim by age, not count, so concurrent writers cannot crowd the trend baseline out of
+	// retained history.
 	if len(samples) > 200 {
 		var b strings.Builder
 		for _, s := range samples {
@@ -471,30 +429,23 @@ func fiveHourDev(pct100 int64, reset *int64, now int64) fiveHourResult {
 		_ = os.WriteFile(f, []byte(b.String()), 0o644)
 	}
 
-	// NOTE: the percentage arrives in whole points, so on a short arm a
-	// one-step delta changes the rate several-fold and the forecast
-	// flickers. Both time and a visible change are required: 180 seconds
-	// and one whole point.
+	// NOTE: Require at least three minutes and one percentage point of change to avoid unstable
+	// forecasts.
 	span := *lTS - *bTS
 	delta := *lPct - *bPct
 
 	var dev *int64
 	trend := ""
-	// NOTE: idle detection — the sliding window does not notice a stop by
-	// itself, it keeps dividing an old burst by the full arm and reporting
-	// a brisk rate.
+	// NOTE: Require recent spending; an older burst can otherwise keep the sliding-window
+	// forecast active after spending stops.
 	if *lPct-*iPct > 0 && span >= 180 && delta >= 100 {
-		// How long the remainder lasts MINUS the wait for the reset.
-		// NOTE: the rate is deliberately not computed as its own value —
-		// rounding hundredths of a percent per minute ate up to 4% and
-		// swung the deviation by seven minutes between ticks. One
-		// division for the whole expression, no intermediate loss.
+		// Compute time to exhaustion minus time to reset in one expression, avoiding
+		// intermediate rate rounding.
 		d := (10000-pct100)*span/delta - (*reset - now)
 		dev = &d
 
-		// NOTE: the trend compares the deviation with itself TREND_LAG
-		// ago. Against "five minutes ago" a whole-point step gives either
-		// zero or a jump, and the colour twitches.
+		// NOTE: Compare with the forecast one trend interval earlier to reduce flicker from
+		// whole-point samples.
 		pspan := *plTS - *pbTS
 		if *pbTS > 0 && pspan >= 180 && *plPct-*pbPct >= 100 {
 			pdev := (10000-*plPct)*pspan/(*plPct-*pbPct) - (*reset - now + trendLag)
@@ -553,12 +504,8 @@ func computeLimits(g glyphSet, now int64, wantETA bool, fields statuslineFields,
 		res := fiveHourDev(*fields.fivePct100, fields.fiveReset, now)
 		fivePct := res.pct100 / 100
 		if fivePct >= fiveHourShow || debugAll {
-			// NOTE: the forecast colour follows the TREND, not the position — the
-			// sign is already in the number. That gives two independent
-			// measurements in one segment: "-12m" in red is "not going to
-			// make it and accelerating", in green "not going to make it
-			// but already slowing". With no trend yet the colour falls
-			// back to the sign.
+			// NOTE: The number shows the deviation; color shows its trend, falling back to the
+			// deviation when no trend is available.
 			color := dim
 			switch res.trend {
 			case "up":
@@ -587,11 +534,7 @@ func computeLimits(g glyphSet, now int64, wantETA bool, fields statuslineFields,
 				}
 				fiveSeg += reset
 			} else {
-				// NOTE: the arrow is added only for a negative deviation.
-				// reset+dev is then the moment we hit 0% BEFORE the real
-				// reset; with a positive dev it would land after the
-				// reset, i.e. describe a window that opens before it is
-				// exhausted.
+				// NOTE: Show an exhaustion time only when it falls before reset.
 				fiveSeg = usageColor(fivePct, fiveHourYellow, fiveHourRed) + g.fiveHour + " " + strconv.FormatInt(fivePct, 10) + "%" + reset + color
 				var eta *int64
 				if res.dev != nil && *res.dev < devShowSec && wantETA {
@@ -653,14 +596,10 @@ func computeLimits(g glyphSet, now int64, wantETA bool, fields statuslineFields,
 	return segs
 }
 
-// --- alignment ---------------------------------------------------------
-
 var ansiRe = regexp.MustCompile(esc + `\[[0-9;]*m`)
 
-// visWidth is the visible width: ANSI sequences take no space and a rune
-// count undercounts a Nerd Font icon, which is one codepoint over
-// glyphCols columns — the undercount accumulated and pushed the right
-// block off the edge.
+// Ignore ANSI sequences and count known Nerd Font icons using their display width, not their
+// rune count.
 func visWidth(s string, g glyphSet) int {
 	stripped := ansiRe.ReplaceAllString(s, "")
 	n := len([]rune(stripped))
@@ -697,8 +636,6 @@ func add(acc, segAdd string) string {
 	return acc + " " + sep + "·" + reset + " " + segAdd
 }
 
-// --- entry point -----------------------------------------------------------
-
 func runStatusline(args []string) {
 	raw, err := io.ReadAll(os.Stdin)
 	if err != nil {
@@ -722,29 +659,20 @@ func runStatusline(args []string) {
 	margin := 0
 
 	now := time.Now().Unix()
-	// CLAUDE_CLI_NOW is a test-only override: the rate-limit history fixtures
-	// sit their sample offsets exactly on the window/trend-lag boundaries, so
-	// any drift between the shell's `now` and this process's own clock read
-	// can flip which side of a boundary a sample falls on. Pinning "now" to
-	// the same value the fixture was rendered with removes that race.
+	// `CLAUDE_CLI_NOW` pins the test clock so fixture samples stay on the intended side of
+	// window and trend boundaries.
 	if v := os.Getenv("CLAUDE_CLI_NOW"); v != "" {
 		if n, err := strconv.ParseInt(v, 10, 64); err == nil {
 			now = n
 		}
 	}
 
-	// --- model block -------------------------------------------------
-	// Model [1M] [· effort] [▸ custom agent].
-	// NOTE: the 1M fact comes from context_window_size, not from the
-	// display name — that one reads "Opus 5 (1M context)" today and is
-	// Anthropic's to rename.
+	// NOTE: Derive the `1M` mark from `context_window_size`, not the display name.
 	modelStr := fields.model
 	if i := strings.Index(modelStr, " ("); i >= 0 {
 		modelStr = modelStr[:i]
 	}
-	// Fable costs several times what the others do; orange marks the name.
-	// Matched on the id and on the display name both:
-	// Anthropic renames one or the other, not both at once.
+	// Highlight Fable in orange; recognize it by model ID or display name.
 	modelColour := gray
 	if fableRe.MatchString(fields.modelID + " " + fields.model) {
 		modelColour = orange
@@ -758,21 +686,17 @@ func runStatusline(args []string) {
 		label, color := effortParts(fields.effort)
 		modelSeg += sep + " · " + reset + color + label + reset
 	}
-	// the base agent is called "claude" — not information, so only custom
-	// ones are shown
 	switch fields.agent {
 	case "", "claude", "Claude":
 	default:
 		modelSeg += gray + " ▸ " + fields.agent + reset
 	}
 
-	// --- context -------------------------------------------------------
 	ctxColor := usageColor(fields.usedPct, ctxYellow, ctxRed)
 	ctxSeg := ctxColor + strconv.FormatInt(fields.usedPct, 10) + "%" + reset
 
-	// --- cache ----------------------------------------------------------
-	// only when it dipped, and only when there is something to divide
-	// (current_usage is empty at session start and right after /compact).
+	// Skip the cache ratio when input usage is empty, including at startup and after
+	// compaction.
 	cacheSeg := ""
 	totalInput := fields.cacheRead + fields.inputTokens + fields.cacheCreation
 	if totalInput > 0 {
@@ -805,7 +729,6 @@ func runStatusline(args []string) {
 		styleSeg = gray + "⊙ " + fields.styleName + reset
 	}
 
-	// --- render ----------------------------------------------------------
 	limits := computeLimits(g, now, cols >= 100, fields, debugAll)
 	left := add(modelSeg, ctxSeg)
 	right := badgeSeg

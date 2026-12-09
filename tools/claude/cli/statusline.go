@@ -1,18 +1,6 @@
 package main
 
-// Port of tools/claude/statusline.sh: session JSON on stdin, one line on
-// stdout. Identity and context on the left, sessions and subscription
-// limits on the right.
-//
-// The original forked jq once (still ~130ms saved over per-field forks) plus
-// python for the session badge, awk for the rate-limit history and a
-// handful of date/stat/readlink calls — around 30 subshells per render, on
-// every statusline update and every refreshInterval tick in every live
-// session. This binary decodes the same stdin JSON directly and keeps the
-// rate-limit state in memory-backed file reads, at the
-// cost of re-implementing jq's default-and-floor semantics by hand — see
-// the comments below wherever a Go type does not obviously match a jq
-// expression.
+// Render one status line from stdin JSON without launching shell helpers.
 
 import (
 	"encoding/json"
@@ -27,8 +15,6 @@ import (
 	"strings"
 	"time"
 )
-
-// --- palette -----------------------------------------------------------
 
 const esc = "\x1b"
 
@@ -67,9 +53,8 @@ var (
 	sep = esc + "[2;38;5;11m"
 )
 
-// NOTE: the red threshold must equal CLAUDE_AUTOCOMPACT_PCT_OVERRIDE —
-// change them as a pair, or the percentage turns red only after the compact and
-// warns about nothing. Yellow sits 15pp below to leave room to wrap up.
+// NOTE: Keep the red threshold aligned with CLAUDE_AUTOCOMPACT_PCT_OVERRIDE; yellow gives 15
+// points of warning.
 const (
 	ctxYellow = 30
 	ctxRed    = 45
@@ -113,8 +98,6 @@ const (
 	historyKeep = trendLag + 2*limitWindow
 )
 
-// --- glyphs --------------------------------------------------------------
-
 type glyphSet struct {
 	think, fiveHour, week, approve, refresh, arrow string
 	capL, capR                                     string
@@ -124,10 +107,8 @@ type glyphSet struct {
 func pickGlyphs() glyphSet {
 	mode := os.Getenv("CLAUDE_STATUSLINE_GLYPHS")
 	if mode != "nerd" && mode != "ascii" {
-		// NOTE: glyphs are drawn by the TERMINAL, not by the machine
-		// running this — a devcontainer is entered from the same Ghostty.
-		// Detection is impossible, so assume the font is there and fall
-		// back only on known non-graphical TERMs.
+		// NOTE: The terminal draws the glyphs even for remote sessions; fall back only for
+		// known non-graphical TERMs.
 		term := os.Getenv("TERM")
 		if asciiTerm(term) {
 			mode = "ascii"
@@ -178,8 +159,6 @@ func effortParts(level string) (label, color string) {
 		return level, ""
 	}
 }
-
-// --- input payload ---------------------------------------------------------
 
 type statuslinePayload struct {
 	ContextWindow struct {
@@ -239,12 +218,7 @@ type statuslineFields struct {
 	modelID       string
 }
 
-// parseFields mirrors the statusline's one jq call: a JSON field that is
-// absent or null falls back to a default (0, "", "Claude", ...); one that
-// is present, even as an empty string, is used as-is. That distinction is
-// jq's `//` operator, not "falsy" in the usual scripting-language sense, so
-// it is implemented here as "nil pointer means missing/null", not "zero
-// value means missing".
+// Default absent or null fields, not explicit empty or zero values.
 func parseFields(p *statuslinePayload) statuslineFields {
 	f := statuslineFields{model: "Claude", styleName: "default"}
 	if p.ContextWindow.UsedPercentage != nil {
@@ -302,8 +276,6 @@ func parseFields(p *statuslinePayload) statuslineFields {
 	return f
 }
 
-// --- context bar -----------------------------------------------------------
-
 var eighths = [8]string{" ", "▏", "▎", "▍", "▌", "▋", "▊", "▉"}
 
 // renderBar is opt-in via CLAUDE_STATUSLINE_CTX=bar — by default the
@@ -337,8 +309,6 @@ func renderBar(pct, length int64) string {
 	out.WriteString(reset)
 	return out.String()
 }
-
-// --- limits ----------------------------------------------------------------
 
 // fmtClock mirrors fmt_clock(): minutes are mandatory since this is a
 // deadline, and truncating to the hour lies by almost an hour, always in
@@ -417,11 +387,7 @@ func fiveHourDev(pct100 int64, reset *int64, now int64) fiveHourResult {
 		return fiveHourResult{pct100: pct100, reset: reset}
 	}
 
-	// NOTE: window rollover is detected by resets_at, NOT by the
-	// percentage dropping. Sessions update the payload at their own pace
-	// and an idle one holds a snapshot for hours, so any drop threshold
-	// fires spuriously and wipes the history. resets_at changes exactly at
-	// the reset and only forward.
+	// NOTE: Detect rollover by reset time, not by a drop in usage.
 	wf := f + ".window"
 	var prevReset int64
 	if data, err := os.ReadFile(wf); err == nil {
@@ -448,10 +414,7 @@ func fiveHourDev(pct100 int64, reset *int64, now int64) fiveHourResult {
 		}
 	}
 
-	// NOTE: a stale snapshot is not written to history but the calculation
-	// continues — the limit is per-account, so an idle session must show
-	// the same picture as an active one. An early return here used to
-	// leave lagging windows with no forecast at all.
+	// NOTE: Do not record stale payloads; still render from shared history.
 	switch {
 	case *reset < prevReset:
 		r := prevReset
@@ -461,18 +424,14 @@ func fiveHourDev(pct100 int64, reset *int64, now int64) fiveHourResult {
 		pct100 = last
 	case pct100 == last && now-lastTS < sampleEvery:
 	default:
-		// NOTE: append only. Rewriting the file through `awk > tmp && mv`
-		// on every tick let parallel sessions overwrite each other, so the
-		// history lived seconds and never reached span >= 60. A short
-		// append is atomic; the window is selected on READ.
+		// NOTE: Append samples without rewriting concurrent sessions' entries; select the
+		// window on read.
 		appendLine(f, fmt.Sprintf("%d %d\n", now, pct100))
 	}
 
 	samples := readSamples(f)
-	// Baseline: the last sample older than the window, else the earliest
-	// inside it. idlePct is the percentage at the IDLE_WINDOW boundary;
-	// the pb/pl pair is the same window shifted TREND_LAG back, which is
-	// what the trend arrow compares against.
+	// Use the last sample before the window, or the earliest inside it; shift the comparison
+	// window back for trend.
 	var bTS, bPct, fTS, fPct, iPct, lTS, lPct *int64
 	var pbTS, pbPct, pfTS, pfPct, plTS, plPct *int64
 	for _, s := range samples {
@@ -518,9 +477,7 @@ func fiveHourDev(pct100 int64, reset *int64, now int64) fiveHourResult {
 		pbTS, pbPct, plTS, plPct = &zero, &zero, &zero, &zero
 	}
 
-	// Keep the file bounded by age, not by count: a count cut left minutes of
-	// history when several sessions appended, and the trend needs 45.
-	// Rare enough (~200 minutes of samples) that a race does not matter.
+	// Trim by age, not count, to retain a full trend window under concurrent sampling.
 	if len(samples) > 200 {
 		var b strings.Builder
 		for _, s := range samples {
@@ -531,10 +488,7 @@ func fiveHourDev(pct100 int64, reset *int64, now int64) fiveHourResult {
 		_ = os.WriteFile(f, []byte(b.String()), 0o644)
 	}
 
-	// NOTE: the percentage arrives in whole points, so on a short arm a
-	// one-step delta changes the rate several-fold and the forecast
-	// flickers. Both time and a visible change are required: 180 seconds
-	// and one whole point.
+	// NOTE: Require three minutes and one percentage point before forecasting.
 	span := *lTS - *bTS
 	delta := *lPct - *bPct
 
@@ -606,21 +560,15 @@ func readSamples(path string) []awkSample {
 	return out
 }
 
-// computeLimits ports compute_limits(): subscription limits straight from
-// the payload — no network, no cache, and it works unchanged in a
-// devcontainer.
+// Use subscription limits from the payload without network requests.
 func computeLimits(g glyphSet, now int64, wantETA, wantWeek bool, fields statuslineFields, debugAll bool) string {
 	fiveSeg := ""
 	if fields.fivePct100 != nil {
 		res := fiveHourDev(*fields.fivePct100, fields.fiveReset, now)
 		fivePct := res.pct100 / 100
 		if fivePct >= fiveHourShow || debugAll {
-			// NOTE: the colour follows the TREND, not the position — the
-			// sign is already in the number. That gives two independent
-			// measurements in one segment: "-12m" in red is "not going to
-			// make it and accelerating", in green "not going to make it
-			// but already slowing". With no trend yet the colour falls
-			// back to the sign.
+			// NOTE: Color shows trend; the sign shows slack or shortfall. Use the sign when
+			// trend is unknown.
 			color := dim
 			switch res.trend {
 			case "up":
@@ -649,11 +597,7 @@ func computeLimits(g glyphSet, now int64, wantETA, wantWeek bool, fields statusl
 				}
 				fiveSeg += reset
 			} else {
-				// NOTE: the arrow is added only for a negative deviation.
-				// reset+dev is then the moment we hit 0% BEFORE the real
-				// reset; with a positive dev it would land after the
-				// reset, i.e. describe a window that opens before it is
-				// exhausted.
+				// NOTE: Show projected exhaustion only when it precedes reset.
 				fiveSeg = color + g.fiveHour + " " + strconv.FormatInt(fivePct, 10) + "%"
 				var eta *int64
 				if res.dev != nil && *res.dev < devShowSec && wantETA {
@@ -677,11 +621,7 @@ func computeLimits(g glyphSet, now int64, wantETA, wantWeek bool, fields statusl
 
 	weekSeg := ""
 	if fields.weekPct != nil && wantWeek {
-		// NOTE: the weekly deviation is a comparison against a LINEAR
-		// schedule, not an extrapolated rate — dividing by the percentage
-		// produced +53d and -3.8d out of nowhere on a small percentage or
-		// a short arm. Only a shortfall is shown: the goal is to consume
-		// the subscription, so a surplus interests nobody.
+		// NOTE: Compare against a linear weekly schedule and show only a projected shortfall.
 		color := dim
 		var weekDev *int64
 		if fields.weekReset != nil {
@@ -713,8 +653,6 @@ func computeLimits(g glyphSet, now int64, wantETA, wantWeek bool, fields statusl
 	}
 	return segs
 }
-
-// --- alignment ---------------------------------------------------------
 
 var ansiRe = regexp.MustCompile(esc + `\[[0-9;]*m`)
 
@@ -760,12 +698,7 @@ func add(acc, segAdd string) string {
 	return acc + " " + sep + "·" + reset + " " + segAdd
 }
 
-// --- right margin ------------------------------------------------------
-
-// rightMargin mirrors the Remote Control chip probe: whether THIS session
-// holds a bridge is answered by ~/.claude.json's replBridgePlaceholders,
-// each carrying the pid that owns it. Walk up from this process to the
-// owning `claude` process and see whether its pid is among them.
+// Reserve space for the Remote Control chip only when an ancestor owns a registered bridge.
 func rightMargin(pid int) int {
 	if v, ok := os.LookupEnv("CLAUDE_STATUSLINE_MARGIN"); ok {
 		if n, err := strconv.Atoi(v); err == nil {
@@ -836,8 +769,6 @@ func parentPID(pid int) int {
 	return n
 }
 
-// --- entry point -----------------------------------------------------------
-
 func runStatusline(_ []string) {
 	raw, err := io.ReadAll(os.Stdin)
 	if err != nil {
@@ -861,19 +792,13 @@ func runStatusline(_ []string) {
 	margin := rightMargin(os.Getpid())
 
 	now := time.Now().Unix()
-	// CLAUDE_CLI_NOW is a test-only override: the rate-limit history fixtures
-	// sit their sample offsets exactly on the window/trend-lag boundaries, so
-	// any drift between the shell's `now` and this process's own clock read
-	// can flip which side of a boundary a sample falls on. Pinning "now" to
-	// the same value the fixture was rendered with removes that race.
+	// Pin the test clock so history samples stay on their intended boundaries.
 	if v := os.Getenv("CLAUDE_CLI_NOW"); v != "" {
 		if n, err := strconv.ParseInt(v, 10, 64); err == nil {
 			now = n
 		}
 	}
 
-	// --- model block -------------------------------------------------
-	// [brain] Model [1M] [· effort] [▸ custom agent].
 	// NOTE: the 1M fact comes from context_window_size, not from the
 	// display name — that one reads "Opus 5 (1M context)" today and is
 	// Anthropic's to rename.
@@ -911,7 +836,6 @@ func runStatusline(_ []string) {
 		modelSegSlim += gray + " ▸ " + fields.agent + reset
 	}
 
-	// --- context -------------------------------------------------------
 	ctxColor := green
 	if fields.usedPct >= ctxYellow {
 		ctxColor = yellow
@@ -925,7 +849,6 @@ func runStatusline(_ []string) {
 	}
 	ctxSeg += ctxColor + strconv.FormatInt(fields.usedPct, 10) + "%" + reset
 
-	// --- cache ----------------------------------------------------------
 	// only when it dipped, and only when there is something to divide
 	// (current_usage is empty at session start and right after /compact).
 	cacheSeg := ""
@@ -944,9 +867,6 @@ func runStatusline(_ []string) {
 		}
 	}
 
-	// What the other sessions are doing, not how many exist: running,
-	// waiting for an answer, waiting for permission. Read from
-	// ~/.claude/sessions/*.json.
 	sidPtr := &fields.sid
 	claudeBadge := sessionBadge(true, sidPtr)
 
@@ -957,7 +877,6 @@ func runStatusline(_ []string) {
 		styleSeg = gray + "⊙ " + fields.styleName + reset
 	}
 
-	// --- render ----------------------------------------------------------
 	var out string
 	switch {
 	case cols < 60:

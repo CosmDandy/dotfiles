@@ -1,13 +1,6 @@
 #!/usr/bin/env bash
-# PreCompact: take an objective snapshot BEFORE the conversation collapses into a summary.
-#
-# The hook does not know the session's conclusions and does not guess them — it records what
-# is most expensive to reconstruct and quietest to lose: the branch the work was on and
-# which paths were touched by then. The CLAUDE.md rule asking for findings to be written
-# down is advisory and does not always fire; this gives at least a factual anchor.
-#
-# NOTE: PROGRESS.md and PROGRESS.*.md are in the global gitignore, so creating the file
-# here cannot end up in a commit.
+# Before compaction, record observed repository state without inferring conclusions. The
+# dotfiles global ignore covers progress files.
 set -uo pipefail
 
 input="$(cat)"
@@ -17,10 +10,7 @@ sid="$(printf '%s' "$input" | jq -r '.session_id // empty')"
 transcript="$(printf '%s' "$input" | jq -r '.transcript_path // empty')"
 sid8="${sid:0:8}"
 
-# What the session has already looked at and already run, from the tail of the transcript.
-# After a compact the summary tends to drop exactly this, and the session re-reads the
-# same screenshots and re-runs the same checks. Bounded to the last records so a 50 MB
-# transcript does not stall the hook.
+# Bound transcript parsing to recent records so large sessions do not stall the hook.
 seen=""
 if [[ -n "$transcript" && -r "$transcript" ]]; then
   seen="$(tail -n 4000 "$transcript" 2>/dev/null | jq -r '
@@ -35,9 +25,8 @@ cd "$cwd" 2>/dev/null || exit 0
 root="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
 [[ -n "$root" ]] || exit 0
 
-# NOTE: the snapshot goes into THIS session's fragment rather than the shared PROGRESS.md —
-# otherwise it is separated from the notes of the same turn and parallel sessions overwrite
-# each other.
+# NOTE: Write to the session fragment when an ID is available; use the shared file only without
+# an ID.
 if [[ -n "$sid8" ]]; then
   f="$root/PROGRESS.${sid8}.md"
 else

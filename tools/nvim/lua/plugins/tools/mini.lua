@@ -1,21 +1,16 @@
--- A collection of small plugins: https://github.com/echasnovski/mini.nvim
 return {
   'echasnovski/mini.nvim',
   config = function()
-    -- NOTE: only the statusline is needed for the first screen. The editing modules
-    -- are set up on VeryLazy, right after it — together they were most of mini's
-    -- ~10ms on every start (measured), and nothing can use them before a keypress.
+    -- NOTE: Draw the statusline at startup; defer editing modules until `VeryLazy`.
     vim.api.nvim_create_autocmd('User', {
       pattern = 'VeryLazy',
       once = true,
       callback = function()
-        -- Around/inside textobjects. The mini.ai defaults already cover a (argument),
-        -- t (tag), q (quotes) and b (brackets).
         local ai = require 'mini.ai'
         ai.setup {
           n_lines = 500,
           custom_textobjects = {
-            -- f falls back to function_call in files without a treesitter parser
+            -- Fall back to plain function-call textobjects without a parser.
             f = {
               ai.gen_spec.treesitter { a = '@function.outer', i = '@function.inner' },
               ai.gen_spec.function_call(),
@@ -25,7 +20,6 @@ return {
               a = { '@conditional.outer', '@loop.outer', '@block.outer' },
               i = { '@conditional.inner', '@loop.inner', '@block.inner' },
             },
-            -- the whole buffer: vig / dig / yig
             g = function()
               local last = vim.fn.line '$'
               return {
@@ -33,13 +27,11 @@ return {
                 to = { line = last, col = math.max(vim.fn.getline(last):len(), 1) },
               }
             end,
-            -- a number: cin / din / vin
             n = { '%f[%d]%d+' },
           },
         }
 
-        -- NOTE: the gz prefix instead of the default s — s belongs to flash, and typing
-        -- s followed by a/d/r fired surround instead of a jump.
+        -- NOTE: Reserve `s` for Flash; put surround on `gz`.
         require('mini.surround').setup {
           mappings = {
             add = 'gza',
@@ -58,9 +50,9 @@ return {
           },
         }
 
-        -- Replaces nvim-autopairs; brackets after a completion are added by blink.cmp itself.
+        -- Blink adds brackets on completion; mini.pairs handles typed pairs.
         require('mini.pairs').setup()
-        -- pairs make no sense in the snacks picker input
+        -- Disable auto-pairs in picker input.
         vim.api.nvim_create_autocmd('FileType', {
           pattern = 'snacks_picker_input',
           group = vim.api.nvim_create_augroup('minipairs-disable', { clear = true }),
@@ -82,9 +74,8 @@ return {
         -- NOTE: this shadows the built-in ga (character code); :ascii and g8 still do that.
         require('mini.align').setup()
 
-        -- NOTE: cursor animation only. scroll is handled by snacks.scroll, and
-        -- open/close/resize fight with snacks' floating windows (picker, input, notifier)
-        -- and flicker every time one opens.
+        -- NOTE: Animate only the cursor: Snacks owns scrolling, and window animations make
+        -- Snacks floats flicker.
         local animate = require 'mini.animate'
         animate.setup {
           cursor = {
@@ -175,7 +166,6 @@ return {
       filename = filename:gsub('^oil://', '')
       filename = ' ' .. filename .. ' '
 
-      -- red when modified, same colour as the filetype when not
       local hl = vim.bo.modified and '%#ModifiedIndicator#' or '%#NormalNC#'
       return hl .. filename .. '%#Normal#'
     end
@@ -247,8 +237,7 @@ return {
       return table.concat(parts, ' ') .. '%#Normal# '
     end
 
-    -- NOTE: the version is fetched asynchronously and cached per venv — a synchronous
-    -- call would run on every statusline redraw.
+    -- Spawn Python once per venv without blocking the statusline redraw.
     local python_version_cache = {}
     local function get_python_env()
       local venv = vim.env.VIRTUAL_ENV
@@ -277,7 +266,7 @@ return {
       return '%#NormalNC#' .. venv_name .. ' (' .. version .. ')'
     end
 
-    -- search count without the cursor position, for Oil where l:c is meaningless
+    -- Show Oil's search count without a meaningless cursor position.
     local function get_search_matches_only()
       if vim.v.hlsearch == 0 then
         return ''
@@ -301,8 +290,6 @@ return {
     statusline.setup {
       content = {
         active = function()
-          -- Terminals (lazygit, claude-code, a plain shell) get an empty statusline: path,
-          -- filetype, diagnostics and cursor position are noise for an interactive TUI.
           if vim.bo.buftype == 'terminal' then
             return ''
           end
@@ -311,9 +298,8 @@ return {
           local mode_name = mode_names[mode] or mode
           local mode_highlight = mode_hl[mode] or 'MiniStatuslineMode'
 
-          -- With laststatus=3 the global statusline reflects the focused float, so an
-          -- open snacks picker/input would show its own filetype and diagnostics —
-          -- keep only the mode, name placeholder and cursor position.
+          -- With a global statusline, focused picker floats need a minimal line instead of
+          -- buffer diagnostics.
           if vim.bo.filetype:find '^snacks_' then
             local snacks_items = {
               '%#' .. mode_highlight .. '#' .. ' ' .. string.upper(mode_name) .. ' ',
@@ -324,7 +310,7 @@ return {
             return statusline.combine_groups(snacks_items)
           end
 
-          -- Oil gets a minimal line without diagnostics, filetype or cursor position
+          -- Use a minimal statusline for Oil directory buffers.
           if vim.bo.filetype == 'oil' then
             local oil_items = {
               '%#' .. mode_highlight .. '#' .. ' ' .. string.upper(mode_name) .. ' ',
@@ -344,15 +330,12 @@ return {
             '%=', -- centres everything after it
             get_macro_recording(),
             get_readonly(),
-            -- narrow windows drop the secondary parts; at normal width nothing changes
             statusline.is_truncated(120) and '' or get_python_env(),
             get_lsp_diagnostic(),
             statusline.is_truncated(120) and '' or get_filetype(),
             get_searchcount(),
           }
 
-          -- combine_groups rather than a manual concat: same output plus tidy handling of
-          -- empty sections
           return statusline.combine_groups(items)
         end,
 

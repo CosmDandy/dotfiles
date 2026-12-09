@@ -12,12 +12,6 @@ import (
 	"time"
 )
 
-// Each case runs the real subcommand: the test binary re-executes itself as
-// claude-cli (see TestMain), so os.Exit, stdout and the environment behave
-// exactly as they do under a hook. Expected outputs are the binary's own,
-// pinned so a change to what a user sees has to be deliberate: on a mismatch
-// the failure prints the new output as a Go literal to paste into the table.
-
 // now pins the statusline clock through CLAUDE_CLI_NOW. The history fixtures
 // sit exactly on the window and trend-lag boundaries, and the rendered reset
 // clock changes width with the hour, so the run's own clock would move both.

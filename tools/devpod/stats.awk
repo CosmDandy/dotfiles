@@ -1,15 +1,12 @@
 #!/usr/bin/awk -f
 
-# Summary of dp's own event log: how often each call happens, what it costs, and
-# how often it fails. Written for the question the log exists to answer — what
-# timeout is right here — so it reports p50 and p95 rather than an average: the
-# average of "40ms from cache" and "6s cold" describes neither.
+# Report p50 and p95 for timeout tuning; a mean hides the difference between cached and cold
+# calls.
 #
 # Input is the five-column TSV written by _dp_log: when, event, ms, status,
 # key=value pairs. Usage: awk -f stats.awk events.tsv [events.tsv.1]
 #
-# NOTE: sorts by hand. macOS ships the one-true-awk, which has no asort(), and
-# insertion sort over a few thousand rows is instant.
+# NOTE: Use portable sorting; system awk need not support `asort()`.
 
 function isort(a, n,    i, j, key) {
   for (i = 2; i <= n; i++) {
@@ -54,21 +51,16 @@ NF < 4 || $2 == "" { next }
     if (eq) f[substr(kv[i], 1, eq - 1)] = substr(kv[i], eq + 1)
   }
 
-  # NOTE: a probe, a snapshot or a connect check cannot take a minute — the ssh
-  # under them gives up within ~15s. One that did was measured across a sleep of
-  # the mac: started before the lid closed, finished after it opened. Those rows
-  # put 51 hours into "max" and 40 minutes into the p95 of the local docker, so
-  # they are counted and left out rather than averaged in.
+  # NOTE: Count probe, snapshot, and connect measurements over 60 seconds separately as likely
+  # sleep-spanning samples.
   if ((ev == "probe" || ev == "snapshot" || ev == "connect") && ms > 60000) {
     slept[ev]++
     next
   }
 
-  # A session the network took away and reconnect brought back is not a failed
-  # one. Counted as such, "failed" read 141 of 201 while nearly every one of
-  # them had come back on its own; a failure is an entry that never got in.
-  # Rows from before the reason was logged carry only rc=255; past 20s that was
-  # the same silent drop.
+  # Classify likely session drops separately from failures to enter. For legacy rows without a
+  # reason, use exit 255 after at least 20 seconds as a heuristic; count reconnect outcomes
+  # separately.
   if (ev == "session" && bad && ms >= 20000 && \
       (f["reason"] ~ /^(timeout|broken-pipe|proxy-closed|remote-closed|master-lost)$/ || \
        (f["reason"] == "" && f["rc"] == "255"))) {
@@ -154,8 +146,7 @@ END {
       dur(pct(wait, wait_n, 50)), dur(pct(wait, wait_n, 95))
     if (outcome["stopped"])     printf "%-22s %6d   container no longer running\n", "not resumed: stopped", outcome["stopped"]
     if (outcome["interrupted"]) printf "%-22s %6d   Ctrl-C while waiting\n", "not resumed: Ctrl-C", outcome["interrupted"]
-    # The last seven days that had any drop, newest last — enough to see a bad
-    # day, short enough to stay one line.
+    # Show the seven most recent days with drops, oldest first.
     nd = 0
     for (d in drop_day) days[++nd] = d
     isort(days, nd)
