@@ -275,8 +275,7 @@
         memoryGiB = 8;
       };
 
-      # Proxmox stand (VMID 9002 on pve-local-l-02). Raised with nixos-anywhere, see
-      # the README section "NixOS-стенд".
+      # Proxmox stand (VMID 9002 on pve-local-l-02), provisioned with nixos-anywhere.
       nixosConfigurations.nixos-stand = mkNixos {
         hostname = "nixos-stand";
         user = "cosmdandy";
