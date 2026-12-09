@@ -27,18 +27,6 @@ let
   }";
 in
 {
-  imports = [
-    ./files.nix
-    ./hooks.nix
-    ./pi.nix
-  ];
-
-  # NOTE: duplicated from default.nix, which the mac does not import — without
-  # it the HM manual is built on every darwin-rebuild.
-  manual.manpages.enable = false;
-
-  home.stateVersion = "26.05";
-
   home.file = {
     ".hushlogin".source = link "tools/zsh/.hushlogin";
     # See loginItemConfigs for AeroSpace and Leader Key. Leave known_hosts to SSH.

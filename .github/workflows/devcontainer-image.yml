@@ -6,16 +6,17 @@ on:
   push:
     branches: [main]
     paths:
-      # Keep in sync with platform/linux/image-inputs (checked by image-policy tests).
-      - 'platform/linux/Dockerfile'
-      - 'platform/linux/dotfiles-provision'
-      - 'platform/linux/image-inputs'
-      - 'platform/linux/image-key'
-      - 'platform/linux/tests/nvim-completion.lua'
-      - 'platform/nix/flake.nix'
-      - 'platform/nix/flake.lock'
-      - 'platform/nix/home/**/*.nix'
-      - '!platform/nix/home/darwin.nix'
+      # Keep in sync with container/image-inputs (checked by image-policy tests).
+      - 'container/Dockerfile'
+      - 'container/dotfiles-provision'
+      - 'container/image-inputs'
+      - 'container/image-key'
+      - 'container/tests/nvim-completion.lua'
+      - 'nix/flake.nix'
+      - 'nix/flake.lock'
+      - 'nix/packages.nix'
+      - 'nix/home/**/*.nix'
+      - '!nix/home/darwin.nix'
       - 'tools/claude/guard/*.go'
       - 'tools/claude/guard/go.*'
       - 'tools/claude/cli/*.go'
@@ -102,7 +103,7 @@ jobs:
         id: build-core
         with:
           context: .
-          file: platform/linux/Dockerfile
+          file: container/Dockerfile
           target: core
           build-args: |
             REVISION=${{ github.sha }}
@@ -112,7 +113,7 @@ jobs:
         id: build-devops
         with:
           context: .
-          file: platform/linux/Dockerfile
+          file: container/Dockerfile
           target: devops
           build-args: |
             REVISION=${{ github.sha }}
@@ -128,7 +129,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p /tmp/digests/core /tmp/digests/devops
-          platform/linux/image-key > /tmp/digests/env-key
+          container/image-key > /tmp/digests/env-key
           touch "/tmp/digests/core/${DIGEST_CORE#sha256:}"
           touch "/tmp/digests/devops/${DIGEST_DEVOPS#sha256:}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2

@@ -24,7 +24,9 @@ jobs:
       - name: Install tools
         run: sudo apt-get update && sudo apt-get install -y zsh shellcheck yamllint
       - name: Check prebuilt image compatibility and provisioning policy
-        run: python3 platform/linux/tests/image-policy.py
+        run: python3 container/tests/image-policy.py
+      - name: Check host selection and updates
+        run: python3 tools/update/upd.test.py
       - name: Claude resource installation and migration
         run: bash tools/claude/test-resources.sh
       - name: Syntax-check all shell scripts

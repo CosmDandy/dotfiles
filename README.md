@@ -14,10 +14,14 @@
 read -r 'key_path?Полный путь к SSH-ключу: '
 export GIT_SSH_COMMAND="ssh -o IdentitiesOnly=yes -i ${(q)key_path}"
 git clone git@github.com:CosmDandy/dotfiles.git ~/.dotfiles &&
-  cd ~/.dotfiles && ./install.sh
+  cd ~/.dotfiles && ./install.sh --host macbook-cosmdandy
 ```
 
+`--host` выбирает конфигурацию при первой установке. Для другого Mac сначала добавь в Git его собственный файл `nix/hosts/<имя>.nix`. После установки `upd` выбирает хост по `LocalHostName`; неизвестное имя останавливает обновление.
+
 ### Ubuntu
+
+Устанавливается пользовательское окружение через Home Manager, а не сама Ubuntu. Docker и DevPod не нужны.
 
 Войди как `cosmdandy`, `cluster` или `vscode`: для этих пользователей есть профили Home Manager. Нужен SSH-доступ к GitHub и приватному сабмодулю.
 

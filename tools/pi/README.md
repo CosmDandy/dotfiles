@@ -1,6 +1,6 @@
 # Pi в Linux- и macOS-конфигурации
 
-Pi отслеживает `stable` отдельным source-input в `platform/nix/flake.nix`;
+Pi отслеживает `stable` отдельным source-input в `nix/flake.nix`;
 точная ревизия закреплена в `flake.lock`. `upd` обновляет её до текущего стабильного
 релиза, а `upd install` использует существующий lock. Используется официальный
 `nix/package.nix`, а не глобальный npm install или обновляемый install.sh.
@@ -9,7 +9,7 @@ Pi отслеживает `stable` отдельным source-input в `platform/
 
 - `home/default.nix` импортирует `home/pi.nix`: оба Linux-профиля, `core` и `devops`.
 - Этот же Home Manager-модуль используется в NixOS-конфигурации.
-- macOS импортирует тот же `home/pi.nix` через `home/darwin.nix`; `pi` и
+- macOS импортирует тот же `home/pi.nix` в `mkDarwin`; `pi` и
   `pi-statusline` устанавливаются через `environment.systemPackages`.
 - Ссылки используют `~/dotfiles` на Linux и `~/.dotfiles` на macOS.
 - Установка, настройки и приватный сабмодуль Claude Code не изменяются.
@@ -126,7 +126,7 @@ MCP-авторизации, история, кеши и device ID не вход�
 применяется штатным `upd install` из той же ревизии dotfiles. После замены пакета
 нужно перезапустить процесс Pi (при необходимости `pi -c`); `/reload` не меняет
 запущенный бинарник. Сессии остаются на месте. Для пробы без активации на Mac,
-из каталога проекта: `nix run ~/.dotfiles/platform/nix#pi -- --continue`.
+из каталога проекта: `nix run ~/.dotfiles/nix#pi -- --continue`.
 Если пробная панель `/vim-session` ставилась вручную, убрать её ссылку из
 `~/.pi/agent/extensions/`, чтобы она не перехватывала `Esc`.
 
@@ -453,7 +453,7 @@ npm-зависимости закреплены lock-файлом и хешем 
 Проверка без запросов к модели из корня репозитория:
 
 ```sh
-PI_TEST_SUBAGENTS="$(nix build ./platform/nix#pi-subagents --no-link --print-out-paths)/lib/node_modules" \
+PI_TEST_SUBAGENTS="$(nix build ./nix#pi-subagents --no-link --print-out-paths)/lib/node_modules" \
   node tools/pi/tests/subagents.test.mjs
 ```
 
@@ -597,7 +597,7 @@ Home Manager подключает четыре навыка из `tools/pi/skill
 
 ## Проверки
 
-Из `platform/nix`:
+Из `nix`:
 
 ```sh
 nix flake check --no-build --all-systems --no-warn-dirty
@@ -609,7 +609,7 @@ Go-тесты из `tools/pi/statusline`: `go test ./...`, `go vet ./...`.
 UI-тест использует реальный загрузчик и редактор Pi, не делает запросов к модели:
 
 ```sh
-PI_TEST_MODULES="$(nix build ./platform/nix#pi --no-link --print-out-paths)/lib/pi/node_modules" \
+PI_TEST_MODULES="$(nix build ./nix#pi --no-link --print-out-paths)/lib/pi/node_modules" \
   node tools/pi/tests/frame.test.mjs
 ```
 

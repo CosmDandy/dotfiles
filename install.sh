@@ -6,7 +6,7 @@ set -e
 export DEBIAN_FRONTEND=noninteractive
 
 # Resolve the repository root and export it for every child script.
-export DOTFILES_ROOT="$(cd "$(dirname "$0")" && pwd)"
+export DOTFILES_ROOT="${0:A:h}"
 
 # Every run is recorded. A provisioning run is long, mostly unattended and
 # frequently watched through a pipe that shows nothing — and when it does fail,
@@ -43,10 +43,14 @@ ls -1t "$DOTFILES_LOG_DIR"/install-2*.log 2>/dev/null | tail -n +11 | xargs -r r
 # file". It only ever worked because the README tells you to cd first.
 if [[ "$OSTYPE" == "darwin"* ]]; then
   echo "🍎 Detected macOS"
-  "$DOTFILES_ROOT/platform/macos/install.sh"
+  "$DOTFILES_ROOT/bootstrap/macos.sh" "$@"
 elif [[ "$OSTYPE" == "linux-gnu"* ]]; then
   echo "🐧 Detected Linux"
-  "$DOTFILES_ROOT/platform/linux/install.sh"
+  if [[ -e /etc/devcontainer-prebuilt ]]; then
+    "$DOTFILES_ROOT/container/install.sh" "$@"
+  else
+    "$DOTFILES_ROOT/bootstrap/linux.sh" "$@"
+  fi
 else
   echo "❌ Unsupported OS: $OSTYPE"
   exit 1

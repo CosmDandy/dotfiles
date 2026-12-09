@@ -3,9 +3,8 @@
 set -e
 START_TIME=$(date +%s)
 
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-PLATFORM_DIR="$(dirname "$SCRIPT_DIR")"
-source "$PLATFORM_DIR/common.sh"
+source "${0:A:h}/common.sh"
+host=$("$DOTFILES_ROOT/bootstrap/macos-host.sh" "$@")
 
 # Bootstrap of a clean machine: headless-compatible and idempotent.
 
@@ -30,17 +29,19 @@ print_section "Initializing submodules"
 git -C "$DOTFILES_ROOT" submodule update --init --recursive -- private assets \
   || echo "warn: submodules не подтянулись (нет ssh-ключей?) — приватные симлинки будут битыми до повторного запуска"
 
-# NOTE: order matters — darwin-rebuild inside install-nix.sh runs brew bundle, so brew must
+# NOTE: order matters — darwin-rebuild inside macos-nix.sh runs brew bundle, so brew must
 # already exist by then or the activation aborts with exit 2. Everything user-level
 # (symlinks, devpod, orbstack, claude, MCP) is home-manager inside that same rebuild.
-"$DOTFILES_ROOT/platform/macos/install-brew.sh"
+"$DOTFILES_ROOT/bootstrap/macos-brew.sh"
 
 # Load brew into this shell before Home Manager links .zprofile.
 [[ -x /opt/homebrew/bin/brew ]] && eval "$(/opt/homebrew/bin/brew shellenv)"
 
-"$DOTFILES_ROOT/platform/macos/install-nix.sh"
+"$DOTFILES_ROOT/bootstrap/macos-nix.sh" --host "$host"
 
-"$DOTFILES_ROOT/platform/macos/install-extra.sh"
+if [[ $host == macbook-cosmdandy ]]; then
+  "$DOTFILES_ROOT/bootstrap/macos-extra.sh"
+fi
 
 END_TIME=$(date +%s)
 ELAPSED=$((END_TIME - START_TIME))

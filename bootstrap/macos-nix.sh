@@ -2,9 +2,9 @@
 
 set -e
 
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-PLATFORM_DIR="$(dirname "$SCRIPT_DIR")"
-source "$PLATFORM_DIR/common.sh"
+source "${0:A:h}/common.sh"
+host=$("$DOTFILES_ROOT/bootstrap/macos-host.sh" "$@")
+flake="$DOTFILES_ROOT/nix"
 
 # NOTE: rerunning the installer over a live nix fails, hence the guard; --no-confirm is
 # required or a headless run dies with "Unable to run interactively".
@@ -23,8 +23,8 @@ print_section "Applying nix-darwin configuration"
 if command -v darwin-rebuild &> /dev/null; then
     echo "darwin-rebuild установлен"
     # NOTE: sudo is required — "system activation must now be run as root".
-    sudo darwin-rebuild switch --flake "$DOTFILES_ROOT/platform/nix#macbook-cosmdandy"
+    sudo darwin-rebuild switch --flake "$flake#$host"
 else
     echo "darwin-rebuild не найден, используем nix run"
-    sudo nix --extra-experimental-features "nix-command flakes" run nix-darwin -- switch --flake "$DOTFILES_ROOT/platform/nix#macbook-cosmdandy"
+    sudo nix --extra-experimental-features "nix-command flakes" run --inputs-from "$flake" darwin -- switch --flake "$flake#$host"
 fi

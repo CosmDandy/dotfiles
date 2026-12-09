@@ -2,7 +2,7 @@
 set -uo pipefail
 
 # Login items can start before the encrypted /nix volume mounts.
-# Direct symlinks in platform/nix/home/darwin.nix avoid that dependency;
+# Direct symlinks in nix/home/darwin.nix avoid that dependency;
 # reloading AeroSpace after mount is a fallback for store-backed configs.
 #
 # Usage: ./wait-nix-reload.sh [--timeout N]

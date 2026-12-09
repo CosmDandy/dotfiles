@@ -4,8 +4,7 @@
 
 if [ -z "${DOTFILES_ROOT:-}" ]; then
   # NOTE: ${(%):-%x} is the zsh-native path of the sourced file — BASH_SOURCE is empty here.
-  PLATFORM_DIR="$(cd "$(dirname "${(%):-%x}")" && pwd)"
-  export DOTFILES_ROOT="$(dirname "$PLATFORM_DIR")"
+  export DOTFILES_ROOT="${${(%):-%x}:A:h:h}"
 fi
 
 # Restore Homebrew's PATH in each installer: nix-darwin's /etc/zshenv can reset the inherited PATH.

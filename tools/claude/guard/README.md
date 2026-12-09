@@ -43,7 +43,7 @@ cd tools/claude/guard
 go build -o claude-guard .
 ```
 
-Or via Nix: `nix build .#claude-guard` from `platform/nix/` (uses
+Or via Nix: `nix build .#claude-guard` from `nix/` (uses
 `buildGoModule`; `vendorHash` may need updating after a `go.sum` change —
 `nix build` reports the correct hash on a mismatch).
 

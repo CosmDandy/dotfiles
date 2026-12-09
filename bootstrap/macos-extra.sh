@@ -2,13 +2,11 @@
 
 set -e
 
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-PLATFORM_DIR="$(dirname "$SCRIPT_DIR")"
-source "$PLATFORM_DIR/common.sh"
+source "${0:A:h}/common.sh"
 
 # Run in a GUI session with a terminal: setup opens apps and waits for input.
 if [[ ! -t 0 ]]; then
-    print_section "Skipping interactive app setup (no tty) — запусти platform/macos/install-extra.sh вручную"
+    print_section "Skipping interactive app setup (no tty) — запусти bootstrap/macos-extra.sh вручную"
     exit 0
 fi
 

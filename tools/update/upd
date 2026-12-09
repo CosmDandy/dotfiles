@@ -90,12 +90,15 @@ No Git pull/reset or app cleanup is performed.'
   fi
   local _upd_system
   _upd_system=$(_upd_detect_system) || return
-  local flake="$UPD_ROOT/platform/nix" target profile arch
+  local flake="$UPD_ROOT/nix" target profile arch
   export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1
   case $_upd_system in
     darwin)
       export XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
-      target="$flake#macbook-cosmdandy"
+      local host
+      host=$(scutil --get LocalHostName) || return
+      host=$("$UPD_ROOT/bootstrap/macos-host.sh" --host "$host") || return
+      target="$flake#$host"
       ;;
     nixos) target="$flake#$(hostname -s)" ;;
     linux)

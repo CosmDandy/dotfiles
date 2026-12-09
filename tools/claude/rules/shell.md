@@ -55,11 +55,11 @@ paths:
 ## PATH in Non-Interactive Contexts
 
 - home-manager activation runs with a MINIMAL PATH — no `/usr/bin`, no `/opt/homebrew/bin`.
-  Scripts invoked from `platform/nix/home/hooks.nix` must have dependencies injected
+  Scripts invoked from `nix/home/hooks.nix` must have dependencies injected
   explicitly; they must never assume them.
 - nix-darwin's `/etc/zshenv` re-runs `set-environment` for every new zsh process and wipes an
   exported PATH, so a sub-script loses `/opt/homebrew/bin`. Re-establish it (as
-  `platform/common.sh` does) instead of relying on inheritance.
+  `bootstrap/common.sh` does) instead of relying on inheritance.
 - launchd agents and `sudo` also start stripped: absolute paths or an explicit export.
 
 ## Idempotent Installers

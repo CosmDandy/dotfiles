@@ -3,6 +3,7 @@
   lib,
   pkgs,
   modulesPath,
+  disko,
   user,
   hostname,
   ...
@@ -14,6 +15,7 @@ let
 in
 {
   imports = [
+    disko.nixosModules.disko
     # virtio drivers in the initrd, no fsck on the root, ttyS0 wired up
     (modulesPath + "/profiles/qemu-guest.nix")
     ./disk.nix
@@ -105,7 +107,7 @@ in
     };
   };
 
-  # Everything a user actually types comes from home.packages (platform/nix/home).
+  # Everything a user actually types comes from home.packages (nix/home).
   # Only what the system itself needs lives here.
   environment.systemPackages = with pkgs; [
     git # the clone unit below, and submodule updates by hand

@@ -2,14 +2,14 @@
 paths:
   - "**/*.nix"
   - "**/flake.lock"
-  - "**/platform/nix/**"
+  - "**/nix/**"
 ---
 
 # Nix / nix-darwin / home-manager
 
 ## Mandatory Checks
 
-- After any change: `cd platform/nix && nix flake check --no-build --all-systems
+- After any change: `cd nix && nix flake check --no-build --all-systems
   --no-warn-dirty`. Without `--all-systems` the Linux `homeConfigurations` are silently
   skipped on macOS and only the darwin one is evaluated.
 - `nix flake check` evaluates, it does not build. A package that vanished or broke in a fresh
@@ -23,16 +23,16 @@ paths:
 
 ## This Repo's Layout — get this wrong and the edit is a no-op
 
-- macOS imports `home/darwin.nix` → `files.nix` + `hooks.nix`. `home/default.nix`, and
-  therefore `home.packages`, is Linux/DevPod only (`core` / `devops` profiles).
-- A package for macOS goes into `environment.systemPackages` in `darwin-configuration.nix`.
+- macOS shares `home/files.nix`, `home/hooks.nix` and `home/pi.nix` with Linux. The MacBook
+  adds `home/darwin.nix` for desktop settings. `home/default.nix` selects Linux packages (`core` / `devops`).
+- A package for macOS goes into `environment.systemPackages` in `darwin.nix`.
   A tool needed on both goes in both places.
 - The update entry point is `tools/update/upd` on macOS, NixOS, and Linux: `upd` performs
   the full update; `upd install` applies local configuration without updating the lock or
   existing tools. `upd --help` describes these two modes.
 - `nix.enable = false` — the daemon belongs to Determinate. `nix.gc`, `nix.settings`,
   `nix.linux-builder` and the rest of `nix.*` DO NOT EXIST here. Nix settings live in
-  `/etc/nix/nix.custom.conf`. upd does not prune generations or run garbage collection.
+  `/etc/nix/nix.custom.conf`. On macOS `upd` retains the active generation and three predecessors.
 - On macOS home-manager is a nix-darwin module, so `home-manager switch` is wrong —
   `darwin-rebuild switch` is the only entry point.
 
@@ -80,7 +80,7 @@ paths:
 ## Validation Commands
 
 ```bash
-cd platform/nix
+cd nix
 nix flake check --no-build --all-systems --no-warn-dirty   # evaluate every configuration
 nix-instantiate --parse home/hooks.nix >/dev/null          # syntax only, instant
 nix run nixpkgs#statix -- check -o errfmt .                # anti-patterns

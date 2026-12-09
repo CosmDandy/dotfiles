@@ -3,8 +3,8 @@ name: nix-check
 on:
   push:
     paths:
-      - 'platform/nix/**'
-      # The flake builds Go tools from outside platform/nix.
+      - 'nix/**'
+      # The flake builds Go tools from outside nix.
       - 'tools/claude/guard/**'
       - 'tools/claude/cli/**'
       - 'tools/pi/**'
@@ -34,10 +34,10 @@ jobs:
           persist-credentials: false
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa  # v23
       # Run .# from the flake directory so Nix uses the whole Git tree. A path:
-      # flake rooted at platform/nix would block pure eval from reading
-      # ../../automation.
+      # flake rooted at nix would block pure eval from reading
+      # ../automation.
       - name: Eval darwin configuration
-        working-directory: platform/nix
+        working-directory: nix
         run: |
           nix eval --raw \
             '.#darwinConfigurations.macbook-cosmdandy.config.system.build.toplevel.drvPath'
@@ -45,7 +45,7 @@ jobs:
       # Evaluate outputs for all systems, including ones the build matrix does
       # not cover. Leave compilation to the matrix job.
       - name: Flake check (all systems)
-        working-directory: platform/nix
+        working-directory: nix
         run: nix flake check --no-build --all-systems
 
   build-linux:
@@ -67,15 +67,15 @@ jobs:
           persist-credentials: false
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa  # v23
       # Use the Git tree as in eval-darwin: the Go package sources are outside
-      # platform/nix.
+      # nix.
       - name: Build ${{ matrix.config }}
-        working-directory: platform/nix
+        working-directory: nix
         run: |
           nix build --no-link --print-out-paths \
             ".#homeConfigurations.\"${{ matrix.config }}-x86_64-linux\".activationPackage"
       - name: Check Pi UI integration
         if: matrix.config == 'vscode-core'
-        working-directory: platform/nix
+        working-directory: nix
         run: |
           pi_store=$(nix build .#pi --no-link --print-out-paths)
           statusline_store=$(nix build .#pi-statusline \
@@ -86,44 +86,44 @@ jobs:
           subagents_store=$(nix build .#pi-subagents --no-link --print-out-paths)
           PI_TEST_SUBAGENTS="$subagents_store/lib/node_modules" PI_TEST_MODULES="$pi_store/lib/pi/node_modules" \
             nix shell --inputs-from . nixpkgs#nodejs_24 --command \
-            node ../../tools/pi/tests/frame.test.mjs
+            node ../tools/pi/tests/frame.test.mjs
           PI_TEST_SUBAGENTS="$subagents_store/lib/node_modules" PI_TEST_BIN="$pi_store/bin/pi" \
             nix shell --inputs-from . nixpkgs#nodejs_22 --command \
-            node ../../tools/pi/tests/advertisement.test.mjs
+            node ../tools/pi/tests/advertisement.test.mjs
           PI_TEST_SUBAGENTS="$subagents_store/lib/node_modules" PI_TEST_MODULES="$pi_store/lib/pi/node_modules" \
             nix shell --inputs-from . nixpkgs#nodejs_24 --command \
-            node --test ../../tools/pi/tests/fleet-roster.test.mjs
+            node --test ../tools/pi/tests/fleet-roster.test.mjs
           PI_TEST_SUBAGENTS="$subagents_store/lib/node_modules" PI_TEST_BIN="$pi_store/bin/pi" \
             PI_TEST_MODULES="$pi_store/lib/pi/node_modules" \
             nix shell --inputs-from . nixpkgs#nodejs_24 nixpkgs#tmux --command \
-            node --test ../../tools/pi/tests/{foreman-workers,foreman-progress}.test.mjs
+            node --test ../tools/pi/tests/{foreman-workers,foreman-progress}.test.mjs
           PI_TEST_SUBAGENTS="$subagents_store/lib/node_modules" \
             nix shell --inputs-from . nixpkgs#nodejs_22 --command \
-            node ../../tools/pi/tests/mutation-fingerprints.test.mjs
+            node ../tools/pi/tests/mutation-fingerprints.test.mjs
           PI_TEST_MODULES="$pi_store/lib/pi/node_modules" \
             nix shell --inputs-from . nixpkgs#nodejs_22 --command \
-            node ../../tools/pi/tests/bash-tail.test.mjs
+            node ../tools/pi/tests/bash-tail.test.mjs
           PI_TEST_BIN="$pi_store/bin/pi" \
             nix shell --inputs-from . nixpkgs#nodejs_22 --command node --test \
-            ../../tools/pi/tests/{session-analysis,session-retention,shell-outcome}.test.mjs
+            ../tools/pi/tests/{session-analysis,session-retention,shell-outcome}.test.mjs
           PI_TEST_BIN="$pi_store/bin/pi" \
             nix shell --inputs-from . nixpkgs#nodejs_24 nixpkgs#tmux --command \
-            node --test ../../tools/pi/tests/{vim-transcript,which-key}.test.mjs
+            node --test ../tools/pi/tests/{vim-transcript,which-key}.test.mjs
           PI_TEST_SUBAGENTS="$subagents_store/lib/node_modules" PI_TEST_BIN="$pi_store/bin/pi" \
             PI_TEST_MODULES="$pi_store/lib/pi/node_modules" \
             nix shell --inputs-from . nixpkgs#nodejs_22 --command node --test \
-            ../../tools/pi/tests/{codex-ws-only,compaction,compaction-threshold,hidden-cards,mcp-exact}.test.mjs
+            ../tools/pi/tests/{codex-ws-only,compaction,compaction-threshold,hidden-cards,mcp-exact}.test.mjs
           REPO="$GITHUB_WORKSPACE" PI_EXPECT_VIEW_CACHE=1 PI_TEST_MODULES="$pi_store/lib/pi/node_modules" \
             nix shell --inputs-from . nixpkgs#nodejs_22 --command \
-            node ../../tools/pi/bench/vim-transcript.mjs 100
+            node ../tools/pi/bench/vim-transcript.mjs 100
           for version in 22 24; do
             TERM=xterm-256color COLORTERM=truecolor PI_TEST_MODULES="$pi_store/lib/pi/node_modules" \
               nix shell --inputs-from . "nixpkgs#nodejs_$version" --command \
-              node ../../tools/pi/tests/compact-tools.test.mjs
+              node ../tools/pi/tests/compact-tools.test.mjs
           done
           PI_TEST_MODULES="$pi_store/lib/pi/node_modules" \
             nix shell --inputs-from . nixpkgs#nodejs_24 --command \
-            node ../../tools/pi/tests/session-auto-title.test.mjs
+            node ../tools/pi/tests/session-auto-title.test.mjs
           PI_TEST_MODULES="$pi_store/lib/pi/node_modules" \
             nix shell --inputs-from . nixpkgs#nodejs_24 --command \
-            node --test ../../tools/pi/tests/codex-web-search.test.mjs
+            node --test ../tools/pi/tests/codex-web-search.test.mjs

@@ -2,20 +2,15 @@
   config,
   lib,
   pkgs,
-  user,
-  hostname,
-  cpuCores,
-  memoryGiB,
-  claudeTools,
-  piTools,
-  atuinPackage,
   ...
 }:
-
 let
+  user = config.system.primaryUser;
+  cpuCores = 8;
+  memoryGiB = 8;
   giB = n: toString (n * 1024 * 1024 * 1024);
 
-  # NOTE: parallelism is computed from the hardware declared in flake.nix, never
+  # NOTE: parallelism is computed from the hardware declared for this host, never
   # left at the default — `max-jobs = auto` with `cores = 0` put 8 cores into
   # swap (2026-08-09).
   nixMaxJobs = lib.max 1 (lib.min (cpuCores / 2) ((memoryGiB - 2) / 3));
@@ -77,22 +72,13 @@ let
   ];
 in
 {
-  # Determinate manages the Nix daemon; set its options in nix.custom.conf below.
-  nix.enable = false;
-
+  nixpkgs.hostPlatform = "aarch64-darwin";
+  system.primaryUser = "cosmdandy";
+  home-manager.users.${user}.imports = [ ../home/darwin.nix ];
+  environment.systemPackages = [ claudeIsolationScript ];
   # Homebrew
   homebrew = {
     enable = true;
-    onActivation = {
-      # autoUpdate/upgrade off: otherwise one commit gives different results on
-      # different days and `--rollback` cannot roll casks back. Updates go
-      # through upd. Remove undeclared casks without running their zap steps.
-      autoUpdate = false;
-      cleanup = "uninstall";
-      upgrade = false;
-      # Use the same writable trust store as the login shell.
-      extraEnv.XDG_CONFIG_HOME = "${config.users.users.${user}.home}/.config";
-    };
     # Bundle trusts fully qualified casks (Ardia and AeroSpace), not their entire taps.
     casks = [
       # with password
@@ -131,7 +117,7 @@ in
       # Window manager
       "nikitabobko/tap/aerospace"
       "spokenly"
-      # Keep Logi Options+ in platform/macos/install-extra.sh: its installer can hang outside a GUI session.
+      # Keep Logi Options+ in bootstrap/macos-extra.sh: its installer can hang outside a GUI session.
       "tailscale-app"
       "amneziavpn"
       # "transmission"
@@ -195,76 +181,6 @@ in
   # Unattended agents must survive a kernel panic. restartAfterPowerFailure is
   # unsupported on Apple Silicon laptops.
   power.restartAfterFreeze = true;
-
-  environment.systemPackages = with pkgs; [
-    nodejs_24 # explicit major: hooks.nix pins the same one
-    # Keep Python for Mason tools and Go for jsonnet-language-server.
-    # The rest of the Go development toolchain lives in the Linux devops profile.
-    python3
-    go
-    # Go hooks from this flake; tools/claude/cli/wrapper.sh finds claude-cli on
-    # PATH through this (see home/default.nix for the Linux side).
-    claudeTools.guard
-    claudeTools.cli
-    piTools.agent
-    piTools.statusline
-    uv
-    luarocks # for mason (luacheck); brings its own lua
-    eza
-    fd
-    ripgrep
-    fzf # interactive pickers: dpkey, kubectx/kubens
-    claudeIsolationScript # `claude-isolation off|on|status` from the shell
-    ipmitool # BMC access: power, SOL console, sensors
-    arp-scan # answers even from hosts with every port closed; needs root and own L2 segment
-    unzip
-    curl
-    jq
-    starship
-    neovim
-    tree-sitter # CLI used by nvim-treesitter (main) to compile parsers
-    tmux
-    # macOS's tmux-256color entry lacks shifted-key capabilities. Install the complete entry
-    # without building every terminfo package.
-    tmux.terminfo
-    # The shared tmux config enables prefix+f only if tmux-thumbs is installed.
-    tmuxPlugins.tmux-thumbs
-    atuinPackage
-    btop
-    git
-    gh
-    glab
-    lazygit
-    delta # diff renderer for lazygit
-    lazydocker
-    lima # declarative Linux VMs (PXE bench)
-    gdu
-    gitleaks
-    # restic # automation/backup/backup.sh (disabled, see the backup block above)
-    direnv
-    nix-direnv
-    rbw
-    pinentry_mac
-    sops
-    age
-    # The Claude lint hook checks the shell PATH, not Mason's bin directory, and skips missing tools.
-    yamllint
-    shellcheck
-    ansible-lint
-    nil # LSP for this very file
-    nixfmt # official formatter (RFC 166), called by rules and CI
-    statix # anti-patterns
-    deadnix # unused args and let-bindings
-    yt-dlp
-    ffmpeg
-    syntax-highlight
-  ];
-
-  system = {
-    stateVersion = 6;
-    primaryUser = user;
-  };
-
   # Launchd agents, applied by darwin-rebuild switch. nix-darwin labels them
   # org.nixos.*.
   launchd.user.agents = {
@@ -439,33 +355,17 @@ in
     nerd-fonts.jetbrains-mono
     nerd-fonts.fira-code
   ];
-
-  programs = {
-    zsh = {
-      enable = true;
-      enableCompletion = true;
-    };
-  };
-
   # Reattach tmux sessions to Aqua so sudo can display its Touch ID prompt.
   security.pam.services.sudo_local = {
     touchIdAuth = true;
     reattach = true;
   };
-
-  documentation = {
-    enable = false;
-    doc.enable = false;
-    info.enable = false;
-    man.enable = true;
-  };
-
   environment = {
     # NOTE: nix daemon settings go here, not into `nix.settings` — that option
     # does not exist with nix.enable = false. Determinate rewrites
     # /etc/nix/nix.conf but includes this file and never touches it.
     etc."nix/nix.custom.conf".text = ''
-      # From cpuCores/memoryGiB in flake.nix: ${toString nixMaxJobs} jobs × ${toString nixBuildCores} cores.
+      # From declared host resources: ${toString nixMaxJobs} jobs × ${toString nixBuildCores} cores.
       max-jobs = ${toString nixMaxJobs}
       cores = ${toString nixBuildCores}
 
@@ -481,36 +381,7 @@ in
       max-free = ${giB 3}
     '';
 
-    variables = {
-      # CLI links follow the same default browser as other macOS apps.
-      BROWSER = "/usr/bin/open";
-      LANG = "en_US.UTF-8";
-      LC_ALL = "en_US.UTF-8";
-      HOMEBREW_NO_ANALYTICS = "1";
-      HOMEBREW_NO_ENV_HINTS = "1";
-    };
   };
-
-  users.users.${config.system.primaryUser} = {
-    name = config.system.primaryUser;
-    home = "/Users/${config.system.primaryUser}";
-    shell = pkgs.zsh;
-  };
-
-  networking = {
-    hostName = hostname;
-    localHostName = hostname;
-
-    # Limit exposure on untrusted networks without blocking AirDrop, Handoff or LAN access to dev servers.
-    applicationFirewall = {
-      enable = true;
-      blockAllIncoming = false;
-      allowSigned = true; # Apple system services
-      allowSignedApp = true; # signed third-party (ghostty, orbstack)
-      enableStealthMode = true; # invisible to a scanner: no ping, no closed-port probes
-    };
-  };
-
   system.defaults = {
     # The render service reads the user plist, not the app's sandbox container.
     CustomUserPreferences."~${config.system.primaryUser}/Library/Preferences/org.sbarex.SourceCodeSyntaxHighlight" =

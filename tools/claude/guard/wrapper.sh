@@ -3,7 +3,7 @@
 #
 # Lookup order: a binary next to this script (a local `go build -o claude-guard .`),
 # then the profile (home.packages on Linux, systemPackages on the mac — both from
-# packages.<system>.claude-guard in platform/nix/flake.nix).
+# packages.<system>.claude-guard in nix/flake.nix).
 #
 # NOTE: fails CLOSED, unlike tools/claude/cli/wrapper.sh. A statusline that goes
 # blank costs nothing; a guard that goes missing lets every command through — and a

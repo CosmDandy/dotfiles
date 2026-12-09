@@ -2,9 +2,7 @@
 
 set -e
 
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-PLATFORM_DIR="$(dirname "$SCRIPT_DIR")"
-source "$PLATFORM_DIR/common.sh"
+source "${0:A:h}/common.sh"
 
 if ! command -v brew &> /dev/null; then
   print_section "Installing Homebrew"

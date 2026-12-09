@@ -14,16 +14,19 @@ if [[ ! -d "$CLONE/.git" ]]; then
   exit 1
 fi
 
-# A failed fetch leaves the local checkout in place; --prebuilt still checks compatibility.
+# A failed fetch leaves the local checkout in place; the installer still checks compatibility.
 if git -C "$CLONE" fetch --quiet origin main 2>/dev/null; then
   git -C "$CLONE" reset --quiet --hard FETCH_HEAD
 else
   echo "dotfiles-provision: origin недоступен — разворачиваем запечённое состояние"
 fi
 
-# Older installers ignore unknown arguments and would build on a cache miss.
-if [[ ! -x "$CLONE/platform/linux/image-key" ]]; then
-  echo "Checkout predates prebuilt-only provisioning; refusing automatic installation." >&2
-  exit 1
+if [[ -x "$CLONE/container/install.sh" ]]; then
+  exec "$CLONE/container/install.sh" "$@"
 fi
-exec "$CLONE/platform/linux/install.sh" --prebuilt "$@"
+# Older installers ignore unknown arguments and would build on a cache miss.
+if [[ -x "$CLONE/platform/linux/image-key" ]]; then
+  exec "$CLONE/platform/linux/install.sh" --prebuilt "$@"
+fi
+echo "Checkout predates prebuilt-only provisioning; refusing automatic installation." >&2
+exit 1

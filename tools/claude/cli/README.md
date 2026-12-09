@@ -58,7 +58,7 @@ cd tools/claude/cli
 go build -o claude-cli .
 ```
 
-Or via Nix: `nix build .#claude-cli` from `platform/nix/` (`buildGoModule`;
+Or via Nix: `nix build .#claude-cli` from `nix/` (`buildGoModule`;
 stdlib only, so `vendorHash = null` rather than a real hash — there is no
 vendor directory to hash). The package's output binary is renamed from
 `cli` (buildGoModule names it after the module directory) to `claude-cli`
@@ -154,10 +154,10 @@ same JSON.
 
 ## Where the binary comes from
 
-`packages.<system>.claude-cli` in `platform/nix/flake.nix` is in the profile
-on every machine: `home.packages` (`platform/nix/home/default.nix`) on Linux
+`packages.<system>.claude-cli` in `nix/flake.nix` is in the profile
+on every machine: `home.packages` (`nix/home/default.nix`) on Linux
 and the devcontainer, `environment.systemPackages`
-(`platform/nix/darwin-configuration.nix`) on the mac — handed in as the
+(`nix/darwin.nix`) on the mac — handed in as the
 `claudeTools` special arg. `wrapper.sh` looks next to itself first (a local
 `go build -o claude-cli .`), then on PATH, and exits 0 silently when neither
 exists, so a statusline never shows an error — check with

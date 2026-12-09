@@ -37,7 +37,7 @@ die() {
   exit 1
 }
 
-command -v restic >/dev/null || die "restic не найден в PATH (добавлен в platform/nix, примени darwin-rebuild switch)"
+command -v restic >/dev/null || die "restic не найден в PATH (добавлен в nix, примени darwin-rebuild switch)"
 
 [ -f "$MANIFEST_FILE" ] || die "не найден манифест $MANIFEST_FILE"
 # shellcheck source=manifest.conf

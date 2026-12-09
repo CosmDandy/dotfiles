@@ -106,7 +106,7 @@ if [ -n "$staged_nix" ]; then
     nixfmt --check $staged_nix || {
       echo "pre-commit: nix не отформатирован — коммит остановлен." >&2
       echo "  починить: nixfmt ${staged_nix//$'\n'/ } && git add -u" >&2
-      echo "  или из корня platform/nix: nix fmt" >&2
+      echo "  или из корня nix: nix fmt" >&2
       exit 1
     }
   else

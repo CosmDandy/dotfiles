@@ -5,7 +5,7 @@
   # The Go hooks (tools/claude/guard, tools/claude/cli), built from this flake's
   # own packages and handed in by mkHome. tools/claude/cli/wrapper.sh finds
   # claude-cli on PATH through this; the mac gets the same pair via
-  # systemPackages in darwin-configuration.nix.
+  # systemPackages in darwin.nix.
   claudeTools,
   ...
 }:

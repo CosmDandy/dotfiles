@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import tempfile
@@ -22,6 +23,8 @@ if name == 'uname':
     print(os.environ['MOCK_OS'] if args in [[], ['-s']] else os.environ.get('MOCK_ARCH', 'x86_64'))
 elif name == 'whoami':
     print('tester')
+elif name == 'scutil' and args == ['--get', 'LocalHostName']:
+    print(os.environ.get('MOCK_LOCAL_HOST', 'macbook-cosmdandy'))
 elif name == 'hostname':
     print('nixos-stand')
 elif name == 'brew' and args[:1] == ['outdated']:
@@ -45,7 +48,7 @@ class UpdateTest(unittest.TestCase):
         self.bin.mkdir()
         for name in ['sudo', 'nix', 'nix-env', 'darwin-rebuild', 'nixos-rebuild', 'home-manager',
                      'brew', 'mas', 'softwareupdate', 'claude', 'npm', 'uv', 'launchctl',
-                     'nvim', 'determinate-nixd', 'apt-get', 'uname', 'whoami', 'hostname', 'zinit']:
+                     'nvim', 'determinate-nixd', 'apt-get', 'uname', 'whoami', 'hostname', 'scutil', 'zinit']:
             p = self.bin / name
             p.write_text(MOCK)
             p.chmod(0o755)
@@ -79,13 +82,56 @@ class UpdateTest(unittest.TestCase):
                 self.log.unlink(missing_ok=True)
                 result, calls = self.run_upd('install', system=system)
                 self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
-                operations = [c for c in calls if c[0] not in ['uname', 'whoami', 'hostname', 'sudo']]
+                operations = [c for c in calls if c[0] not in ['uname', 'whoami', 'hostname', 'scutil', 'sudo']]
                 expected = ['nix', rebuild]
                 if system == 'darwin':
                     expected += ['nix-env', 'nix-env']
                 self.assertEqual([c[0] for c in operations], expected)
                 self.assertIn('--no-update-lock-file', operations[0])
                 self.assertIn('--no-update-lock-file', operations[1])
+
+    def test_unknown_mac_stops_before_upgrades_or_activation(self):
+        for name in ['unregistered-mini', 'MACBOOK-COSMDANDY']:
+            with self.subTest(name=name):
+                self.log.unlink(missing_ok=True)
+                self.env['MOCK_LOCAL_HOST'] = name
+                result, calls = self.run_upd()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('Unknown Mac host', result.stderr)
+                self.assertEqual(calls, [['uname', '-s'], ['scutil', '--get', 'LocalHostName']])
+
+    def test_bootstrap_mac_host_requires_an_explicit_tracked_name(self):
+        selector = ROOT / 'bootstrap/macos-host.sh'
+        self.env['MOCK_LOCAL_HOST'] = 'macbook-cosmdandy'
+        for args, expected in [(['--host', 'macbook-cosmdandy'], 0), ([], 2),
+                               (['--host', 'MACBOOK-COSMDANDY'], 1),
+                               (['--host', '../darwin'], 1), (['--host', 'nixos-stand'], 1), (['--host'], 2)]:
+            with self.subTest(args=args):
+                result = subprocess.run([selector, *args], env=self.env, capture_output=True, text=True)
+                self.assertEqual(result.returncode, expected, result.stderr)
+                if expected == 0:
+                    self.assertEqual(result.stdout.strip(), 'macbook-cosmdandy')
+
+    def test_new_mac_must_be_a_tracked_regular_module(self):
+        repo = self.home / 'fixture'
+        hosts = repo / 'nix/hosts'
+        hosts.mkdir(parents=True)
+        (repo / 'bootstrap').mkdir()
+        helper = repo / 'bootstrap/macos-host.sh'
+        shutil.copy2(ROOT / 'bootstrap/macos-host.sh', helper)
+        subprocess.run(['git', 'init', '-q', repo], check=True, env=self.env)
+        module = hosts / 'second-mac.nix'
+        module.write_text('{}')
+        def select():
+            return subprocess.run([helper, '--host', 'second-mac'], env=self.env, capture_output=True, text=True)
+        self.assertNotEqual(select().returncode, 0)
+        subprocess.run(['git', '-C', repo, 'add', '--', 'nix/hosts/second-mac.nix'], check=True, env=self.env)
+        selected = select()
+        self.assertEqual(selected.returncode, 0, selected.stderr)
+        self.assertEqual(selected.stdout.strip(), 'second-mac')
+        module.rename(hosts / 'other.nix')
+        module.symlink_to('other.nix')
+        self.assertNotEqual(select().returncode, 0)
 
     def test_removed_modes_are_rejected_before_any_commands(self):
         for system in ['darwin', 'linux', 'nixos']:
@@ -99,7 +145,7 @@ class UpdateTest(unittest.TestCase):
     def test_default_runs_the_full_update(self):
         result, default = self.run_upd()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn('upd — darwin —', result.stdout)
+        self.assertIn(f'upd — darwin — {ROOT}/nix#macbook-cosmdandy', result.stdout)
         self.assertIn(['brew', 'upgrade', '--formula'], default)
         self.assertIn(['brew', 'upgrade', '--cask', '--greedy', 'ghostty'], default)
         self.assertIn(['claude', 'update'], default)
@@ -160,7 +206,7 @@ class UpdateTest(unittest.TestCase):
         self.assertEqual(calls, [['uname', '-s']])
 
     def test_home_manager_activation_is_install_only(self):
-        hooks = (ROOT / 'platform/nix/home/hooks.nix').read_text()
+        hooks = (ROOT / 'nix/home/hooks.nix').read_text()
         self.assertIn('+Lazy! install', hooks)
         self.assertNotIn('+Lazy! sync', hooks)
         self.assertNotIn('nvim-treesitter").update()', hooks)
@@ -168,7 +214,7 @@ class UpdateTest(unittest.TestCase):
         self.assertNotIn('submodule update', hooks)
 
     def test_homebrew_activation_uninstalls_without_zap(self):
-        darwin = (ROOT / 'platform/nix/darwin-configuration.nix').read_text()
+        darwin = (ROOT / 'nix/darwin.nix').read_text()
         self.assertIn('cleanup = "uninstall";', darwin)
 
     def test_mason_log_failure_is_not_reported_as_success(self):
