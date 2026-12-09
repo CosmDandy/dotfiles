@@ -11,6 +11,7 @@ on:
       - 'platform/linux/dotfiles-provision'
       - 'platform/linux/image-inputs'
       - 'platform/linux/image-key'
+      - 'platform/linux/tests/nvim-completion.lua'
       - 'platform/nix/flake.nix'
       - 'platform/nix/flake.lock'
       - 'platform/nix/home/**/*.nix'

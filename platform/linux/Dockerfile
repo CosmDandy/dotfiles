@@ -164,6 +164,7 @@ RUN cd "$HOME/dotfiles" \
   && bash tools/claude/install-resources.sh --verify \
   && test "$(platform/linux/image-key)" = "$(cat "$HOME/.dotfiles-generation")" \
   && test "$(cat "$HOME/.dotfiles-profile")" = core \
+  && nvim -l platform/linux/tests/nvim-completion.lua \
   && install -d -m 0700 "$HOME/.pi/agent/sessions" \
   && test -r "$HOME/.pi/agent/AGENTS.md" && "$HOME/.local/bin/pi" --version
 
@@ -177,5 +178,6 @@ RUN cd "$HOME/dotfiles" \
   && bash tools/claude/install-resources.sh --verify \
   && test "$(platform/linux/image-key)" = "$(cat "$HOME/.dotfiles-generation")" \
   && test "$(cat "$HOME/.dotfiles-profile")" = devops \
+  && nvim -l platform/linux/tests/nvim-completion.lua \
   && install -d -m 0700 "$HOME/.pi/agent/sessions" \
   && test -r "$HOME/.pi/agent/AGENTS.md" && "$HOME/.local/bin/pi" --version

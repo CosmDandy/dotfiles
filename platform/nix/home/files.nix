@@ -34,6 +34,8 @@ in
 
   };
 
+  xdg.dataFile."nvim/nix-plugins/blink.cmp".source = pkgs.vimPlugins.blink-cmp;
+
   xdg.configFile = {
     # Link the private identities directory so new work identities need no public config changes.
     # Keep it separate from ~/.config/git, which Git uses for its own ignore and global config files.

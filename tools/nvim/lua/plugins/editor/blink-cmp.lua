@@ -1,10 +1,10 @@
--- blink.cmp — completion, replacing the nvim-cmp + cmp-* stack.
--- https://github.com/saghen/blink.cmp
--- The prebuilt binary is downloaded automatically; no Rust toolchain needed.
+-- Home Manager ships the plugin and its matching native library together.
+local packaged = vim.uv.fs_realpath(vim.fn.stdpath 'data' .. '/nix-plugins/blink.cmp')
 return {
   'saghen/blink.cmp',
-  event = 'InsertEnter',
-  version = '*',
+  dir = packaged,
+  lazy = false,
+  version = '1.*',
   -- Blink reads friendly-snippets from the runtime path; no separate snippet engine is needed.
   dependencies = {
     'rafamadriz/friendly-snippets',
@@ -28,6 +28,7 @@ return {
     sources = {
       default = { 'lsp', 'path', 'snippets', 'lazydev', 'buffer' },
       providers = {
+        lsp = { fallbacks = {} },
         lazydev = {
           name = 'LazyDev',
           module = 'lazydev.integrations.blink',
@@ -41,6 +42,7 @@ return {
         },
         -- Resolve paths from the project root for monorepos.
         path = {
+          fallbacks = {},
           opts = {
             get_cwd = function(_)
               return vim.fn.getcwd()
@@ -92,7 +94,9 @@ return {
     },
 
     fuzzy = {
-      implementation = 'rust',
+      -- An older generation can use its existing Lazy checkout until the next switch.
+      implementation = packaged and 'rust' or 'lua',
+      prebuilt_binaries = { download = false },
       sorts = { 'exact', 'score', 'sort_text' },
     },
   },
