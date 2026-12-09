@@ -105,14 +105,14 @@ jobs:
             node ../../tools/pi/tests/bash-tail.test.mjs
           PI_TEST_BIN="$pi_store/bin/pi" \
             nix shell --inputs-from . nixpkgs#nodejs_22 --command node --test \
-            ../../tools/pi/tests/{session-analysis,shell-outcome}.test.mjs
+            ../../tools/pi/tests/{session-analysis,session-retention,shell-outcome}.test.mjs
           PI_TEST_BIN="$pi_store/bin/pi" \
             nix shell --inputs-from . nixpkgs#nodejs_24 nixpkgs#tmux --command \
             node --test ../../tools/pi/tests/{vim-transcript,which-key}.test.mjs
           PI_TEST_SUBAGENTS="$subagents_store/lib/node_modules" PI_TEST_BIN="$pi_store/bin/pi" \
             PI_TEST_MODULES="$pi_store/lib/pi/node_modules" \
             nix shell --inputs-from . nixpkgs#nodejs_22 --command node --test \
-            ../../tools/pi/tests/{codex-ws-only,compaction-threshold,hidden-cards,mcp-exact}.test.mjs
+            ../../tools/pi/tests/{codex-ws-only,compaction,compaction-threshold,hidden-cards,mcp-exact}.test.mjs
           REPO="$GITHUB_WORKSPACE" PI_EXPECT_VIEW_CACHE=1 PI_TEST_MODULES="$pi_store/lib/pi/node_modules" \
             nix shell --inputs-from . nixpkgs#nodejs_22 --command \
             node ../../tools/pi/bench/vim-transcript.mjs 100

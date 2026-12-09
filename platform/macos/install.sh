@@ -38,13 +38,6 @@ git -C "$DOTFILES_ROOT" submodule update --init --recursive -- private assets \
 # Load brew into this shell before Home Manager links .zprofile.
 [[ -x /opt/homebrew/bin/brew ]] && eval "$(/opt/homebrew/bin/brew shellenv)"
 
-# Pre-seed trust.json because brew bundle runs before Home Manager sets up these links.
-print_section "Pre-seeding homebrew trust.json"
-mkdir -p "$HOME/.homebrew" "$HOME/.config/homebrew"
-for f in "$HOME/.homebrew/trust.json" "$HOME/.config/homebrew/trust.json"; do
-  [[ -e "$f" || -L "$f" ]] || ln -s "$DOTFILES_ROOT/tools/homebrew/trust.json" "$f"
-done
-
 "$DOTFILES_ROOT/platform/macos/install-nix.sh"
 
 "$DOTFILES_ROOT/platform/macos/install-extra.sh"

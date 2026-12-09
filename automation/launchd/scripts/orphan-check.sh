@@ -4,6 +4,7 @@ set -uo pipefail
 # Report potential orphans without removing them or requiring sudo.
 # Usage: ./orphan-check.sh [--quiet] (--quiet omits sections with no findings).
 
+export XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
 export PATH="/opt/homebrew/bin:/run/current-system/sw/bin:/nix/var/nix/profiles/default/bin:$HOME/.nix-profile/bin:$HOME/.bun/bin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
 # When invoked from zsh, avoid errors for unmatched globs. Bash leaves

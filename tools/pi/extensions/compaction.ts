@@ -15,9 +15,12 @@ export default function (pi: ExtensionAPI) {
     const { model, modelRegistry } = ctx;
     if (!model) return { cancel: true };
     const focus = [instructions, event.customInstructions].filter(Boolean).join("\n\n");
+    const gateway = model.api === "openai-codex-responses" && model.compat?.supportsCodexSse === false
+      && (model.provider === "litellm" || model.provider === "devpod-ws");
+    const headers = gateway ? { "x-pi-ws-compaction": "1" } : undefined;
     try {
       const compaction = await compact(
-        event.preparation, model, undefined, undefined, focus, event.signal,
+        event.preparation, model, undefined, headers, focus, event.signal,
         ctx.thinkingLevel, (model, context, options) => modelRegistry.streamSimple(model, context, options),
       );
       return { compaction };

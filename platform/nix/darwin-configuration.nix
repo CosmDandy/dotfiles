@@ -90,7 +90,10 @@ in
       autoUpdate = false;
       cleanup = "uninstall";
       upgrade = false;
+      # Use the same writable trust store as the login shell.
+      extraEnv.XDG_CONFIG_HOME = "${config.users.users.${user}.home}/.config";
     };
+    # Bundle trusts fully qualified casks (Ardia and AeroSpace), not their entire taps.
     casks = [
       # with password
       "karabiner-elements"
@@ -151,6 +154,24 @@ in
       "nikitabobko/tap"
     ];
   };
+
+  # Migrate checkout-backed trust stores as their owner before Bundle tries to write through a dangling link.
+  system.activationScripts.homebrew.text = lib.mkBefore ''
+    sudo --set-home --user=${user} /bin/sh -eu <<'MIGRATE_BREW_TRUST'
+    legacy="$HOME/.dotfiles/tools/homebrew/trust.json"
+    for store in "$HOME/.config/homebrew/trust.json" "$HOME/.homebrew/trust.json"; do
+      [ -L "$store" ] && [ "$(readlink "$store")" = "$legacy" ] || continue
+      if [ -e "$legacy" ]; then
+        tmp=$(mktemp "$store.XXXXXX")
+        trap 'rm -f "$tmp"' EXIT
+        cat "$legacy" > "$tmp"
+        mv -f "$tmp" "$store"
+      else
+        rm "$store"
+      fi
+    done
+    MIGRATE_BREW_TRUST
+  '';
 
   # Remove cached cask archives but keep version directories, which Homebrew uses to track installs.
   system.activationScripts.postActivation.text = ''

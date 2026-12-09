@@ -13,6 +13,7 @@ import type { DiffScopeLabels } from "./edit-scopes.ts";
 import { stripToolControls, toolStatusStyle } from "../tool-status.ts";
 
 const pulseInterval = 120;
+const expandedPulseInterval = 40;
 const timingInset = 3;
 const minToolTimingMs = 10_000;
 const livePreviewDelayMs = 600;
@@ -41,31 +42,38 @@ function expandedRows(rows: string[], expanded: boolean, width: number, theme: T
   });
 }
 
-function runningPulse(title: string, theme: Theme, step: number, strongLightPulse: boolean, boldLength = 0): string {
+function runningPulse(title: string, theme: Theme, step: number, strongLightPulse: boolean, boldLength = 0, sweepColumns?: number): string {
   const text = stripVTControlCharacters(title);
   const start = text.match(/^ */)![0];
-  const segments = [...graphemes.segment(text.slice(start.length))];
+  const content = text.slice(start.length);
+  const segments = [...graphemes.segment(content)];
   if (segments.length === 0) return text;
-  const length = visibleWidth(text) - start.length;
+  const length = sweepColumns ?? visibleWidth(text) - start.length;
   const { r, g, b } = colorToRgb(theme.colors.toolOutput);
-  // Short calls need a complete, distinct sweep before they disappear.
-  const cycle = Math.max(8, Math.min(36, Math.round(6 + length / 3)));
+  // Compact calls need a complete sweep before they disappear; wide rows need small steps between frames.
+  const duration = Math.max(8, Math.round(6 + length / 3));
+  const cycle = sweepColumns === undefined ? Math.min(36, duration) : duration;
   const phase = (step % cycle) / cycle;
-  const peak = (1 - Math.abs(2 * phase - 1)) * (segments.length - 1);
-  const spread = Math.min(16, Math.max(1.5, length * 0.26));
+  const peak = (1 - Math.abs(2 * phase - 1)) * ((sweepColumns ?? segments.length) - 1);
+  const spread = Math.max(1.5, sweepColumns === undefined ? Math.min(16, length * 0.26) : length / 3);
   const contrast = Math.max(18, 34 - Math.round(length / 3));
   let output = start, run = "", previous = 0, bold = false;
   const paint = (value: string, shade: number) => {
     const shift = (channel: number) => Math.max(0, Math.min(255, channel + shade));
     return theme.style(value, { fg: rgbColor(shift(r), shift(g), shift(b)), bold });
   };
-  for (let i = 0; i < segments.length; i++) {
-    const distance = Math.min(1, Math.abs(i - peak) / spread);
+  let column = sweepColumns === undefined ? 0 : start.length;
+  for (const { index, segment } of segments) {
+    const cells = sweepColumns === undefined ? 1 : visibleWidth(segment);
+    const distance = Math.min(1, Math.abs(column + (cells - 1) / 2 - peak) / spread);
     const wave = Math.cos(distance * Math.PI);
-    const shade = Math.round(contrast * (strongLightPulse ? -1.5 * (wave + 1) : wave));
-    const nextBold = segments[i].index < boldLength;
+    const separator = segment === "·" && (index === 0 || content[index - 1] === " ")
+      && (index + 1 === content.length || content[index + 1] === " " || content.slice(index + 1) === "…");
+    const shade = separator ? 0 : Math.round(contrast * (strongLightPulse ? -1.5 * (wave + 1) : wave));
+    const nextBold = index < boldLength;
     if ((shade !== previous || nextBold !== bold) && run) { output += paint(run, previous); run = ""; }
-    run += segments[i].segment;
+    run += segment;
+    column += cells;
     previous = shade;
     bold = nextBold;
   }
@@ -899,7 +907,7 @@ function codemodeSummary(calls: readonly CodemodeCall[], partial: boolean, start
   return { text, failure };
 }
 
-function codemodeCallLines(call: CodemodeCall, theme: Theme, padding: string, width: number, expanded: boolean, step: number | undefined, bash?: BashInput): string[] {
+function codemodeCallLines(call: CodemodeCall, theme: Theme, padding: string, width: number, expanded: boolean, elapsed: number | undefined, bash?: BashInput): string[] {
   const title = clean(codemodeLabel(call.name));
   const summary = bash && !expanded && storedBashPreview(bash);
   const bashLines = bash && !expanded && !summary ? bash.command.split("\n") : undefined;
@@ -922,12 +930,22 @@ function codemodeCallLines(call: CodemodeCall, theme: Theme, padding: string, wi
   const more = preview ? preview.more : bashLines ? bashExtraLines(bashLines.length, targetRoom) : "";
   const display = preview ? preview.text : !expanded && targetRoom > 0 && (call.name === "read" || call.name === "edit" || call.name === "write")
     ? shortenPath(target, "", 0, targetRoom) : target;
-  const label = failed ? theme.style(title, toolStatusStyle(theme, "error", true)) : theme.fg("toolTitle", theme.bold(title));
+  const label = failed ? theme.style(title, toolStatusStyle(theme, "error", true)) : theme.style(title, { fg: "toolTitle", bold: true });
   const heading = label + (display ? failed ? theme.style(separator + display, toolStatusStyle(theme, "error"))
     : theme.fg("toolOutput", separator + display) : "");
   const short = expanded ? heading : truncateToWidth(heading, limit - more.length);
-  const text = call.status === "running" && step !== undefined ? runningPulse(short, theme, step, theme.appearance === "light", title.length) : short;
-  const rows = expanded ? wrapTextWithAnsi(text, limit) : [text];
+  const rows = expanded ? wrapTextWithAnsi(short, limit) : [short];
+  if (call.status === "running" && elapsed !== undefined) {
+    const step = elapsed / pulseInterval;
+    if (expanded) {
+      // Wrap first so every continuation shares a horizontal sweep instead of chasing one long argument.
+      const columns = rows.reduce((max, row) => Math.max(max, visibleWidth(row)), 0);
+      for (let i = 0; i < rows.length; i++) {
+        const bold = rows[i].match(/\x1b\[1m(.*?)(?:\x1b\[(?:0|22)?m|$)/)?.[1];
+        rows[i] = runningPulse(rows[i], theme, step, theme.appearance === "light", bold ? stripVTControlCharacters(bold).length : 0, columns);
+      }
+    } else rows[0] = runningPulse(short, theme, Math.floor(step), theme.appearance === "light", title.length);
+  }
   rows[rows.length - 1] += suffix + (more ? quietMetadata(theme, more) : "");
   const lines = rows.map((row, i) => truncateToWidth((i === 0 ? prefix : " ".repeat(prefixWidth)) + row, width));
   if (expanded && call.error) lines.push(...indentedLines(theme.style(clean(call.error), toolStatusStyle(theme, "error")), padding + "  ", width));
@@ -971,8 +989,9 @@ function cacheLines(render: (width: number) => string[]) {
 }
 
 export default function compactTools(pi: ExtensionAPI) {
-  const pending = new Map<string, () => void>();
+  const pending = new Map<string, { invalidate: () => void; smooth: boolean }>();
   let timer: ReturnType<typeof setInterval> | undefined;
+  let timerInterval: number | undefined;
   let interactive = false;
   let active = false;
   let session = 0;
@@ -1051,21 +1070,37 @@ export default function compactTools(pi: ExtensionAPI) {
     return scope;
   }
 
-  function stop() {
-    if (timer) clearInterval(timer);
-    timer = undefined;
-    pending.clear();
-  }
-
   let paneHidden = false;
   let unsubscribe: (() => void)[] = [];
-  const invalidatePending = () => { for (const invalidate of pending.values()) invalidate(); };
+  function invalidatePending(smoothOnly = false) {
+    for (const { invalidate, smooth } of pending.values()) {
+      if (!smoothOnly || smooth) invalidate();
+    }
+  }
+  function updateTimer() {
+    const interval = !pending.size ? undefined
+      : [...pending.values()].some(entry => entry.smooth) ? expandedPulseInterval : pulseInterval;
+    if (interval === timerInterval) return;
+    if (timer) clearInterval(timer);
+    timerInterval = interval;
+    let frame = 0;
+    timer = interval === undefined ? undefined : setInterval(() => {
+      if (paneHidden) return;
+      invalidatePending(interval === expandedPulseInterval && ++frame % (pulseInterval / expandedPulseInterval) !== 0);
+    }, interval);
+    timer?.unref();
+  }
+
+  function stop() {
+    pending.clear();
+    updateTimer();
+  }
   pi.on("session_start", (_event, ctx) => {
     for (const off of unsubscribe) off();
     paneHidden = false;
     unsubscribe = [
       pi.events.on("dotfiles:pane-hidden", value => { paneHidden = value === true; }),
-      pi.events.on("dotfiles:animation-tick", invalidatePending),
+      pi.events.on("dotfiles:animation-tick", () => invalidatePending()),
     ];
     stop();
     active = false;
@@ -1135,13 +1170,12 @@ export default function compactTools(pi: ExtensionAPI) {
       const inputs = codemodeBash.get(event.parentToolCallId);
       if (!inputs) return;
       inputs.set(event.toolCallId, bashInput(event.args.command, event.args));
-      pending.get(event.parentToolCallId)?.();
+      pending.get(event.parentToolCallId)?.invalidate();
     }
   });
   pi.on("tool_execution_end", event => {
     editSnapshots.delete(event.toolCallId);
-    pending.delete(event.toolCallId);
-    if (pending.size === 0) stop();
+    if (pending.delete(event.toolCallId)) updateTimer();
   });
 
   const subagentChat = registerSubagentChat(pi, subagentToolPreview, subagentTimedLine, quietMetadata);
@@ -1169,20 +1203,16 @@ export default function compactTools(pi: ExtensionAPI) {
       renderCall(args, theme, context) {
         const expanded = context.expanded;
         const running = context.isPartial && context.executionStarted && interactive && active;
+        const smooth = expanded && codemode;
         if (running) {
           context.state.pulseStartedAt ??= Date.now();
-          pending.set(context.toolCallId, context.invalidate);
-          timer ??= setInterval(() => {
-            if (!paneHidden) invalidatePending();
-          }, pulseInterval);
-          timer.unref();
-        } else {
-          pending.delete(context.toolCallId);
-          if (pending.size === 0) stop();
-        }
+          const changed = pending.get(context.toolCallId)?.smooth !== smooth;
+          pending.set(context.toolCallId, { invalidate: context.invalidate, smooth });
+          if (changed) updateTimer();
+        } else if (pending.delete(context.toolCallId)) updateTimer();
 
         const liveMs = running ? Math.max(0, Date.now() - (context.state.pulseStartedAt as number)) : 0;
-        const pulseStep = Math.floor(liveMs / pulseInterval);
+        const pulseStep = smooth ? liveMs / pulseInterval : Math.floor(liveMs / pulseInterval);
         const scope = fileScope(toolName, args, context.cwd, context.state);
         const quiet = scope === "tmp" && !context.isError;
         const pathColor = scope === "project" ? "accent" : scope === "external" ? "warning" : scope === "tmp" ? "muted" : "toolOutput";
@@ -1252,7 +1282,7 @@ export default function compactTools(pi: ExtensionAPI) {
           const titleLimit = expanded && codemode ? width : compactToolWidth(width);
           const titleWidth = meta ? Math.min(titleLimit, available - visibleWidth(meta) - 1) : expanded ? width : titleLimit;
           const animate = (text: string, boldLength = 0) => running
-            ? runningPulse(text, theme, pulseStep, codemode && theme.appearance === "light", boldLength) : text;
+            ? runningPulse(text, theme, pulseStep, codemode && theme.appearance === "light", boldLength, smooth ? visibleWidth(text) : undefined) : text;
           const withMeta = (left: string) => withRightMetadata(left, meta, width);
           const withCount = (left: string, count: string) => {
             const suffix = count ? quietMetadata(theme, count, expanded) : "";
@@ -1369,6 +1399,8 @@ export default function compactTools(pi: ExtensionAPI) {
           const inputs = nestedBashInputs(calls, context.toolCallId, codemodeBash.get(context.toolCallId));
           const source = expanded && typeof context.args?.code === "string" ? clean(context.args.code) : "";
           const padding = " ".repeat(context.outputPad);
+          const scriptLines = (width: number) => indentedLines(highlighted(source, "javascript", text => theme.fg("toolOutput", text)), padding + " ", width);
+          const liveScript = source && isPartial ? finishedComponent(context.state, "script:open", [theme.colors, padding, source], scriptLines) : undefined;
           const first = result.content[0];
           const content = first?.type === "text" && /^Script (?:completed|failed)\nWall time [\d.]+ seconds\nOutput:\n$/.test(first.text)
             ? result.content.slice(1) : result.content;
@@ -1385,17 +1417,16 @@ export default function compactTools(pi: ExtensionAPI) {
               return live;
             });
             const shown = expanded ? eligible : shownCodemodeCalls(eligible);
-            const step = elapsed === undefined ? undefined : Math.floor(elapsed / pulseInterval);
-            const lines = shown.flatMap(call => codemodeCallLines(call, theme, padding, width, expanded, step, inputs.get(call)));
-            const section = (label: string, text: string) => {
+            const lines = shown.flatMap(call => codemodeCallLines(call, theme, padding, width, expanded, elapsed, inputs.get(call)));
+            const section = (label: string, rows: string[]) => {
               if (lines.length) lines.push("");
-              lines.push(truncateToWidth(padding + " " + quietMetadata(theme, label, true), width), ...indentedLines(text, padding + " ", width));
+              lines.push(truncateToWidth(padding + " " + quietMetadata(theme, label, true), width), ...rows);
             };
-            if (source) section("Script", highlighted(source, "javascript", text => theme.fg("toolOutput", text)));
+            if (source) section("Script", liveScript?.render(width) ?? scriptLines(width));
             if (output) {
               const log = (context.isError ? theme.style(output, toolStatusStyle(theme, "error")) : theme.fg("toolOutput", output))
                 + (output.includes("\x1b[") ? "\x1b[0m" : "");
-              if (expanded) section("Output", log);
+              if (expanded) section("Output", indentedLines(log, padding + " ", width));
               else lines.push(...indentedLines(log, padding, width));
             }
             const hidden = calls.length - shown.length;

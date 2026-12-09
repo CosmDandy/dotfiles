@@ -54,7 +54,11 @@ in
     ".pi/agent/themes/solarized-light.json".source = link "tools/pi/themes/solarized-light.json";
     ".pi/agent/bin/solarized-statusline".source = "${piTools.statusline}/bin/pi-statusline";
   }
-  // skillFiles;
+  // skillFiles
+  // lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin {
+    ".pi/agent/extensions/session-retention.ts".source =
+      link "tools/pi/extensions/session-retention.ts";
+  };
 
   home.activation.piMcp = lib.hm.dag.entryAfter [ "linkGeneration" ] ''
     run ${pkgs.coreutils}/bin/env PATH=${mcpPath} \

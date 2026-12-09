@@ -58,16 +58,16 @@ paths:
 - `mkOutOfStoreSymlink` does not check that the target exists — submodule paths legitimately
   dangle until `git submodule update --init`.
 - Copy instead of symlink when the app rewrites the file or rejects a store-owned target
-  (`known_hosts`, keyboard bundles, homebrew `trust.json`). Those belong in an activation
+  (for example, keyboard bundles). Those belong in an activation
   hook, not `home.file`.
 - `home.file` for `$HOME` and `~/Library/...`; `xdg.configFile` for `~/.config`.
 
 ## Homebrew Module
 
-- `onActivation.cleanup = "none"`: dropping a declaration does not uninstall the app or
-  its data. Uninstallation is a separate explicit operation, not part of upd.
-- `brew bundle` runs inside activation, so any brew failure (missing Rosetta for an Intel
-  cask, untrusted tap without `trust.json`) fails the whole `darwin-rebuild switch`.
+- `onActivation.cleanup = "uninstall"`: removing a declaration can uninstall the app on
+  the next activation. Review the Brewfile before applying; `--zap` is not enabled.
+- Declare third-party casks by fully qualified name: nix-darwin emits `trusted: true`
+  for each cask. Let Homebrew write its own trust store; do not link it into dotfiles.
 
 ## Common Mistakes
 
