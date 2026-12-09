@@ -390,11 +390,17 @@ try {
     fleetCtx.ui.setWidget(fleetWidget, undefined);
     fleetCtx.ui.setWidget("another-widget", undefined);
   }
-  sessionName = "\x1b[31m日本語のセッション\x1b[0m";
-  assert.match(plain(footer.render(40)[0]), /日本… {3}$/);
-  assert.equal(visibleWidth(footer.render(40)[0]), 40);
-  assert.doesNotMatch(footer.render(151)[0], /\x1b\[31m/);
+  const wideTitle = "日本語のセッション";
+  sessionName = `\x1b[31m${wideTitle}\x1b[0m`;
+  const exactFit = 6 + visibleWidth("GPT-6.1 SOL · medium · 24%") + 2 + visibleWidth(wideTitle);
+  const exactRow = footer.render(exactFit)[0];
+  assert.ok(plain(exactRow).endsWith(`  ${wideTitle}   `), "a title that fits exactly is shown in full");
+  assert.equal(visibleWidth(exactRow), exactFit);
+  assert.doesNotMatch(exactRow, /\x1b\[31m/);
+  const narrowWidths = [48, exactFit - 1];
+  const namedNarrowRows = narrowWidths.map(width => footer.render(width));
   sessionName = undefined;
+  assert.deepEqual(namedNarrowRows, narrowWidths.map(width => footer.render(width)), "a title that does not fit is hidden, not truncated");
   assert.match(plain(footer.render(151)[0]), /^ {3}GPT-6\.1 SOL · medium · 24% +$/);
   assert.equal(plain(editor.render(151).at(-1)), ` ╰${"─".repeat(147)}╯ `);
   assert.ok(top().endsWith("· Ready   "));
@@ -692,12 +698,13 @@ try {
   assert.match(footer.render(151)[0], /\x1b\[2;33mhigh\x1b\[0m/);
   assert.doesNotMatch(footer.render(151).map(plain).join("\n"), /—/);
   sessionName = "日本語のセッション".repeat(8);
-  for (const width of [20, 40, 60, 80, 100, 151]) {
+  for (const width of [20, 40, 48, 60, 80, 100, 151]) {
     await waitForRibbon(/22%[\s\S]*9%/, width);
-    for (const row of footer.render(width)) assert.ok(visibleWidth(row) <= width, `limits overflow at ${width}`);
-    if (width <= 40) assert.ok(footer.render(width).length > 1, "narrow footer must wrap instead of hiding limits");
+    const rows = footer.render(width);
+    for (const row of rows) assert.ok(visibleWidth(row) <= width, `limits overflow at ${width}`);
+    assert.doesNotMatch(rows.map(plain).join("\n"), /[日本語]/, `oversized title is hidden at ${width}`);
+    if (width <= 40) assert.ok(rows.length > 1, "narrow footer must wrap instead of hiding limits");
   }
-  await waitForRibbon(/日本語[^\n]*… · .*22%[^\n]*9%(?:[^\n]*\S)? {3}$/);
   sessionName = undefined;
   const providerDir = join(agentDir, "cache", "statusline", ctx.model.provider);
   const ownLimits = JSON.parse(readFileSync(join(providerDir, `limits-${process.pid}.json`), "utf8"));

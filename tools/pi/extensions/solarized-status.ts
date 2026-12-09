@@ -49,7 +49,7 @@ function ribbonRows([left, activity, limits]: [string, string, string], name: st
   const gap = columns - leftWidth - metricsWidth;
   const sameRow = gap >= 2;
   const room = (sameRow ? gap - 2 : metrics ? columns - metricsWidth : 0) - (metrics ? 3 : 0);
-  const title = room >= 4 ? truncateToWidth(name, room, "…") : "";
+  const title = visibleWidth(name) <= room ? name : "";
   const right = [activity, title && `${ribbonGray}${title}\x1b[0m`, limits].filter(Boolean).join(ribbonSeparator);
   if (!right) return [left];
   return sameRow ? [left + " ".repeat(columns - leftWidth - visibleWidth(right)) + right] : [left, right];
