@@ -1202,6 +1202,16 @@ try {
   image.setExpanded(true);
   assert.match(body(image), /image: image\/png/);
 
+  const redColumns = line => {
+    let red;
+    return line.split(/(\x1b\[[\d;]*m)/).flatMap(part => {
+      if (!part.startsWith("\x1b")) return Array(visibleWidth(part)).fill(red);
+      const fg = /^\x1b\[38;2;(\d+);/.exec(part);
+      if (fg) red = Number(fg[1]);
+      else if (/^\x1b\[(?:0|39)?m$/.test(part)) red = undefined;
+      return [];
+    });
+  };
   const codemodePulseRanges = {};
   for (const appearance of ["light", "dark"]) {
     themes.initTheme(appearance, false);
@@ -1210,6 +1220,56 @@ try {
     const marker = themes.theme.fg("toolOutput", themes.theme.bold("codemode")) + " ";
     codemodePulseRanges[appearance] = pulseRange(pulseFrame(pulse), marker);
     finish(pulse, "");
+
+    const id = `wide-pulse-${appearance}`;
+    const command = `printf '%s' '${"abcdefgh界".repeat(55)}'`;
+    const wide = tool("codemode", { code: `await tools.bash({ command: ${JSON.stringify(command)} });` }, id);
+    await emit("tool_execution_start", { toolName: "codemode", toolCallId: id });
+    await emit("tool_execution_start", { toolName: "bash", toolCallId: `${id}/1`, parentToolCallId: id, args: { command } });
+    const child = { name: "bash", id: `${id}/1`, args: JSON.stringify({ command }).slice(0, 197) + "...", status: "running" };
+    const started = now;
+    wide.markExecutionStarted();
+    wide.updateResult({ content: [], details: { calls: [child] } }, true);
+    const width = 160;
+    const at = elapsed => {
+      now = started + elapsed;
+      for (const tick of timers.values()) tick();
+      return wide.render(width);
+    };
+    assert.ok(at(720).every(line => visibleWidth(line) <= 112), "collapsed animation keeps the compact width");
+    wide.setExpanded(true);
+    const first = at(1600);
+    const next = at(1640);
+    const firstCall = first.findIndex(line => plain(line).startsWith("  … shell"));
+    const script = first.findIndex(line => plain(line).trim() === "Script");
+    assert.ok(firstCall >= 0 && script - firstCall > 3, "the long child command wraps across several rows");
+    assert.equal(boldText(first[firstCall]), "shell");
+    const crest = line => {
+      const colors = redColumns(line).slice(4).filter(value => value !== undefined);
+      const low = Math.min(...colors), high = Math.max(...colors);
+      assert.ok(high > low, "the row has a visible gradient");
+      const bright = colors.flatMap((red, column) => (appearance === "dark" ? red >= (low + high) / 2 : red <= (low + high) / 2) ? [column] : []);
+      return { center: (bright[0] + bright.at(-1)) / 2, width: bright.length };
+    };
+    const a = crest(first[firstCall]), b = crest(next[firstCall]);
+    assert.ok(Math.abs(a.center - crest(first[firstCall + 1]).center) <= 2, "the crest is aligned on wrapped rows");
+    assert.ok(a.width >= 32 && a.width <= 60, "the wide view has a broad but distinct crest");
+    assert.ok(b.center > a.center && b.center - a.center <= 4, "the crest advances a few columns per 40 ms frame");
+    assert.equal(globalThis.setInterval.mock.calls.at(-1).arguments[1], 40, "the expanded view requests intermediate frames");
+    assert.deepEqual(next.map(plain), first.map(plain), "animation does not reflow the command");
+    assert.deepEqual(next.slice(script), first.slice(script), "syntax highlighting and the script background stay still");
+    assert.ok(next.every(line => visibleWidth(line) <= width));
+    for (const resized of [24, 80, 240]) {
+      assert.ok(wide.render(resized).every(line => visibleWidth(line) <= resized), "live wrapping fits after resize");
+    }
+    wide.setExpanded(false);
+    assert.ok(at(1680).every(line => visibleWidth(line) <= 112), "collapsing a running script restores the compact width");
+    assert.equal(globalThis.setInterval.mock.calls.at(-1).arguments[1], 120, "the compact view returns to its usual cadence");
+    wide.setExpanded(true);
+    finish(wide, "done", false, { calls: [{ ...child, status: "ok" }] });
+    const settled = wide.render(width);
+    assert.deepEqual(at(1720), settled, "the expanded animation stops after completion");
+
     const failedStyle = failureStyle(themes.theme);
     for (const [command, preview] of [
       ["for item in one; do\n  false\ndone", "for item in one; do"],
