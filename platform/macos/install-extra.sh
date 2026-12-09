@@ -6,16 +6,13 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PLATFORM_DIR="$(dirname "$SCRIPT_DIR")"
 source "$PLATFORM_DIR/common.sh"
 
-# NOTE: the whole script is interactive (open url/app, "press Enter") — headless, every
-# open fails with an RBS launch error. Run it by hand in a GUI session.
+# Run in a GUI session with a terminal: setup opens apps and waits for input.
 if [[ ! -t 0 ]]; then
     print_section "Skipping interactive app setup (no tty) — запусти platform/macos/install-extra.sh вручную"
     exit 0
 fi
 
-# Distribution sources live in the private submodule, because this repository is public.
-# NOTE: sourced rather than run as a separate process — it needs print_section, confirm and
-# setup_app from common.sh. The file only DECLARES functions; they are called below.
+# Keep distribution sources private. Source their functions so they can use the installer helpers.
 EXTRA_SOURCES="$DOTFILES_ROOT/private/macos/extra-apps.sh"
 if [[ -f "$EXTRA_SOURCES" ]]; then
     source "$EXTRA_SOURCES"
@@ -45,16 +42,8 @@ setup_app "Leader Key" \
     "Show Leader Key in menubar → off" \
     "Force English keyboard layout → on"
 
-# Logi Options+ is deliberately NOT in the casks list, and this is the only place it
-# can be installed from.
-# NOTE: its installer hangs forever when started without a GUI session. `brew bundle`
-# runs inside `darwin-rebuild switch` activation — under sudo, no session — and the
-# installer goes to sleep there and never returns: no CPU, no sockets, no files opened.
-# It took the whole switch down twice (2026-09-11), once on install and once on
-# uninstall, each time leaving brew and the filesystem disagreeing about whether the
-# app exists. Started from a real session, as below, it installs normally.
-# NOTE: brew is still the source of the archive — the version stays pinned to the cask
-# and `brew fetch` alone never runs the installer.
+# Keep Logi Options+ out of activation: install and uninstall can hang without a GUI session.
+# Fetch the archive through Homebrew without running the installer, then open it here.
 install_logi_options() {
     [[ -d /Applications/logioptionsplus.app ]] && return 0
 
@@ -154,12 +143,10 @@ setup_app "Karabiner-Elements" \
 setup_app "Flux" \
     "Pick location"
 
-# NOTE: the BetterDisplay plist is not kept in the repo (EDID, monitor serials, licence
-# marker in a public repository). Settings are restored from the restic backup:
+# Keep the BetterDisplay plist private (device identifiers and licensing data).
+# If a snapshot exists, restore it, then restart BetterDisplay:
 #   restic restore --target / --include "$HOME/Library/Preferences/pro.betterdisplay.BetterDisplay.plist" latest
-# then restart BetterDisplay. Displays are bound by hardware UUID, so on a fresh macOS the
-# display may need relinking.
-# (Settings -> transfer settings of a disconnected display to a connected one).
+# If macOS assigns the display a new UUID, transfer settings from the disconnected display.
 setup_app "BetterDisplay" \
     "Restore plist из бэкапа (см. комментарий) ЛИБО вручную:" \
     "Mi Monitor -> HiDPI on, Full EDID match, 59.95Hz, 2560x1440" \

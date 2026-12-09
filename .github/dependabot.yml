@@ -1,13 +1,11 @@
-# SHA pins do not update themselves — Dependabot raises a PR with the new SHA and fixes
-# the version comment next to it.
+# Dependabot updates action SHA pins and their version comments together.
 version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
-    # NOTE: a cooldown before updating — most supply-chain attacks on packages and actions
-    # are caught within the first days, so fresh releases are not pulled immediately.
+    # Delay fresh releases to give upstream time to detect compromised releases.
     cooldown:
       default-days: 7
     groups:

@@ -18,9 +18,7 @@ in
   home.file = {
     ".local/bin/upd".source = link "tools/update/upd";
     ".tmux.conf".source = link "tools/tmux/.tmux.conf";
-    # NOTE: .zshenv is read before every other rc file, which is the only place
-    # a system-wide compinit can be stopped — see the file itself for the
-    # numbers that made it necessary.
+    # .zshenv can disable the distro's compinit before it runs.
     ".zshenv".source = link "tools/zsh/.zshenv";
     ".zprofile".source = link "tools/zsh/.zprofile";
     ".zshrc".source = link "tools/zsh/.zshrc";
@@ -28,10 +26,7 @@ in
     ".gitignore_global".source = link "tools/git/.gitignore_global";
     ".gitconfig".source = link "tools/git/.gitconfig";
     ".allowed_signers".source = link "tools/git/.allowed_signers";
-    # NOTE: ssh configs are NOT here and must not be — they are macOS-only and live in
-    # darwin.nix. Bringing them into containers was tried and cost dearly: Linux ssh
-    # aborts entirely on macOS-only options (UseKeychain) and on algorithms newer than
-    # its version, and patching each incompatibility broke either macOS or the container.
+    # Leave SSH config in darwin.nix: Linux SSH may reject macOS-only options and newer algorithms.
     ".git-hooks".source = link "tools/git/hooks";
     ".claude/CLAUDE.md".source = link "tools/claude/CLAUDE.md";
     ".claude/settings.json".source = link "tools/claude/settings.json";
@@ -40,12 +35,8 @@ in
   };
 
   xdg.configFile = {
-    # Work identities come from the private submodule, as a whole directory: employer
-    # domains do not belong in a public repo, and a new <name>.conf must be picked up
-    # without editing this list.
-    # NOTE: a separate directory, NOT ~/.config/git — that already holds its own `ignore`
-    # which a whole-directory symlink would wipe, and git reads ~/.config/git/config as a
-    # second global config.
+    # Link the private identities directory so new work identities need no public config changes.
+    # Keep it separate from ~/.config/git, which Git uses for its own ignore and global config files.
     "git-identities".source = link "private/git";
     # Shared by both platforms: it wires up nix-direnv, which is needed in the container
     # too. Project-specific functions deliberately live in the repository's own .envrc.
@@ -62,10 +53,7 @@ in
     # Same idea for yamllint: used only where the project has no .yamllint.
     "yamllint/config".source = link "tools/yamllint/config";
     "btop/btop.conf".source = link "tools/btop/btop.conf";
-    # NOTE: k9s is linked file by file rather than as one directory — k9s.zsh switches the
-    # active skin by rewriting ~/.config/k9s/skins/solarized.yaml. With the whole directory
-    # symlinked into the repo that write would land in the working copy and leave the tree
-    # permanently dirty. Per-file linking makes home-manager create a REAL skins directory.
+    # Link k9s files individually so the theme wrapper can replace skins/solarized.yaml without modifying the clone.
     "k9s/config.yaml".source = link "tools/k9s/config.yaml";
     "k9s/aliases.yaml".source = link "tools/k9s/aliases.yaml";
     "k9s/hotkeys.yaml".source = link "tools/k9s/hotkeys.yaml";
@@ -90,7 +78,5 @@ in
       fi
     '';
   };
-  # NOTE: known_hosts is deliberately not deployed at all. It accumulated for years into a
-  # map of every host ever reached, including a work GitLab on a non-standard port — in a
-  # public repository that is reconnaissance material, and ssh appends hosts by itself.
+  # SSH maintains known_hosts locally; do not publish a record of contacted hosts.
 }

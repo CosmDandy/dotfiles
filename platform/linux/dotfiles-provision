@@ -1,24 +1,10 @@
 #!/usr/bin/env bash
-# Workspace provisioning, run as the devcontainer's onCreateCommand (declared in
-# the image's devcontainer.metadata label, so repositories without a
-# devcontainer.json of their own get it too).
-#
-# This replaces devpod's --dotfiles mechanism, which cost ~8s of every `devpod
-# up`: it tore the connection down and built a second one purely to clone the
-# repo (~3s) and start the script (~5s of handshake). The clone is baked into
-# the image now, so all that remains is catching it up to origin.
-#
-# The file lives in the image on purpose. install.sh lives in the clone that
-# this script updates, so calling it directly would mean rewriting a running
-# script underneath itself — the shell reads a script as it executes, and that
-# breaks at an unpredictable point. exec happens strictly after the update.
+# The image label runs this onCreateCommand even for repositories without devcontainer.json.
+# Update the baked clone before exec; a wrapper outside the clone avoids rewriting a running script.
 set -euo pipefail
 
-# devpod запускает lifecycle-хуки через `su`, а тот сбрасывает окружение на
-# системный дефолт. PATH образа при этом теряется, и восстановить его некому:
-# блок в /etc/zsh/zshenv читает только zsh, а этот скрипт — bash. Без явного
-# PATH install.sh не нашёл бы ни nix, ни home-manager и ушёл бы в отказ на
-# первом же switch. ~/.local/bin — там claude, его зовёт установщик MCP.
+# DevPod's su resets PATH, and Bash does not read /etc/zsh/zshenv.
+# Restore the Nix profile and user bin paths for the installer.
 export PATH="$HOME/.nix-profile/bin:$HOME/.local/bin:$PATH"
 
 CLONE="$HOME/dotfiles"
@@ -28,8 +14,7 @@ if [[ ! -d "$CLONE/.git" ]]; then
   exit 1
 fi
 
-# Offline is not a failure: an image a week old still provisions a working
-# container, it just provisions the week-old configuration.
+# A failed fetch leaves the local checkout in place; --prebuilt still checks compatibility.
 if git -C "$CLONE" fetch --quiet origin main 2>/dev/null; then
   git -C "$CLONE" reset --quiet --hard FETCH_HEAD
 else

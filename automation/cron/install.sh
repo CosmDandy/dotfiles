@@ -21,7 +21,6 @@ CRON_ENTRIES="
 # --- end dotfiles automation ---
 "
 
-# Remove old entries and add new ones
 EXISTING=$(crontab -l 2>/dev/null || true)
 EXISTING=$(echo "$EXISTING" | sed '/# --- dotfiles automation ---/,/# --- end dotfiles automation ---/d')
 echo "${EXISTING}${CRON_ENTRIES}" | crontab -

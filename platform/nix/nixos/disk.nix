@@ -1,12 +1,5 @@
-# Disk layout of the Proxmox stand, applied by disko during `nixos-anywhere`.
-#
-# NOTE: the VM boots SeaBIOS, not UEFI — `qm config` carries no `bios: ovmf` and no
-# efidisk0, and /sys/firmware/efi does not exist inside the guest. So GRUB goes into a
-# 1 MiB BIOS-boot partition (EF02) and there is deliberately NO ESP: an ESP here would
-# be dead weight that nothing ever mounts.
-# NOTE: the priorities are explicit because disko otherwise lays partitions out in
-# attribute order, and `root` sorts before `swap` — root would swallow the whole disk
-# with `size = "100%"` and leave nothing for swap.
+# Proxmox stand disk layout for nixos-anywhere. SeaBIOS needs an EF02 BIOS boot
+# partition, not an ESP. Allocate swap before root, which consumes the remaining space.
 {
   disko.devices.disk.main = {
     # virtio-scsi-single, the only disk the VM has

@@ -9,9 +9,7 @@ source "$PLATFORM_DIR/common.sh"
 
 # Bootstrap of a clean machine: headless-compatible and idempotent.
 
-# NOTE: without Xcode CLT there is no git and no compilers, and the GUI prompt cannot
-# appear headless — hence softwareupdate with an explicit label (which contains a space on
-# recent macOS: "Command Line Tools for Xcode 26.5-26.5").
+# Install the command-line tools without a GUI prompt. Pass the full softwareupdate label, including spaces.
 if ! xcode-select -p &>/dev/null; then
   print_section "Installing Xcode Command Line Tools"
   touch /tmp/.com.apple.dt.CommandLineTools.installondemand.in-progress
@@ -37,13 +35,10 @@ git -C "$DOTFILES_ROOT" submodule update --init --recursive -- private assets \
 # (symlinks, devpod, orbstack, claude, MCP) is home-manager inside that same rebuild.
 "$DOTFILES_ROOT/platform/macos/install-brew.sh"
 
-# brew on PATH for the remaining sub-scripts: on a configured machine .zprofile does this,
-# on a fresh one there is nobody to.
+# Load brew into this shell before Home Manager links .zprofile.
 [[ -x /opt/homebrew/bin/brew ]] && eval "$(/opt/homebrew/bin/brew shellenv)"
 
-# NOTE: brew bundle needs trust.json INSIDE darwin-rebuild, and the homebrew activation
-# step runs BEFORE home-manager — so the first pass pre-seeds it by hand; the next switch
-# moves these symlinks to *.hm-backup and installs its own.
+# Pre-seed trust.json because brew bundle runs before Home Manager sets up these links.
 print_section "Pre-seeding homebrew trust.json"
 mkdir -p "$HOME/.homebrew" "$HOME/.config/homebrew"
 for f in "$HOME/.homebrew/trust.json" "$HOME/.config/homebrew/trust.json"; do

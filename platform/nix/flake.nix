@@ -69,15 +69,7 @@
             }
           ];
         };
-      # NOTE: the configuration is a function of (hostname, user), not a constant —
-      # primaryUser used to be a hardcoded string that install-nix.sh rewrote in place with
-      # sed, leaving the working tree permanently dirty. hostname is its own parameter
-      # rather than derived from user, because the attribute name (macbook-cosmdandy, used
-      # by install-nix.sh and upd) and networking.hostName were linked only through
-      # primaryUser and would drift on another user.
-      # The PreToolUse guard hook (tools/claude/guard), a Go port of the bash version,
-      # exposed as a package so `nix build .#claude-guard` builds it without anyone
-      # having to run `go build` by hand.
+      # Expose the PreToolUse hook as `nix build .#claude-guard`.
       mkGuard =
         system:
         let
@@ -195,9 +187,8 @@
             meta.mainProgram = "pi-statusline";
           };
         };
-      # NOTE: cpuCores/memoryGiB are DECLARED, not detected — eval must be reproducible
-      # and compute the same on any machine, so the current host's specs are invisible to
-      # it (getEnv needs --impure). The daemon's max-jobs/cores are derived from them.
+      # Declare hardware so build limits evaluate identically on any machine.
+      # Keep hostname independent of the login user and aligned with the configuration name.
       mkDarwin =
         {
           hostname,
@@ -223,8 +214,7 @@
             ./darwin-configuration.nix
             home-manager.darwinModules.home-manager
             ({ config, ... }: {
-              # The user layer uses the same modules as the Linux homeConfigurations;
-              # packages stay in systemPackages.
+              # Darwin shares the dotfile, hook and Pi modules, not the Linux package profile.
               home-manager = {
                 useGlobalPkgs = true;
                 useUserPackages = true;

@@ -1,21 +1,10 @@
 #!/usr/bin/env bash
-# A dedicated ssh-agent for DevPod containers.
+# Isolate DevPod's forwarded agent from the main agent. DevPod regenerates
+# its forwarding settings, and IdentitiesOnly does not narrow the keys
+# available through the forwarded agent.
 #
-# DevPod generates the *.devpod blocks in ~/.ssh/config with ForwardAgent yes, and removing
-# that line is pointless — it comes back on the next `devpod up`. Forwarding hands the
-# container not a key but the right to sign with everything in the agent: any process
-# inside can request a signature and log in anywhere with it.
-# NOTE: IdentitiesOnly does not help here — it governs which identity is offered during
-# authentication, not what the agent contains.
-#
-# So a second agent runs on its own socket holding only the keys actually used from
-# containers. `IdentityAgent` in the `Host *.devpod` block points ssh at that socket, and
-# ForwardAgent forwards exactly the selected IdentityAgent.
-#
-# The socket lives outside ~/.ssh on purpose: it is runtime state, not a config or a key.
-#
-# NOTE: ssh-agent and ssh-add are called by absolute path — --apple-use-keychain exists
-# only in Apple's build from /usr/bin, and nix's openssh shadows it in PATH.
+# Keep the socket outside ~/.ssh: it is runtime state, not configuration.
+# Use Apple's OpenSSH binaries for Keychain support even if Nix comes first in PATH.
 
 set -uo pipefail
 
@@ -56,6 +45,5 @@ done
 echo "агент готов, сокет $SOCK:"
 /usr/bin/ssh-add -l
 
-# NOTE: launchd keeps the service alive by this process — the agent runs with -D
-# (foreground), so wait does not return while it is up.
+# Keep the wrapper alive while the foreground agent runs so launchd can track it.
 wait "$agent_pid"

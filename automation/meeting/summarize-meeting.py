@@ -29,19 +29,14 @@ PROMPT = Path(__file__).parent / "prompt.md"
 TEMPLATE_ID = "tpl-work-call-ru"
 DOC_TITLE = "Рабочий созвон"
 
-# Метка в generation_metadata_json — по ней скрипт узнаёт свой документ. Нужна
-# потому, что anarlog по выбору шаблона в выпадающем списке не переключает вкладку,
-# а перегенерирует текущую локальной моделью — и создаёт свой template_output с тем
-# же template_id. Без метки скрипт затирал бы чужую запись. Фронт этой колонки не
-# читает, так что метка невидима в интерфейсе.
+# anarlog can generate a document with the same template ID. Use a separate
+# ownership marker so this script updates only its own output.
 MARKER = "summarize-meeting"
 MARKER_JSON = json.dumps({"source": MARKER})
 MINE = "json_extract(generation_metadata_json, '$.source') = ?"
 
-# Канал 0 — микрофон этой машины, там всегда её владелец: собеседники приходят
-# системным звуком в канал 1. Правило постоянное, поэтому имя берём отсюда, а не
-# из назначений спикеров — те могут быть не проставлены, и тогда в транскрипт
-# попадёт «Участник 0.0», что заметно роняет качество саммари.
+# Channel 0 is the local microphone and channel 1 is system audio.
+# Name the local speaker without relying on optional speaker assignments.
 OWNER_NAME = os.environ.get("MEETING_OWNER_NAME", "Тимофей")
 
 
@@ -101,14 +96,12 @@ def build_transcript(con, session_id):
         if h["type"] == "provider_speaker_index"
     }
 
-    # Слова хранятся поканально: сначала весь микрофон, потом системный звук.
-    # Хронология восстанавливается только сортировкой.
+    # Words are grouped by channel; sort by start time to recover chronology.
     words.sort(key=lambda w: w["start_ms"])
 
     turns = []
     for w in words:
-        # Канал 0 — микрофон, там всегда владелец машины. Эхо из колонок заставляет
-        # диаризацию резать его на двоих, поэтому индекс спикера там игнорируем.
+        # Ignore microphone diarization because speaker echo can split the local voice.
         key = (0, 0) if w["channel"] == 0 else (w["channel"], speaker_of.get(w["id"]))
         if turns and turns[-1]["key"] == key:
             turns[-1]["text"] += w["text"]
@@ -117,10 +110,8 @@ def build_transcript(con, session_id):
 
     lines = []
     for t in turns:
-        # Канал 0 — всегда владелец машины, назначения для него не нужны. Для
-        # остальных без имени пишем «Собеседник N», а не «Участник» — промпт учит
-        # не приписывать роль тому, кто так подписан, иначе модель гадает
-        # (см. случай, где два безымянных спикера оба стали «руководителями»).
+        # Match the prompt's numbered labels for unnamed speakers so the model
+        # does not infer a role from a label.
         who = (
             OWNER_NAME
             if t["key"][0] == 0
@@ -158,9 +149,8 @@ def pending(con, only=None):
 
 def summarize(transcript, model):
     prompt = PROMPT.read_text().replace("{TRANSCRIPT}", transcript)
-    # NOTE: no MCP servers. Under launchd this script is the TCC-responsible
-    # process, so a server reading another app's data (things-mcp) raised a
-    # "python3.14 wants access" dialog on every run.
+    # Disable MCP servers in unattended runs to avoid macOS permission prompts
+    # from servers that access another application's data.
     r = subprocess.run(
         ["claude", "-p", "--model", model, "--strict-mcp-config"],
         input=prompt,
@@ -263,9 +253,7 @@ def write_summary(session_id, md):
                 MARKER_JSON,
             ),
         )
-    # Пустышки от anarlog: строку он заводит до обращения к модели и не убирает,
-    # если та не ответила, — иначе у сессии копятся вкладки без текста. Список
-    # вкладок строится без фильтра по содержимому, так что видно каждую.
+    # Failed generations can leave empty placeholder rows that anarlog still shows as tabs.
     con.execute(
         "update session_documents set deleted_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') "
         "where session_id=? and kind in ('summary','template_output') "

@@ -1,14 +1,13 @@
-# NOTE: a full end-to-end install.sh run is intentionally NOT executed here — it needs Nix
-# plus access to private submodules (deploy keys), which is out of scope for CI. This
-# workflow validates script syntax and lint.
+# CI does not run install.sh end to end: it needs Nix and private-submodule
+# deploy keys.
 name: test-install
 
 on:
   push:
   pull_request:
 
-# Without an explicit block the jobs would inherit the token's default permissions, which a
-# read-and-lint workflow has no use for.
+# Require each job to request its own permissions rather than inherit token
+# defaults.
 permissions: {}
 
 jobs:
@@ -20,8 +19,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
-          # Only linters and git ls-files over the local tree follow — nothing pushes, so
-          # the token has no business sitting in .git/config.
+          # Local lint checks do not need persisted checkout credentials.
           persist-credentials: false
       - name: Install tools
         run: sudo apt-get update && sudo apt-get install -y zsh shellcheck yamllint
@@ -40,12 +38,8 @@ jobs:
             fi
           done < <(git ls-files '*.sh' '*.bash')
           exit $fail
-      # NOTE: shellcheck covers everything it understands, not just the hooks — those are
-      # exactly the scripts that mutate nothing, while the installers and automation/ with
-      # their sudo, rm -rf and sed -i had no semantic analysis at all.
-      # NOTE: zsh files are skipped — shellcheck parses them as bash and produces pure
-      # noise. `zsh -n` above covers their syntax; the installers are zsh on purpose,
-      # because on a fresh mac `env bash` resolves to /bin/bash 3.2.
+      # ShellCheck does not understand zsh; those scripts get zsh -n instead.
+      # Installers use zsh because a stock macOS Bash is too old.
       - name: Shellcheck (all bash/sh scripts)
         run: |
           fail=0
@@ -57,8 +51,7 @@ jobs:
       - name: Yamllint (relaxed)
         run: git ls-files '*.yml' '*.yaml' | xargs -r yamllint -d relaxed
 
-      # Formatters are duplicated in CI for the same reason as gitleaks below: pre-commit
-      # can be skipped with --no-verify, CI cannot.
+      # Run formatters in CI because local pre-commit checks can be skipped.
       - name: Stylua (nvim config)
         run: |
           curl -sSfL -o stylua.zip \
@@ -72,11 +65,8 @@ jobs:
       - name: Ruff (automation scripts)
         run: pipx run ruff==0.16.1 check automation/
 
-      # devcontainer.json and settings.json are JSONC: comments are legal there, a trailing
-      # comma is not — and that is what a config in a work repo tripped on, because editors
-      # accept it and strict parsers do not.
-      # NOTE: only whole-line comments are stripped. The naive 's|//.*$||' cuts at a `//`
-      # inside string values and declares files with URLs invalid (two false positives).
+      # Strip only whole-line JSONC comments so URLs and other strings stay
+      # intact. Then use strict JSON parsing to reject trailing commas.
       - name: Validate JSON (JSONC-aware)
         run: |
           fail=0
@@ -86,11 +76,9 @@ jobs:
           done < <(git ls-files '*.json' | grep -v -e lazy-lock.json -e flake.lock)
           exit $fail
 
-  # Behaviour tests for the PreToolUse guard. Syntax and shellcheck catch "the script is
-  # broken", not "the script silently stopped denying something" — and this is the only
-  # gate that still applies under bypassPermissions.
-  # NOTE: running them on Linux matters on its own — development happens on macOS with BSD
-  # userland, and a BSD/GNU divergence in grep -E or tr shows up here as a changed verdict.
+  # Assert guard verdicts, not just syntax: the guard still applies in
+  # bypassPermissions mode. Run on Linux to catch verdict changes caused by
+  # BSD/GNU tool differences.
   claude-hook-guard:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -100,8 +88,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-      # NOTE: without gitleaks the test skips the ask/deny ordering block — exactly the
-      # class of regression it exists for.
+      # Without gitleaks, the guard suite skips the ask/deny ordering tests.
       - name: Install gitleaks
         env:
           VERSION: 8.30.1
@@ -112,8 +99,8 @@ jobs:
           echo "${SHA256}  gitleaks.tar.gz" | sha256sum -c -
           tar -xzf gitleaks.tar.gz gitleaks
           echo "$PWD" >> "$GITHUB_PATH"
-      # Each case builds its own throwaway git repository, so running this in CI touches
-      # nothing in the checkout.
+      # Session lifecycle tests use disposable Git repositories, not the
+      # checkout.
       - name: Session lifecycle hook tests
         run: bash tools/claude/hooks/session-lifecycle.test.sh
       - name: Read and Stop hook tests
@@ -127,9 +114,8 @@ jobs:
           bash tools/claude/hooks/turn-failed-sound.test.sh
       - name: Session metrics tests
         run: python3 -m unittest tools/claude/metrics/test_session_metrics.py
-      # The Go guard and claude-cli: unit tests, then the SAME bash behaviour suite
-      # against the built guard — a deny in bash that turns into a silent allow in Go is
-      # the regression this exists for (GUARD_HOOK, see the test's header).
+      # Unit tests complement the shell suite, which checks verdicts from the
+      # actual Go binary.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
         with:
           go-version-file: tools/claude/guard/go.mod
@@ -153,10 +139,8 @@ jobs:
           cd ../../..
           BASHHINT_HOOK="$RUNNER_TEMP/claude-cli bashhint" bash tools/claude/hooks/posttooluse-bashhint.test.sh
 
-  # The pre-commit hook runs gitleaks too, but --no-verify skips it and the repository is
-  # public.
-  # NOTE: the binary comes from a release with a checksum rather than a third-party action
-  # — fewer trusted parties and an explicitly pinned version.
+  # Scan in CI because local pre-commit checks can be skipped. A checksum-pinned
+  # binary avoids adding a third-party action to the trust chain.
   gitleaks:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -165,8 +149,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
-          # Especially here: the scanner walks the whole working tree, and a persisted
-          # token would sit inside the very area being scanned.
+          # Keep checkout credentials out of the tree that gitleaks scans.
           persist-credentials: false
       - name: Install gitleaks
         env:

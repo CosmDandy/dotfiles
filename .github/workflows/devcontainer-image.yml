@@ -1,6 +1,5 @@
-# Prebuilt devcontainer image (platform/linux/Dockerfile), rebuilt when pins or
-# packages change and published to ghcr. Native runners for both architectures —
-# building terraform from source under QEMU would take an hour.
+# Use native runners for both architectures to avoid compiling Terraform under
+# QEMU.
 name: devcontainer-image
 
 on:
@@ -44,13 +43,11 @@ on:
       - '.github/workflows/devcontainer-image.yml'
   workflow_dispatch:
 
-# NOTE: empty at workflow level — `packages: write` here would mean every step
-# of every job, third-party actions included, can write to ghcr.
+# Grant GHCR write access only to publishing jobs, not to all jobs by default.
 permissions: {}
 
-# push-by-digest removed the race for intermediate tags, but the final
-# imagetools create still writes the mutable :<profile>, and without a queue a
-# slow old run could overwrite a fresh one.
+# Serialize publishing so a slower, older run cannot overwrite the floating
+# profile tag.
 concurrency:
   group: devcontainer-image
   cancel-in-progress: false
@@ -58,20 +55,15 @@ concurrency:
 env:
   IMAGE: ghcr.io/cosmdandy/devcontainer
 
-# NOTE: after the FIRST push the ghcr package must be made public once by hand,
-# or an anonymous docker pull during devpod up gets denied.
+# Make the GHCR package public after its first push so DevPod can pull
+# anonymously.
 jobs:
   build:
-    # guard: a workflow_dispatch from a non-main branch must not overwrite prod
-    # tags
+    # Manual runs from non-main branches must not overwrite production tags.
     if: github.ref == 'refs/heads/main'
-    # NOTE: the matrix is ONLY over architecture; profiles build sequentially
-    # inside one job. With profile as a matrix axis, the devops job rebuilt the
-    # core stage on its own runner with its own timestamps, so the layers got
-    # different digests than the core job's. The registry deduplicates by
-    # digest, so a client holding :core pulled :devops in full — 1.22 GiB extra
-    # per devpod up. Here the second build hits the same builder's local cache
-    # and the manifests share the very same blobs.
+    # Build profiles sequentially on each architecture's builder. Reusing the
+    # core-env layers lets clients that already have core avoid pulling those
+    # layers again.
     strategy:
       matrix:
         include:
@@ -87,9 +79,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
-          # NOTE: the job only reads the tree; ghcr login is a separate step.
-          # Without this the token would stay in .git/config while the whole
-          # tree goes into the docker build context.
+          # Do not persist checkout credentials in the Docker build context;
+          # GHCR login is separate.
           persist-credentials: false
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
@@ -97,30 +88,14 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      # BuildKit layer cache, kept in the registry (one ref per arch), NOT in
-      # type=gha: Actions caches are writable from unprivileged workflows and
-      # cross branch boundaries, and this job pushes prod images. A registry ref
-      # is written only with this job's packages:write token, and the job runs
-      # on main only.
-      # NOTE: ONE ref per arch, written ONLY by the devops build. mode=max there
-      # exports the intermediate stages too, so the ref already holds every core
-      # layer, and both builds read that same ref. Two refs (core, devops) could
-      # drift apart after a partial failure and hand the two builds different
-      # candidates for the core stage — which is exactly the divergence that
-      # produced the 1.22 GiB pull regression. A cache hit only reuses
-      # already-built layer blobs, so core and devops still share identical
-      # blobs: the devops build resolves its core stage from the same builder
-      # (local cache after the first build) and the same ref.
-      # NOTE: the ref shows up as a tag (buildcache-<arch>) in the public
-      # package. It is an OCI image manifest holding cache layers, not a runnable
-      # image, and devcontainer-cleanup ignores it (no immutable tag).
-      # ignore-error: a ghcr hiccup while exporting the cache must not fail the
-      # build whose image is already pushed.
-      #
-      # push-by-digest: layers and manifest go to the registry WITHOUT a tag and
-      # only the digest comes back. The old intermediate :<profile>-<arch> tags
-      # were mutable shared state through which jobs exchanged results, and they
-      # were the reason runs had to be serialised.
+      # Use a main-only registry cache written with the publishing job's package
+      # token, not an Actions cache that can be shared across branches and
+      # workflows. Both profiles read one ref per architecture; only devops
+      # exports it. Its mode=max export includes core-env, and a shared ref
+      # avoids drift after partial failures. Cache manifests are not runnable
+      # images and lack the dated tag cleanup selects. A failed cache export
+      # must not fail an already published build. Push by digest so the merge
+      # job does not depend on mutable per-arch tags.
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
         id: build-core
         with:
@@ -131,9 +106,6 @@ jobs:
             REVISION=${{ github.sha }}
           cache-from: type=registry,ref=${{ env.IMAGE }}:buildcache-${{ matrix.arch }}
           outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
-      # The second build runs on the same builder immediately after, taking the
-      # core stage from its local cache — that is what makes the lower layers
-      # one and the same blob.
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
         id: build-devops
         with:
@@ -145,8 +117,8 @@ jobs:
           cache-from: type=registry,ref=${{ env.IMAGE }}:buildcache-${{ matrix.arch }}
           cache-to: type=registry,ref=${{ env.IMAGE }}:buildcache-${{ matrix.arch }},mode=max,image-manifest=true,oci-mediatypes=true,ignore-error=true
           outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
-      # NOTE: matrix jobs cannot return outputs reliably — the last one
-      # overwrites the rest — so digests travel to the merge job as artifacts.
+      # Use per-architecture artifacts so matrix jobs cannot overwrite each
+      # other's outputs.
       - name: Export digests
         env:
           DIGEST_CORE: ${{ steps.build-core.outputs.digest }}
@@ -168,13 +140,13 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    # No checkout here: digests arrive as artifacts of this run and
-    # download-artifact uses the runtime token.
+    # No checkout needed: the runtime token can download this run's digest
+    # artifacts.
     permissions:
       contents: read
       packages: write
-      # Provenance is signed with the runner's OIDC token and published as a
-      # repository attestation — the attest steps below need both.
+      # OIDC signs provenance; attestations: write publishes it to the
+      # repository.
       id-token: write
       attestations: write
     steps:
@@ -188,8 +160,8 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      # One manifest: latest profile, immutable release and compatibility key.
-      # A manual rebuild can reuse the same SHA and compatibility key; pin by digest for exact bytes.
+      # A same-day rebuild of a commit can reuse the release tag. Pin by digest
+      # for exact bytes.
       - name: Merge per-arch digests into multi-arch manifests
         id: merge
         run: |

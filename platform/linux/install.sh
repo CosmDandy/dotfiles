@@ -39,21 +39,9 @@ if $prebuilt && ! $allow_build; then
 fi
 print_section "Profile: ${PROFILE}"
 
-# Nix install mode. Two shapes, and the difference is not cosmetic:
-#   single — /nix belongs to the user, no daemon, builds run as the user. The
-#            only shape a container can have: no init to supervise a daemon, no
-#            root at runtime, and one user with nobody to share the store with.
-#   multi  — /nix belongs to root and nix-daemon builds in a sandbox under its
-#            own nixbld users, so store signatures mean something and a build
-#            cannot reach the invoking user's files. Wanted on anything
-#            long-lived that holds real keys: servers, VMs, OrbStack machines.
-# NOTE: the probe is systemd, not "am I in a container" — an OrbStack machine
-# looks like a container by every marker (/opt/orbstack-guest, no hardware) and
-# is nevertheless a full systemd system that should get the daemon. What the
-# daemon needs is an init to be supervised by, so that is what gets asked.
-# NOTE: left to itself the upstream installer picks single-user under a pipe,
-# having no tty to ask on — which is how every machine here quietly ended up
-# single-user regardless of what it was.
+# In auto mode, use a daemon with separate build users when systemd is running,
+# including in OrbStack VMs. Use single-user Nix otherwise. Choose explicitly:
+# the upstream installer defaults to single-user without a terminal.
 NIX_INSTALL="${NIX_INSTALL:-auto}"
 if [[ "$NIX_INSTALL" == "auto" ]]; then
   if [[ -d /run/systemd/system ]]; then
@@ -63,20 +51,11 @@ if [[ "$NIX_INSTALL" == "auto" ]]; then
   fi
 fi
 
-# NOTE: nix.sh exports nothing at all unless BOTH $HOME and $USER are set — it
-# guards on them. A `docker exec`, a cron job or a systemd unit started without
-# the environment supplies neither, so sourcing the profile quietly does nothing
-# and the next command dies with "command not found: nix", pointing nowhere near
-# the cause. Caught in a bare container while testing the single-user path.
+# The single-user Nix profile needs both HOME and USER; supply USER in non-login sessions.
 export USER="${USER:-$(id -un)}"
 
-# Adopt an existing installation before deciding to create one.
-# NOTE: a non-interactive shell reads neither /etc/profile nor ~/.profile, so on
-# a machine where nix is installed `command -v nix` answers "absent" and the
-# block below runs the installer a second time. With a daemon that is not a
-# harmless no-op: the installer finds its own leftovers (/etc/bash.bashrc.backup
-# -before-nix and friends), refuses, and takes the whole run down with it —
-# after the daemon, the store and the nixbld users are all already in place.
+# Source existing Nix profiles before probing PATH: non-login shells may not load them,
+# and reinstalling a daemon can fail on its existing profile backups.
 for nix_profile in \
   /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh \
   "$HOME/.nix-profile/etc/profile.d/nix.sh"; do
@@ -130,24 +109,14 @@ fi
 [[ "$DOTFILES_ROOT" != "$HOME/.dotfiles" && ! -e "$HOME/.dotfiles" ]] && ln -sf "$DOTFILES_ROOT" "$HOME/.dotfiles"
 [[ "$DOTFILES_ROOT" != "$HOME/dotfiles" && ! -e "$HOME/dotfiles" ]] && ln -sf "$DOTFILES_ROOT" "$HOME/dotfiles"
 
-# NOTE: shallow first, full clone on failure. `--depth 1` fetches only the
-# branch tip, so the moment a submodule gains a commit while the superproject
-# still pins the previous one — the normal state between pointer bumps — the
-# pinned commit is missing and the checkout fails.
+# Try a shallow submodule fetch first, then retry without a depth limit if the pinned commit is unavailable.
 submodule_init() {
   git -C "$DOTFILES_ROOT" submodule update --init --depth 1 "$1" 2>/dev/null \
     || git -C "$DOTFILES_ROOT" submodule update --init "$1"
 }
 
-# The private submodule must come BEFORE the switch — symlinks from the home
-# modules point inside it.
-# NOTE: a HARD failure, not a warn. A missing submodule does not break the
-# install visibly, it breaks it silently: the symlink is there, the file is not,
-# git skips the missing include, and work repositories get the personal identity
-# with the wrong signing key — noticed only from invalid commits in history,
-# when fixing is expensive.
-# NOTE: the actual file is checked, not just the exit code — `submodule update`
-# returns 0 for a registered-but-not-checked-out submodule.
+# Require the private Git include before activation: Git silently falls back to
+# the personal identity and signing key if it is missing. Check the file, not just Git's exit status.
 print_section "Initializing private submodule"
 if ! submodule_init private \
    || [[ ! -f "$DOTFILES_ROOT/private/git/includes.conf" ]]; then
@@ -205,24 +174,18 @@ if [[ -x /usr/bin/zsh ]]; then
 else
   ZSH_PATH="$(command -v zsh)"
 fi
-# NOTE: compare against the ACTUAL shell from passwd, not $SHELL — in a session
-# already running zsh, $SHELL says zsh while passwd still says bash, and the
-# block was skipped.
+# Read the registered login shell from passwd; an inherited SHELL can disagree.
 CURRENT_SHELL="$(getent passwd "$(whoami)" | cut -d: -f7)"
 if [[ "$CURRENT_SHELL" != "$ZSH_PATH" ]]; then
-  # NOTE: -qx, not -q — without an exact line match the entry was duplicated on
-  # every run.
+  # Match the entire /etc/shells entry, not a substring.
   grep -qx "$ZSH_PATH" /etc/shells 2>/dev/null \
     || echo "$ZSH_PATH" | sudo tee -a /etc/shells >/dev/null
-  # NOTE: straight to sudo — plain chsh asks PAM for a password the container
-  # user does not have ("chsh: PAM: Authentication failure"). The failure used
-  # to be swallowed by `2>/dev/null || true`, so the shell silently stayed bash
-  # after every recreate.
+  # Use sudo because plain chsh asks PAM for a password the container user lacks.
   sudo chsh -s "$ZSH_PATH" "$(whoami)" \
     || echo "warn: не удалось сменить шелл на zsh — останется $CURRENT_SHELL"
 fi
 
-# Containers default to UTC; override with CONTAINER_TZ at create time.
+# Override the Europe/Moscow default with CONTAINER_TZ.
 CONTAINER_TZ="${CONTAINER_TZ:-Europe/Moscow}"
 if [[ -f "/usr/share/zoneinfo/$CONTAINER_TZ" ]]; then
   print_section "Setting timezone to ${CONTAINER_TZ}"

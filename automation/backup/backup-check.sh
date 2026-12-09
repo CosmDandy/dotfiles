@@ -1,23 +1,15 @@
 #!/usr/bin/env bash
 set -uo pipefail
 
-# Backup watchdog: checks how fresh the newest snapshot is and verifies repository
-# integrity once a week.
-#
-# NOTE: separate from backup.sh because that script can complain when it FAILED but not
-# when it was never started — and that is the typical failure: broken credentials, an
-# unloaded launchd agent, an empty Object Storage account. From the outside everything
-# looks fine right up to the day the backup is needed.
-#
-# Usage: ./backup-check.sh [--quiet]
-#   --quiet  no notification when all is well (for launchd)
+# Run the watchdog independently: the backup job cannot report that it never started.
+# Usage: ./backup-check.sh [--quiet] (--quiet suppresses success notifications only).
 
 export PATH="/opt/homebrew/bin:/run/current-system/sw/bin:/nix/var/nix/profiles/default/bin:$HOME/.nix-profile/bin:/usr/local/bin:/usr/bin:/bin"
 
 ENV_FILE="${RESTIC_ENV_FILE:-$HOME/.config/restic/env}"
-# The backup is daily, so two days is a miss rather than "the mac was off last night".
+# Allow one missed daily run before alerting.
 MAX_AGE_DAYS="${BACKUP_MAX_AGE_DAYS:-2}"
-# A full integrity check reads data back from the cloud, hence not every day.
+# Space out integrity checks to limit remote data reads.
 CHECK_EVERY_DAYS="${BACKUP_CHECK_EVERY_DAYS:-7}"
 STAMP="$HOME/.cache/restic-last-check"
 QUIET=""
@@ -87,10 +79,8 @@ fi
 
 if [ -n "$need_check" ]; then
   log "проверяю целостность репозитория"
-  # NOTE: the verdict comes from the EXIT CODE, and the three causes are told apart by the
-  # error text. Deciding by grepping for "no errors were found" made a lock, an unreachable
-  # repository and real corruption produce the same "repository is damaged" alert — the one
-  # alert you act on by restoring something that was fine.
+  # Use the exit status for success, then classify failures so lock and
+  # connectivity errors do not trigger a corruption alert.
   check_output=$(restic check --read-data-subset=2% --retry-lock 10m 2>&1)
   check_exit=$?
   if [ "$check_exit" -eq 0 ]; then
@@ -98,8 +88,6 @@ if [ -n "$need_check" ]; then
     date +%s > "$STAMP"
     log "целостность в порядке"
   elif echo "$check_output" | grep -qE "repository is already locked|unable to create.*lock"; then
-    # --retry-lock already retried and still gave up, so a live process holds the lock
-    # rather than a leftover from a previous run.
     fail "репозиторий залочен — restic check не смог взять лок даже после ретраев (10м). Проверь, не идёт ли сейчас другой restic; если процесс мёртв: restic unlock"
   elif echo "$check_output" | grep -qiE "no such host|connection refused|dial tcp|TLS handshake|context deadline exceeded|401|403|InvalidAccessKeyId|SignatureDoesNotMatch|AccessDenied|wrong password|unable to open (repository|config)"; then
     fail "репозиторий недоступен — проблема с сетью или доступами, не повреждение: $(echo "$check_output" | tail -3)"

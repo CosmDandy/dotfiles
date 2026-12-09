@@ -18,9 +18,7 @@ if [ -e '/nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh' ]; then
     . '/nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh'
 fi
 
-# primaryUser/hostname are mkDarwin parameters in flake.nix rather than an edit to a
-# tracked file — the sed over the working copy is gone, so the flake is a function of the
-# commit again and installing no longer dirties the tree.
+# mkDarwin declares the user and hostname; bootstrap does not rewrite the flake.
 print_section "Applying nix-darwin configuration"
 if command -v darwin-rebuild &> /dev/null; then
     echo "darwin-rebuild установлен"

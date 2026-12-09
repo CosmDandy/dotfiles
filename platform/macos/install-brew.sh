@@ -15,5 +15,4 @@ fi
 
 print_section "Configuring Homebrew environment"
 eval "$(/opt/homebrew/bin/brew shellenv)"
-# NOTE: shellenv for the login shell is declared in tools/zsh/.zprofile — appending it
-# here would write through the home-manager symlink straight into the repo.
+# The login shell already loads brew in tools/zsh/.zprofile; appending here would write into the clone.

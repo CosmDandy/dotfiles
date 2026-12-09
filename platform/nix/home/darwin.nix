@@ -41,22 +41,12 @@ in
 
   home.file = {
     ".hushlogin".source = link "tools/zsh/.hushlogin";
-    # NOTE: .aerospace.toml and Leader Key's config.json are NOT here — login
-    # items read them before /nix is mounted; see the loginItemConfigs hook
-    # below.
-    # NOTE: known_hosts is not here either — ssh recreates the file and destroys
-    # the symlink, so every following switch would hit a backup.
-    # NOTE: ssh configs are macOS-only. They are deliberately not shipped into
-    # containers, where ssh is needed only to reach forges over the forwarded
-    # agent — it was tried, and Linux ssh 9.6 aborts entirely ("terminating, N
-    # bad configuration options") on UseKeychain and mlkem768x25519, taking git
-    # down with it.
+    # See loginItemConfigs for AeroSpace and Leader Key. Leave known_hosts to SSH.
+    # Keep the SSH config macOS-only: Linux clients may reject Apple options or unknown algorithms.
     ".ssh/config".source = link "private/ssh/config";
-    # the whole directory, so a new file is picked up by the Include glob
-    # without editing this list
+    # Link the directory so SSH's Include glob picks up new files.
     ".ssh/config.d".source = link "private/ssh/config.d";
-    # NOTE: rbw ignores XDG_CONFIG_HOME on macOS and reads its config from
-    # Library.
+    # rbw reads from Library on macOS, regardless of XDG_CONFIG_HOME.
     "Library/Application Support/rbw/config.json".source = link "private/rbw/config.json";
     # Routes reference private network endpoints and this Mac's Ardia profile IDs.
     "Library/Application Support/com.ardia.browser/air-traffic.json".source =
@@ -72,18 +62,11 @@ in
   xdg.configFile = {
     "ardia/config.json".source = link "tools/ardia/config.json";
     "ghostty/config".source = link "tools/ghostty/config";
-    # direnvrc lives in files.nix — nix-direnv is needed in the dev container
-    # too
   };
 
   home.activation = {
-    # NOTE: login-item configs are DIRECT symlinks, not home.file. /nix is a
-    # separate encrypted volume that cannot be mounted before the user unlocks
-    # at login: measured 2026-08-16, the first mount attempt fails at 12:40:20,
-    # AeroSpace and Leader Key start at 12:40:40, and the volume is mounted only
-    # at 12:40:51. For those eleven seconds a symlink through /nix/store dangles
-    # and the app silently falls back to its default config — the whole
-    # explanation for the endless "reload config" in AeroSpace.
+    # Link directly to the clone: AeroSpace and Leader Key can start before /nix mounts
+    # and otherwise fall back to their defaults when store-backed links dangle.
     loginItemConfigs = after ''
       run ln -sfn "${dotfiles}/tools/aerospace/.aerospace.toml" \
         "$HOME/.aerospace.toml"

@@ -1,16 +1,9 @@
 #!/usr/bin/env bash
 set -uo pipefail
 
-# Insurance against the boot race: /nix sits on a separate ENCRYPTED volume with `noauto`
-# in fstab, mounted by determinate-nixd as the last phase of its init. Measured 2026-08-16:
-# boot 12:40:15, login items start 12:40:40, /nix mounted only at 12:40:51. For those
-# eleven seconds an app reading its config through the store sees a dangling symlink and
-# silently takes the default — which is how AeroSpace lost its layout every time.
-#
-# The direct symlinks in home/darwin.nix fix the cause by keeping /nix off that path. This
-# agent is the second line: it waits for the mount and asks AeroSpace to reload. It covers
-# an app that started before the symlinks were in place, and any future login item whose
-# config does go through the store.
+# Login items can start before the encrypted /nix volume mounts.
+# Direct symlinks in platform/nix/home/darwin.nix avoid that dependency;
+# reloading AeroSpace after mount is a fallback for store-backed configs.
 #
 # Usage: ./wait-nix-reload.sh [--timeout N]
 
@@ -26,8 +19,7 @@ done
 
 log() { echo "$LOG_PREFIX $*"; }
 
-# NOTE: mount(8), not test -d — the /nix mountpoint always exists, created by
-# synthetic.conf early in boot, long before the volume is there.
+# Check the mount table: synthetic.conf creates /nix even before the volume mounts.
 nix_mounted() { /sbin/mount | grep -q ' on /nix ('; }
 
 waited=0
