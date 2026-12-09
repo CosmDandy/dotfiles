@@ -1,18 +1,6 @@
 #!/usr/bin/env bash
-# Behaviour tests for turn-failed-sound.sh.
-#
-# The hook itself is /bin/sh and gates on the hardcoded macOS path
-# /System/Library/Sounds/Basso.aiff — real on this dev machine, never present on the
-# ubuntu-24.04 CI runner. So the "player invoked" case only runs where that file exists and
-# is SKIPped otherwise (same convention as the gitleaks-absent skips in
-# pretooluse-guard.test.sh); the "silent" and "always exits 0" assertions hold on both, since
-# a missing sound file and a missing player both take the hook down the same quiet path.
-#
-# The real /usr/bin/afplay is never used here — even the "present" case runs a stub, so
-# these tests never make an audible sound on the developer's machine.
-#
-# Usage: bash tools/claude/hooks/turn-failed-sound.test.sh
-# NOTE: no `set -e` — the test counts failures and must reach the end.
+# Stub the audio player. Skip only the playback assertion when the macOS sound file is
+# unavailable; still verify silent success and collect all failures.
 set -uo pipefail
 
 HOOK="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/turn-failed-sound.sh"
@@ -26,14 +14,11 @@ bad() { fail=$((fail + 1)); printf '  FAIL  %s\n' "$1"; [[ $# -gt 1 ]] && printf
 SOUND=/System/Library/Sounds/Basso.aiff
 WORK="$(mktemp -d)"
 
-# A StopFailure-shaped payload. The hook reads none of it (see its own comment: it only
-# reacts to being invoked at all), but it is fed one anyway for realism.
 INPUT="$(jq -nc \
   '{session_id:"eeee0000-0000-0000-0000-000000000001",
     cwd:"/tmp", transcript_path:"/tmp/transcript.jsonl", hook_event_name:"StopFailure"}')"
 
-# A curated PATH with no afplay at all — used both to simulate "player absent" and as the
-# base for the "player present" case's own bin dir.
+# Isolate PATH to test a genuinely missing player.
 CLEAN_BIN="$WORK/clean-bin"; mkdir -p "$CLEAN_BIN"
 for b in bash sh cat; do
   p="$(command -v "$b" 2>/dev/null)" && ln -s "$p" "$CLEAN_BIN/$b"
@@ -51,7 +36,6 @@ if [[ -f $SOUND ]]; then
   CALL_LOG="$WORK/calls.log"; : > "$CALL_LOG"
   cat > "$STUB_BIN/afplay" <<EOF
 #!/bin/sh
-# Records its own argv instead of touching real audio hardware.
 echo "\$*" >> "$CALL_LOG"
 EOF
   chmod +x "$STUB_BIN/afplay"
@@ -62,8 +46,7 @@ EOF
   [[ $RC -eq 0 ]] && ok "плеер есть — exit 0" || bad "плеер есть — exit 0" "RC=$RC"
   [[ -z $OUT ]] && ok "плеер есть — нет stdout" || bad "плеер есть — нет stdout" "$OUT"
 
-  # The player is launched with `&` (fire-and-forget) — poll briefly instead of a fixed
-  # sleep, since the background job's write can lag the hook's own exit by a beat.
+  # Poll for the background player's stub output rather than sleeping a fixed time.
   for _ in 1 2 3 4 5 6 7 8 9 10; do
     [[ -s $CALL_LOG ]] && break
     sleep 0.1

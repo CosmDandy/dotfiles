@@ -1,30 +1,6 @@
 #!/usr/bin/env zsh
 
-# Confirmation for the destructive keys, run inside the picker.
-#
-# fzf cannot ask a question on its own, but it can be TOLD what to become: this
-# script prints a list of fzf actions and fzf carries them out. Arming replaces
-# the workspace list with a plain yes/no, rewrites the prompt and turns the
-# footer into a warning naming what is about to happen. The next Enter comes
-# back here and either runs the thing or puts everything back.
-#
-# The word has to be TYPED. Selecting a row is not enough — the whole point is
-# that nothing destructive happens by reflex, and a cursor sitting on the right
-# row is exactly that reflex. So the answer is read from the search line and
-# must be exactly "yes".
-#
-# The list still holds a single "yes" row, and that is a workaround, not a
-# choice: fzf does not fire Enter when the list is empty, so typing "yes" has
-# to leave something matching or the confirmation becomes unanswerable. Pressing
-# Enter on that row without typing still cancels — the query, not the cursor,
-# is what is checked.
-#
-# NOTE: this is a script and not a chain of actions inside --bind, because fzf
-# balances parentheses when it parses a binding: a `change-prompt(workspace> )`
-# nested inside a `transform(...)` ends the transform at the wrong bracket and
-# the rest of the expression lands in the prompt. Printing the actions from
-# here keeps the nesting one level deep.
-#
+# Emit fzf actions from this helper to avoid nested bind-action parsing.
 # Usage: confirm.zsh arm <verb> <state> <targets> <id...>
 #        confirm.zsh run <state> <targets> <selected> <base> <jobs> <signal> <runner> <flag>
 
@@ -52,12 +28,8 @@ arm)
   (( $#ids > 3 )) && names="${(j:, :)ids[1,3]} and $(( $#ids - 3 )) more"
   local R=$'\e[38;2;220;50;47m' O=$'\e[0m'
 
-  # NOTE: clear-query first. Whatever was typed to find the workspace is still
-  # in the search line, and it filters the yes/no list to nothing — leaving a
-  # confirmation that cannot be answered, because fzf does not fire Enter on an
-  # empty list.
-  # NOTE: one row, and it is only there to keep Enter alive. A stray Enter with
-  # an empty query cancels. This cost a real workspace before it was written.
+  # NOTE: Clear the workspace filter and keep one `yes` row so Enter can reach the confirmation
+  # handler.
   print -rn -- "clear-query+reload(printf 'yes\\n')"
   print -rn -- "+change-prompt($verb $names — type yes> )"
   print -rn -- "+change-footer(${R}about to $what${O})"
@@ -67,8 +39,7 @@ arm)
   ;;
 
 run)
-  # $typed is the search line, not the highlighted row: the answer must be
-  # written out, every time, by hand.
+  # Authorize only when the query is exactly `yes`; the highlighted row is not consent.
   local state=$1 targets=$2 typed=$3 base=$4 jobs=$5 signal=$6 runner=$7 flag=$8
   local verb=
   [[ -r $state ]] && verb=$(< $state)

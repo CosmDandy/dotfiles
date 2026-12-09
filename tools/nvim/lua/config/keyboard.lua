@@ -42,7 +42,8 @@ function M.to_graphite(lhs)
   return table.concat(parts)
 end
 
--- langmap covers native commands, but not every multikey mapping.
+-- Use Graphite aliases for configured command mappings; `langmap` handles native commands.
+-- Leave text-entry modes alone.
 function M.map(mode, lhs, rhs, opts)
   vim.keymap.set(mode, lhs, rhs, opts)
   local ru, modes = M.to_graphite(lhs), command_modes(mode)

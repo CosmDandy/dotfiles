@@ -1,12 +1,5 @@
 #!/usr/bin/env bash
-# Tests for the session lifecycle hooks: SessionStart(compact) and SessionEnd(fold).
-#
-# Both work with files in the repository root, so every case runs in a throwaway git repo
-# created with mktemp — running against the real .dotfiles would fold a live session's
-# fragment.
-#
-# Usage: bash tools/claude/hooks/session-lifecycle.test.sh
-# NOTE: no `set -e` — the test counts failures and must reach the end.
+# Use disposable Git repos; never fold fragments from a live checkout. Collect all failures.
 set -uo pipefail
 
 HOOKS="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -68,8 +61,7 @@ grep -q 'незакрытое дело' "$R/PROGRESS.md" && ok "незакрыт
   || bad "незакрытая задача перенесена"
 grep -q 'сделанное' "$R/PROGRESS.md" && bad "закрытую задачу переносить не надо" \
   || ok "закрытая задача не перенесена"
-# Unfinished items must land in ## Next, not at the end of the file — SessionStart reads
-# only that section, and an item outside it is invisible to the next session.
+# Open items must reach the Next section SessionStart reads.
 nextblk="$(awk '/^## Next/{f=1;next} /^## /{f=0} f' "$R/PROGRESS.md")"
 grep -q 'незакрытое дело' <<<"$nextblk" && ok "незакрытая задача именно в секции ## Next" \
   || bad "незакрытая задача в секции ## Next" "попала мимо секции"

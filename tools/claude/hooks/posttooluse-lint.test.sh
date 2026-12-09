@@ -1,13 +1,5 @@
 #!/usr/bin/env bash
-# Behaviour tests for posttooluse-lint.sh.
-#
-# No real linter is required or trusted here: shellcheck/zsh/ruff/uvx/yamllint are not
-# installed in the CI job that runs this file, so every linter the hook can call is a tiny
-# stub on a curated PATH. That PATH also excludes any real linter the dev machine happens to
-# have, so "missing linter" is an actual absence, not a race with what is on PATH.
-#
-# Usage: bash tools/claude/hooks/posttooluse-lint.test.sh
-# NOTE: no `set -e` — the test counts failures and must reach the end.
+# Use stub linters and an isolated PATH; collect all failures.
 set -uo pipefail
 
 HOOK="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/posttooluse-lint.sh"
@@ -23,17 +15,13 @@ SID=cccc0000-0000-0000-0000-000000000001
 CWD="$WORK/cwd"; mkdir -p "$CWD"
 TRANSCRIPT="$WORK/transcript.jsonl"; : > "$TRANSCRIPT"
 
-# A curated PATH holding only what the hook itself needs (its interpreter and the few
-# external commands the script body calls) — no real shellcheck/zsh/ruff/yamllint leak in
-# from the dev machine, so "missing linter" means what it says.
+# Keep real linters off PATH so absence tests cannot see the host tools.
 CLEAN_BIN="$WORK/clean-bin"; mkdir -p "$CLEAN_BIN"
 for b in bash sh cat head grep dirname jq; do
   p="$(command -v "$b" 2>/dev/null)" && ln -s "$p" "$CLEAN_BIN/$b"
 done
 
-# A separate bin dir for fake linters, prepended in front of CLEAN_BIN when a case wants a
-# linter "present". Each stub only reacts to a marker string in the target file, so the same
-# stub drives both the clean and the dirty case.
+# Add marker-driven stubs only in cases requiring an installed linter.
 STUB_BIN="$WORK/stub-bin"; mkdir -p "$STUB_BIN"
 CALL_LOG="$WORK/calls.log"
 
@@ -41,8 +29,6 @@ mkstub() { # mkstub <name> <fixed message>
   local name=$1 msg=$2 f="$STUB_BIN/$1"
   cat > "$f" <<EOF
 #!/usr/bin/env bash
-# Fake linter for posttooluse-lint.test.sh: real linters are not installed in CI, so this
-# stands in and reports a fixed message only when the target file carries the marker.
 echo "$name \$*" >> "$CALL_LOG"
 file="\${*: -1}"
 grep -q BADLINT "\$file" 2>/dev/null || exit 0

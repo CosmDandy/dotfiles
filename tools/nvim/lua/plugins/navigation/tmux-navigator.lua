@@ -1,5 +1,3 @@
--- Seamless navigation between nvim splits and tmux panes with the same keys.
--- Layout: y/h/a/e = left/down/up/right, matching .tmux.conf.
 return {
   'christoomey/vim-tmux-navigator',
   cmd = {

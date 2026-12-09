@@ -1,8 +1,6 @@
--- Every picker runs on snacks.picker; telescope is gone entirely.
 return {
   'folke/snacks.nvim',
   keys = require('config.keyboard').keys {
-    -- git
     {
       '<leader>gf',
       function()
@@ -53,7 +51,6 @@ return {
       desc = '[t]odo',
     },
 
-    -- search
     {
       '<leader>sh',
       function()
@@ -133,7 +130,6 @@ return {
       desc = '[L]SP config',
     },
 
-    -- jumps between occurrences of the symbol under the cursor (snacks.words)
     {
       ']]',
       function()
@@ -177,7 +173,6 @@ return {
       desc = '[N]eovim files',
     },
 
-    -- buffers / lines
     {
       '<leader><leader>',
       function()
@@ -200,7 +195,6 @@ return {
       desc = '[/] in Open Files',
     },
 
-    -- snacks-only pickers, with no telescope equivalent
     {
       '<leader>ss',
       function()
@@ -244,9 +238,7 @@ return {
       desc = '[R]egisters',
     },
 
-    -- Symbols live in the [s]earch space rather than on gd-like LspAttach bindings —
-    -- that is where the hand looks for them. lsp_workspace_symbols runs live, querying the
-    -- server as you type.
+    -- Keep symbols under Search; workspace symbols query the server as you type.
     {
       '<leader>so',
       function()
@@ -261,8 +253,7 @@ return {
       end,
       desc = '[S]ymbols проекта',
     },
-    -- Symbols without LSP: the tree straight from treesitter, for filetypes where no
-    -- server exists or it returns no symbols (hcl, gotmpl, csv).
+    -- Use Tree-sitter symbols when LSP has none, including HCL, Go templates and CSV.
     {
       '<leader>sT',
       function()
@@ -271,7 +262,6 @@ return {
       desc = '[T]reesitter символы',
     },
 
-    -- notifications (snacks.notifier replaced :Noice history/dismiss)
     {
       '<leader>nh',
       function()

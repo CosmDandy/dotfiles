@@ -89,7 +89,8 @@ if(child){
     globalThis.fetch=fetchLocal;
     let stream;
     const reg={streamSimple(model,ctx,options){ assert.equal(options.maxRetries,0);
-      // SDK processes all SSE/normalization/abort/error paths; mock registry only supplies the synthetic credential.
+      // The SDK handles SSE parsing, normalization, aborts, and errors; the harness supplies
+      // synthetic credentials and instruments the stream.
       const cb=options.onProviderStreamEvent;
       if(diagnostic&&cb)options={...options,onProviderStreamEvent:(e,m)=>{++observerCalls;return cb(e,m);}};
       return stream=streamSimple(model,ctx,{...options,apiKey,transport:'sse'});}};

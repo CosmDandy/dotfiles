@@ -1,8 +1,6 @@
-# k9s plugins.
-# NOTE: shortcuts live on Ctrl-* so they do not collide with sorting (Shift-*) or with
-# k9s's own keys. The binaries come from nix.
+# Use Ctrl shortcuts to avoid column-sort bindings.
 plugins:
-  # image layer analysis; needs docker (OrbStack)
+  # Requires a running Docker engine.
   dive:
     shortCut: Ctrl-Y
     description: Dive image
@@ -13,11 +11,9 @@ plugins:
     args:
       - $COL-IMAGE
 
-  # NOTE: no Flux plugins here — local-lab runs ArgoCD. Switching back means adding
-  # `flux reconcile kustomization/helmrelease $NAME -n $NAMESPACE --context $CONTEXT`
-  # entries on Ctrl-R and returning fluxcd to the devops profile.
+  # NOTE: No Flux shortcuts: the local cluster uses Argo CD.
 
-  # needs `argocd login`
+  # Requires an authenticated Argo CD CLI.
   argocd-sync:
     shortCut: Ctrl-O
     description: ArgoCD sync
@@ -31,7 +27,7 @@ plugins:
       - sync
       - $NAME
 
-  # debug shell on a node through netshoot (ephemeral container)
+  # Node debugging creates a pod in the host namespaces.
   node-debug:
     shortCut: Ctrl-G
     description: Node netshoot

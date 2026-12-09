@@ -1,7 +1,5 @@
 #!/usr/bin/env bash
-# SessionStart: surface state that is easy to lose track of between sessions.
-#
-# Silent when there is nothing to report.
+# Show handoff state only when available.
 set -uo pipefail
 
 input="$(cat)"
@@ -12,9 +10,7 @@ src="$(printf '%s' "$input" | jq -r '.source // empty' 2>/dev/null)"
 out=""
 
 if [[ -n "$sid8" ]]; then
-  # The Stop hook (stop-continue.sh) reads the checklist from the MAIN checkout even
-  # when the session runs in a worktree, so name that directory: a bare file name
-  # would be written into the worktree root and never seen.
+  # Name the main checkout for checklist writers so Stop can find the file.
   cwd="$(printf '%s' "$input" | jq -r '.cwd // empty' 2>/dev/null)"
   where=""
   if [[ -n "$cwd" ]]; then
@@ -24,17 +20,11 @@ if [[ -n "$sid8" ]]; then
   out+="Session id: ${sid8}. Per-session files go under this id${where}: running handoff notes to PROGRESS.${sid8}.md (not PROGRESS.md directly), the session's task list to TODO.${sid8}.md."$'\n'
 fi
 
-# NOTE: searched from the repository ROOT, not from cwd — precompact-snapshot.sh and
-# sessionend-fold.sh work from the root, so with claude started in a subdirectory the
-# fragment would be written there while the fold looks for it in the root.
+# NOTE: Resolve handoff paths from the repository root, not a launch subdirectory.
 root="$(git rev-parse --show-toplevel 2>/dev/null)"
 [[ -n "$root" ]] || root="."
 
-# A compact replaces the conversation with a summary, and anything not on disk is lost.
-# NOTE: precompact-snapshot.sh writes its snapshot into this session's fragment, but
-# nothing read it back — SessionStart hangs on a shared matcher and did not distinguish the
-# source, showing only ## Next from the common PROGRESS.md. The snapshot was written into
-# the void at exactly the moment it was needed.
+# After compaction, return the bounded tail of this session's snapshot.
 if [[ "$src" == "compact" && -n "$sid8" && -f "$root/PROGRESS.${sid8}.md" ]]; then
   frag="$(tail -n 120 "$root/PROGRESS.${sid8}.md" | tail -c 8000)"
   if [[ -n "$frag" ]]; then

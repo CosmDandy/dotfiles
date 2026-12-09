@@ -1,10 +1,7 @@
 package main
 
-// Port of tools/tmux/pane-title.sh: builds the tmux window title from the
-// pane's pid, its current foreground command and the tmux session name.
-// Invoked by tmux itself on every status-interval tick per client
-// (`set-titles-string #(...)`), so it must stay a fast, no-argument-flags
-// drop-in: pane-title <pane_pid> <pane_current_command> <session>.
+// Build the tmux window title from pane PID, foreground command, and session name. Keep the
+// status-tick path cheap.
 
 import (
 	"fmt"
@@ -17,16 +14,10 @@ import (
 	"strings"
 )
 
-// containerGlyph is U+F01A7 (md-application-brackets-outline in some nerd
-// font sets) — the window title is drawn by the system font, not the
-// terminal font, so it needs its own glyph rather than reusing the dotted
-// circle used elsewhere (a speck in SF Pro).
+// The system font draws this title; use a container glyph that remains visible there.
 const containerGlyph = "\U000F01A7"
 
-// inContainer mirrors pane-title.sh's in_container(): true only on Linux,
-// and only inside one of the container/VZ/WSL markers it checks. CLAUDE_CLI_
-// IN_CONTAINER overrides it for tests ("1"/"0"), bypassing the filesystem —
-// unset behaviour is unchanged.
+// Container markers are Linux-only; CLAUDE_CLI_IN_CONTAINER overrides detection in tests.
 func inContainer() bool {
 	if v, ok := os.LookupEnv("CLAUDE_CLI_IN_CONTAINER"); ok {
 		return v == "1"
@@ -34,9 +25,7 @@ func inContainer() bool {
 	if runtime.GOOS != "linux" {
 		return false
 	}
-	// os.Stat, not Lstat: the original is `[ -e path ]`, which follows
-	// symlinks and reports false for a dangling one — Lstat would report
-	// true for a broken symlink at any of these marker paths.
+	// Follow symlinks so a dangling marker does not count.
 	exists := func(path string) bool {
 		_, err := os.Stat(path)
 		return err == nil
@@ -126,10 +115,8 @@ func runPaneTitle(args []string) {
 		label = ""
 	}
 
-	// NOTE: Claude Code is either a node wrapper (devcontainers) or the
-	// native binary, whose comm is its version number — so "claude" is
-	// looked for in the args of any process on the pane's tty, which does
-	// not depend on the depth of the process tree.
+	// NOTE: Inspect arguments on the pane's TTY: the process name may be Node or a version
+	// number.
 	if cmd == "node" || (len(cmd) > 0 && cmd[0] >= '0' && cmd[0] <= '9') {
 		if tty := paneTTY(panePID); tty != "" {
 			if agent := ttyAgent(tty); agent != "" {

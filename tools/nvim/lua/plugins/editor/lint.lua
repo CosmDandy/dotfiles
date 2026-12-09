@@ -1,5 +1,3 @@
--- nvim-lint [https://github.com/mfussenegger/nvim-lint]
--- A fast linter that works without an LSP connection.
 return {
   {
     'mfussenegger/nvim-lint',
@@ -16,7 +14,7 @@ return {
         terraform = { 'tflint' },
       }
 
-      -- NOTE: mypy is slow, so it runs on save only, not on every BufEnter/InsertLeave
+      -- NOTE: Run slow mypy checks on save only.
       vim.api.nvim_create_autocmd('BufWritePost', {
         group = vim.api.nvim_create_augroup('lint-mypy', { clear = true }),
         pattern = '*.py',
@@ -27,10 +25,7 @@ return {
         end,
       })
 
-      -- golangci-lint runs a dozen analyzers over the whole package, so it
-      -- belongs on save rather than in linters_by_ft — there it would inherit
-      -- the TextChanged trigger below and fire on every keystroke. Same reason
-      -- mypy is handled separately above.
+      -- Run package-wide golangci-lint on save, not through the edit-triggered linter table.
       vim.api.nvim_create_autocmd('BufWritePost', {
         group = vim.api.nvim_create_augroup('lint-golangci', { clear = true }),
         pattern = '*.go',
@@ -41,10 +36,8 @@ return {
         end,
       })
 
-      -- ansible-lint prints paths relative to its own cwd (the ansible.cfg directory, see
-      -- below), while the errorformat parser resolves them against nvim's :pwd and drops
-      -- whatever lands in another buffer — every finding vanished. Anchor them to the
-      -- linter's cwd first.
+      -- Anchor ansible-lint's relative paths to its cwd before parsing, or findings are
+      -- dropped.
       local ansible_parser = lint.linters.ansible_lint.parser
       lint.linters.ansible_lint.parser = function(output, bufnr, linter_cwd)
         output = output:gsub('[^\n]+', function(line)
@@ -55,12 +48,8 @@ return {
         return ansible_parser(output, bufnr, linter_cwd)
       end
 
-      -- tflint --recursive reports a module it could not load under `errors`, which the
-      -- stock parser ignores: a broken module showed no findings at all, silently. An
-      -- error naming this file lands on its line; one about this file's module, or a
-      -- global one (a bad .tflint.hcl), on line 1.
-      -- NOTE: the module is compared whole: tflint names the one it runs in '.', and a
-      -- prefix test put a parent's error on every file of its nested modules.
+      -- Surface tflint's JSON `errors`, not just `issues`. Use the reported location or line 1;
+      -- match the module exactly so parent errors do not leak into child modules.
       local tflint_parser = lint.linters.tflint.parser
       lint.linters.tflint.parser = function(output, bufnr, ...)
         local diagnostics = tflint_parser(output, bufnr, ...)
@@ -86,13 +75,10 @@ return {
 
       local lint_augroup = vim.api.nvim_create_augroup('lint', { clear = true })
       local timer = assert((vim.uv or vim.loop).new_timer())
-      -- NOTE: linters without stdin (ansible-lint, tflint) read the file from disk, so on
-      -- TextChanged they would lint the stale saved copy and pay a full process start per
-      -- edit. They run on read and write only; the flag survives the debounce, so a
-      -- BufWritePost+TextChanged burst still gets its disk run.
+      -- NOTE: Disk-only linters run on read/write, not stale unsaved edits. Latch the event
+      -- across the debounce.
       local disk_due = false
-      -- BufReadPost fires once per open, unlike BufEnter which fires on every window
-      -- focus; the 100ms debounce collapses a burst of events into one lint run
+      -- Lint on read rather than on every window focus.
       vim.api.nvim_create_autocmd({ 'BufReadPost', 'BufWritePost', 'InsertLeave', 'TextChanged' }, {
         group = lint_augroup,
         callback = function(args)
@@ -110,10 +96,8 @@ return {
                 return
               end
               local ft = vim.bo.filetype
-              -- a compound filetype without its own entry (yaml.docker-compose,
-              -- yaml.helm-values) takes its base's linters; yaml.ansible has its own
               local ft_linters = lint.linters_by_ft[ft] or lint.linters_by_ft[vim.split(ft, '.', { plain = true })[1]] or {}
-              -- a sops file is ciphertext: yamllint only reported line-length on its values
+              -- Skip yamllint on SOPS ciphertext; length findings are noise.
               if vim.tbl_contains(ft_linters, 'yamllint') and vim.fn.search('^sops:', 'nw') > 0 then
                 ft_linters = vim.tbl_filter(function(n)
                   return n ~= 'yamllint'
@@ -139,9 +123,8 @@ return {
                 end
                 vim.notify('Linters not installed: ' .. table.concat(new_missing, ', '), vim.log.levels.WARN, { title = 'nvim-lint' })
               end
-              -- NOTE: ansible-lint resolves roles through ansible.cfg, which a repo may keep
-              -- in a subdirectory (ansible/); run from the repo root it reported every role
-              -- as missing. It runs from the nearest directory that has one.
+              -- NOTE: Run from the nearest `ansible.cfg` so role resolution works in nested
+              -- projects.
               local rest = {}
               local ansible_root = vim.fs.root(0, 'ansible.cfg')
               for _, name in ipairs(available) do

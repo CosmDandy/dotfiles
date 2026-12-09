@@ -4,7 +4,7 @@ return {
     branch = 'main',
     lazy = false,
     build = ':TSUpdate',
-    -- textobject queries (functions/classes/blocks), consumed through mini.ai
+    -- Keep textobject queries for mini.ai.
     dependencies = {
       { 'nvim-treesitter/nvim-treesitter-textobjects', branch = 'main' },
     },
@@ -35,15 +35,11 @@ return {
         'terraform',
         'jinja',
         'toml',
-        -- ansible.cfg, odoo.conf and friends (dosini)
         'ini',
         'xml',
         'regex',
         'vim',
         'vimdoc',
-        -- go family: gomod/gosum cover go.mod and go.sum, gowork the
-        -- multi-module workspace file. gotmpl below is unrelated — it is
-        -- the template dialect helm charts are written in.
         'go',
         'gomod',
         'gosum',
@@ -51,15 +47,12 @@ return {
         'gotmpl',
         'helm',
         'jsonnet',
-        -- the machine's own configuration language; without it flake.nix opened as text
         'nix',
-        -- commit messages and interactive rebase are written here too
         'gitcommit',
         'git_rebase',
       }
-      -- NOTE: asynchronous in an interactive session so startup is not delayed, but
-      -- headless (image build, home-manager activation) it WAITS — otherwise nvim exits
-      -- before compilation finishes and a random subset of parsers lands in the image.
+      -- NOTE: Wait for parser installation headlessly so image builds and activation do not
+      -- exit mid-compile.
       pcall(function()
         local handle = ts.install(ensure)
         if handle and #vim.api.nvim_list_uis() == 0 then
@@ -67,32 +60,21 @@ return {
         end
       end)
 
-      -- NOTE: ft → parser where the names differ, or language.get_lang returns nil and
-      -- there is no highlighting at all.
+      -- NOTE: Map filetypes whose names differ from the installed Jinja parser.
       pcall(vim.treesitter.language.register, 'jinja', { 'jinja2', 'htmldjango' })
 
-      -- Highlighting and folds come from core vim.treesitter, indentation from the plugin.
-      -- NOTE: the plugin stays ONLY as a parser installer and a source of queries — nvim
-      -- core ships 7 parsers and no installer, so it cannot be dropped entirely.
+      -- Core handles highlighting and folds; the plugin supplies parsers, queries and
+      -- indentation.
 
-      -- Incremental selection by the parse tree: <C-space> expands to the next node up,
-      -- <BS> steps back.
-      -- NOTE: hand-written because the incremental_selection module was cut from
-      -- nvim-treesitter along with the old module system on the main branch, and upstream
-      -- offered no replacement.
-      -- NOTE: the stack is per buffer and reset when visual mode ends, or the next
-      -- expansion would continue from the previous selection's node.
+      -- NOTE: The main branch no longer provides incremental selection. Reset each buffer's
+      -- stack when Visual mode ends.
       local sel_stack = {}
-      -- NOTE: "we are changing the mode ourselves" flag. Without it the autocommand below
-      -- read the mode switch inside select_range as the user leaving visual and cleared
-      -- the stack — every second expansion restarted from the cursor and the selection
-      -- collapsed to a point instead of moving to the parent.
+      -- NOTE: Ignore our own mode transitions so reselecting a range does not clear the stack.
       local ts_internal = false
 
       local function select_range(sr, sc, er, ec)
-        -- NOTE: treesitter ranges are zero-indexed and end-exclusive while visual mode is
-        -- one-indexed and inclusive. ec == 0 means the node ends at the very start of line
-        -- er, so the last included character is at the end of the previous line.
+        -- NOTE: Convert zero-based, end-exclusive ranges to Visual endpoints; end column zero
+        -- means the previous line's end.
         if ec == 0 and er > 0 then
           er = er - 1
           ec = #vim.fn.getline(er + 1)
@@ -116,8 +98,7 @@ return {
           sel_stack[buf] = st
           node = vim.treesitter.get_node()
         else
-          -- NOTE: climb until the range actually changes — nested nodes often share one,
-          -- and such a step would look like the key doing nothing.
+          -- NOTE: Skip ancestors with the same range so expansion always changes the selection.
           local prev = st[#st]
           node = prev
           repeat
@@ -162,28 +143,21 @@ return {
           if ft == '' then
             return
           end
-          -- NOTE: the parser load + first parse/highlight is real CPU work (~20ms,
-          -- measured), not just a require, and FileType runs synchronously while the
-          -- buffer is being opened. vim.schedule moves it off the opening-buffers path
-          -- onto the next event-loop tick — imperceptible to the user, but it lets
-          -- nvim draw the buffer first instead of blocking on it.
+          -- NOTE: Defer the initial parser load and highlight off synchronous `FileType`.
           local win = vim.api.nvim_get_current_win()
           vim.schedule(function()
             if not vim.api.nvim_buf_is_valid(buf) then
               return
             end
             local lang = vim.treesitter.language.get_lang(ft) or ft
-            -- highlighting only when the parser is available (pcall guards the first run)
             if pcall(vim.treesitter.start, buf, lang) then
-              -- window may have closed or moved on by the time this runs; vim.wo[win][n]
-              -- only accepts bufnr 0 (the window's current buffer), hence the check above
-              -- instead of passing buf directly
+              -- After scheduling, recheck the window and buffer; window-local buffer options
+              -- require the current buffer (`0`).
               if vim.api.nvim_win_is_valid(win) and vim.api.nvim_win_get_buf(win) == buf then
                 vim.wo[win][0].foldmethod = 'expr'
                 vim.wo[win][0].foldexpr = 'v:lua.vim.treesitter.foldexpr()'
                 vim.wo[win][0].foldlevel = 99
               end
-              -- indentation from nvim-treesitter (marked experimental upstream)
               vim.bo[buf].indentexpr = "v:lua.require'nvim-treesitter'.indentexpr()"
             end
           end)

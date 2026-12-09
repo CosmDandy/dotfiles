@@ -2,7 +2,6 @@ return {
   'lewis6991/gitsigns.nvim',
   event = 'VeryLazy',
   opts = {
-    -- unstaged changes use a thin bar, staged a thick one
     signs = {
       add = { text = '│' },
       change = { text = '│' },
@@ -10,18 +9,14 @@ return {
       topdelete = { text = '‾' },
       changedelete = { text = '~' },
     },
-    -- separate signs for staged hunks, so the index is visible at a glance
     signs_staged = {
       add = { text = '┃' },
       change = { text = '┃' },
       delete = { text = '_' },
       topdelete = { text = '‾' },
     },
-    -- word-level highlighting inside the buffer
     word_diff = true,
-    -- signs on untracked files too, so they can be staged hunk by hunk without git add
     attach_to_untracked = true,
-    -- current-line blame at the end of the line; <leader>gt toggles it
     current_line_blame = true,
     current_line_blame_opts = {
       delay = 2500,
@@ -43,7 +38,6 @@ return {
         require('config.keyboard').map(mode, l, r, opts)
       end
 
-      -- Navigation
       map('n', ']c', function()
         if vim.wo.diff then
           vim.cmd.normal { ']c', bang = true }
@@ -60,8 +54,6 @@ return {
         end
       end, { desc = 'Previous git [c]hange' })
 
-      -- Actions
-      -- visual mode
       map('v', '<leader>gs', function()
         gitsigns.stage_hunk { vim.fn.line '.', vim.fn.line 'v' }
       end, { desc = '[s]tage hunk' })
@@ -69,7 +61,6 @@ return {
         gitsigns.reset_hunk { vim.fn.line '.', vim.fn.line 'v' }
       end, { desc = '[r]eset hunk' })
 
-      -- normal mode
       map('n', '<leader>gs', gitsigns.stage_hunk, { desc = '[s]tage hunk' })
       map('n', '<leader>gr', gitsigns.reset_hunk, { desc = '[r]eset hunk' })
       map('n', '<leader>gS', gitsigns.stage_buffer, { desc = '[S]tage buffer' })

@@ -1,8 +1,5 @@
 #!/usr/bin/env bash
-# Tests for sessionend-metrics.sh: one metrics row per session, replaced on re-run.
-#
-# Usage: bash tools/claude/hooks/sessionend-metrics.test.sh
-# NOTE: no `set -e` — the test counts failures and must reach the end.
+# Verify that re-running a session replaces its metrics row. Collect all failures.
 set -uo pipefail
 
 HOOK="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/sessionend-metrics.sh"

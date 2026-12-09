@@ -49,8 +49,8 @@ function verifiedBlocks(diff: string, before: string, after: string): DiffBlock[
   const blocks: DiffBlock[] = [];
   let block: DiffBlock | undefined;
   let old = 0, next = 0;
-  // The result can race another write. Require the stored diff to explain both snapshots,
-  // including unchanged runs outside the hunks, before attributing a change to any scope.
+  // Verify the diff against both snapshots, including unchanged lines outside hunks, before
+  // assigning scopes; another write may have intervened.
   for (const line of diff.split("\n")) {
     if (/^ +\.\.\.$/.test(line)) { block = undefined; continue; }
     const match = /^([+\- ]) *(\d+) (.*)$/.exec(line);

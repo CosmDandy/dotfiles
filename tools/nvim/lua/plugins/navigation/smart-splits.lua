@@ -1,23 +1,6 @@
--- Split resize mode on <C-w>R — the direct analogue of prefix+R in tmux. Enter it, press
--- y/h/a/e as many times as needed, Escape leaves. Same layout as navigation, but it moves
--- the border instead of the focus.
---
--- NOTE: a plugin rather than the built-in `vertical resize` because the vanilla commands
--- change the SIZE OF THE CURRENT WINDOW instead of moving a specific border — at the right
--- edge `<C-w><` moves the left one, which feels like pressing the wrong key. resize_left
--- moves the left border regardless of where the window sits, and behaves the same in a
--- grid mixing vertical and horizontal splits.
---
--- NOTE: multiplexer_integration carries the resize through into tmux once an nvim split
--- hits the edge; the plugin calls tmux over its CLI, so no extra bindings in .tmux.conf.
---
--- NOTE: the mode is a getcharstr loop, NOT a which-key hydra. which-key is disabled by
--- buftype (terminal/quickfix/help/nofile/prompt) and its popup never opens there, so the
--- mode would fall apart in exactly the windows one most wants to resize — verified in
--- :help, where the popup did not appear and the keys did not arrive.
---
--- NOTE: unlike tmux, an unbound key is returned to the buffer through feedkeys. The
--- symmetry is broken deliberately: in an editor a lost character costs more.
+-- Resize borders with y/h/a/e, matching tmux; built-in resize changes window size instead.
+-- smart-splits hands off at the tmux edge. Read keys directly because which-key is disabled in
+-- utility buffers, and feed unmatched input back to the editor.
 local keyboard = require 'config.keyboard'
 local DIRS = { y = 'left', h = 'down', a = 'up', e = 'right' }
 

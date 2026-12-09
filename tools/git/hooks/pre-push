@@ -1,12 +1,7 @@
 #!/usr/bin/env bash
 
-# pre-push: защита main/master (force-push, удаление) + gitleaks по диапазону,
-# который реально уезжает на remote.
-#
-# `git commit --no-verify` обходит pre-commit целиком — это последний локальный
-# рубеж. Отсутствие gitleaks — отказ, а не тихий пропуск (как в pre-commit):
-# молчаливый пропуск однажды сделал непросканированные коммиты похожими на
-# просканированные. Осознанный обход — только GITLEAKS_SKIP=1.
+# This is a second local secret-scanning check: block protected-branch deletion and scan
+# outgoing revisions. Fail closed if Gitleaks is missing.
 
 protected_branches="main master"
 current_branch=$(git symbolic-ref --short HEAD 2> /dev/null)
@@ -28,8 +23,7 @@ while read -r _local_ref local_sha remote_ref remote_sha; do
     [ "$remote_branch" = "$branch" ] && is_protected=1
   done
 
-  # Удаление ветки — local_sha нулевой, сканировать нечего. Удаление защищённой
-  # ветки — та же дыра, что force-push, поэтому тоже под запретом.
+  # A deletion has no outgoing commits to scan. Still reject deletion of a protected branch.
   if [ "$local_sha" = "$zero_sha" ]; then
     if [ "$is_protected" = "1" ]; then
       echo "❌ Deleting protected branch '$remote_branch' is not allowed" >&2
@@ -38,16 +32,15 @@ while read -r _local_ref local_sha remote_ref remote_sha; do
     continue
   fi
 
-  # Пуш в защищённую ветку не из неё самой — как раньше.
+  # Disabled: require pushes to a protected branch to come from that same checked-out branch.
   # if [ "$is_protected" = "1" ] && [ "$current_branch" != "$remote_branch" ]; then
   #   echo "❌ Pushing to '$remote_branch' from '$current_branch' is not allowed" >&2
   #   status=1
   #   continue
   # fi
 
-  # Force-push (non-fast-forward) в защищённую ветку — единственный сценарий
-  # с необратимой потерей истории. Старая проверка смотрела только на имя
-  # ветки: находясь на main, `git push --force` в main проходил свободно.
+  # Disabled: reject non-fast-forward updates to protected branches because they can discard
+  # branch history.
   # if [ "$is_protected" = "1" ] && [ "$remote_sha" != "$zero_sha" ]; then
   #   if ! git merge-base --is-ancestor "$remote_sha" "$local_sha" 2>/dev/null; then
   #     echo "❌ Force-push (non-fast-forward) to '$remote_branch' is not allowed" >&2
@@ -56,10 +49,8 @@ while read -r _local_ref local_sha remote_ref remote_sha; do
   #   fi
   # fi
 
-  # Новый ref — remote_sha нулевой, диапазон "sha1..sha2" тут не работает.
-  # Сканируем только то, чего ещё нет ни на одной remote-ветке: иначе пуш
-  # нового branch, созданного от main, гонял бы gitleaks по всей истории main
-  # (минуты вместо секунд).
+  # A new ref has no old tip for a two-dot range. Exclude commits reachable from local
+  # remote-tracking refs to avoid rescanning known history.
   if [ "$remote_sha" = "$zero_sha" ]; then
     log_opts="$local_sha --not --remotes"
   else

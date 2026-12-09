@@ -1,22 +1,15 @@
-# .gitignore_global
-
-# Игнорировать файлы macOS
 .DS_Store
 
-# Игнорировать файлы IDE
 .idea/
 .vscode/
 
-# Игнорировать node_modules
 node_modules/
 
 .claude
 
-# Хендофф между сессиями — рабочая заметка, а не содержимое проекта.
-# Конвенция кросс-проектная, поэтому игнор глобальный.
+# Session handoffs are cross-project working notes, not project files.
 PROGRESS.md
-# Per-session фрагменты хендоффа (несколько параллельных агентов в одном репо).
+# Separate handoff fragments let parallel sessions share a repository.
 PROGRESS.*.md
-# План сессии — та же конвенция. Голый TODO.md сознательно НЕ игнорируется:
-# во многих репозиториях это нормальный файл проекта, и глобальный игнор его спрячет.
+# Ignore session-specific plans only. A plain `TODO.md` may belong to the project.
 TODO.*.md

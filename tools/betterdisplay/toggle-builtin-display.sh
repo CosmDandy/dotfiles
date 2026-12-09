@@ -1,15 +1,12 @@
 #!/bin/bash
 
-# Required parameters:
 # @raycast.schemaVersion 1
 # @raycast.title Toggle Built-in Display
 # @raycast.mode silent
 
-# Optional parameters:
 # @raycast.icon 🖥️
 # @raycast.packageName BetterDisplay
 
-# Documentation:
 # @raycast.description Подключить/отключить встроенный дисплей MacBook (BetterDisplay Pro).
 # @raycast.author CosmDandy
 

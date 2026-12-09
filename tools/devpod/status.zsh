@@ -1,18 +1,6 @@
 #!/usr/bin/env zsh
 
-# The pickers' header: one line, and only when something is wrong with what the
-# rows say. Empty output is the normal case — a line that always says "fine"
-# stops being read, and the one day it says otherwise goes unseen with it.
-#
-# Two things are worth a line:
-#   - a host that did not answer the last collection. Its rows already say
-#     "host silent"; this names the host once, with the likely cause.
-#   - a refresh in flight on top of rows older than a minute, so stale states
-#     on screen are known to be about to change.
-#
-# A script and not a function: fzf's transform-header runs a command, and the
-# picker re-asks it every time fresh rows land.
-#
+# Picker header: report unanswered probes or a refresh over stale rows; otherwise print nothing.
 # Usage: status.zsh <snapshot>
 
 emulate -L zsh
@@ -41,9 +29,8 @@ for line in ${(f)"$(< $snap)"}; do
   [[ $c[2] == unknown ]] && silent+=(${${c[4]}/#-/local docker})
 done
 
-# NOTE: the refresh's half-written table is the in-flight marker. It exists
-# exactly while a collection runs and is renamed over the snapshot when it
-# ends, so there is no flag to set or forget to clear.
+# NOTE: Snapshot temp files are a best-effort refresh marker; interrupted runs can leave one
+# behind.
 local -a busy=( $snap.*(N) )
 
 if (( $#silent )); then

@@ -1,8 +1,5 @@
-# Solarized Light for k9s, mapped after the solarized-osaka nvim theme.
-# Canonical palette: https://ethanschoonover.com/solarized/
-# base03 #002b36  base02 #073642  base01 #586e75  base00 #657b83
-# base0  #839496  base1  #93a1a1  base2  #eee8d5  base3  #fdf6e3
-# The paired dark skin is solarized-dark.yaml: same structure, mirrored neutrals.
+# Solarized (https://ethanschoonover.com/solarized/), adapted from solarized-osaka. Keep accents
+# paired with solarized-dark.yaml.
 
 # --- neutrals (light) ---
 bg:       &bg       default   # прозрачный — фон берётся из терминала

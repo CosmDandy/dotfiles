@@ -1,7 +1,4 @@
--- Claude Code is started by hand in its own tmux pane; the plugin does NOT create it. The
--- provider below only manages where that pane lives — the plugin's commands move the live
--- session between a separate tmux window and a split beside nvim. Same process, and the ws
--- connection is never broken.
+-- Move the existing Claude tmux pane without restarting its process or IDE connection.
 local pane_script = vim.env.HOME .. '/.dotfiles/tools/tmux/claude-pane.sh'
 
 local function pane(action)
@@ -10,8 +7,7 @@ local function pane(action)
   end
   local cmd = { pane_script, action }
   if vim.env.TMUX_PANE then
-    -- NOTE: the nvim pane's window, not the active one — the active pane may already be
-    -- claude itself.
+    -- NOTE: Target Neovim's pane, not the active pane, which may be Claude.
     table.insert(cmd, vim.env.TMUX_PANE)
   end
   vim.system(cmd)
@@ -19,7 +15,7 @@ end
 
 local tmux_provider = {
   setup = function() end,
-  -- focus == false only ever comes from the plugin's ensure_visible path
+  -- Show without focusing when the plugin requests it.
   open = function(_, _, _, focus)
     pane(focus == false and 'show' or 'focus')
   end,
@@ -35,13 +31,12 @@ local tmux_provider = {
   ensure_visible = function()
     pane 'show'
   end,
-  -- there is no terminal inside nvim, so no buffer exists and ClaudeCodeSendText is out
+  -- There is no Neovim terminal buffer for `ClaudeCodeSendText`.
   get_active_bufnr = function()
     return nil
   end,
-  -- NOTE: always true on purpose — returning false drops the plugin into its native
-  -- provider, which opens a SECOND claude right inside an nvim buffer. Outside tmux the
-  -- provider simply does nothing, like the previous 'none'.
+  -- NOTE: Always report available to prevent native fallback from launching a second Claude.
+  -- Outside tmux the provider is a no-op.
   is_available = function()
     return true
   end,
@@ -49,24 +44,19 @@ local tmux_provider = {
 
 return {
   'coder/claudecode.nvim',
-  -- NOTE: VeryLazy rather than lazy=false gives the same eager start (auto_start raises the
-  -- WS server and the lock file right after nvim starts, so an external claude in the
-  -- neighbouring pane still picks up the IDE integration) but off the synchronous startup
-  -- path — the full keys spec below would trigger loading on the first press anyway.
+  -- NOTE: Start the IDE websocket and lock file for external Claude on `VeryLazy`, off
+  -- synchronous startup.
   event = 'VeryLazy',
   opts = {
     terminal = {
       provider = tmux_provider,
     },
     track_selection = true,
-    -- after sending a line the focus goes straight to the claude pane, which is pulled into
-    -- the split; C-y comes back to the code
     focus_after_send = true,
     diff_opts = {
       layout = 'vertical',
       open_in_new_tab = false,
       keep_terminal_focus = false,
-      -- rejecting a new file closes the placeholder window instead of leaving an empty buffer
       on_new_file_reject = 'close_window',
     },
   },

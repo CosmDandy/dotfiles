@@ -1,13 +1,6 @@
 #!/usr/bin/env bash
-# Behaviour tests for stop-continue.sh.
-#
-# Each case works against a throwaway git repo (mktemp) and a private HOME (mktemp),
-# so the per-session state under ~/.claude/.state/stop-continue never touches the real
-# one and repos never collide with each other's TODO.<sid8>.md.
-#
-# Usage: bash tools/claude/hooks/stop-continue.test.sh
-# Needs jq (so does the hook).
-# NOTE: no `set -e` — the test counts failures and must reach the end.
+# Use disposable repos and a private HOME for checklist and counter state. Requires jq; collect
+# all failures.
 set -uo pipefail
 
 HOOK="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/stop-continue.sh"
@@ -29,9 +22,7 @@ newrepo() {
   printf '%s' "$r"
 }
 
-# mktranscript <text> -> path to a one-line JSONL transcript whose sole assistant
-# record has this text. Used only by the fallback path when last_assistant_message
-# is absent from the input.
+# Emit one assistant record for the missing-last-message fallback.
 mktranscript() {
   local f; f="$(mktemp)"
   jq -nc --arg t "$1" '{type:"assistant", message:{content:[{type:"text", text:$t}]}}' > "$f"

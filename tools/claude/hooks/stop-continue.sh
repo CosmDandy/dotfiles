@@ -1,33 +1,8 @@
 #!/usr/bin/env bash
-# Stop: keep an unattended run on its own checklist, with a hard cap on how many
-# times this hook may nudge it.
-#
-# Usage: before starting an unattended run, write its open items to
-# TODO.<sid8>.md (sid8 = first 8 chars of session_id — sessionstart-state.sh
-# already tells the model this convention) as markdown checkboxes: `- [ ]` open,
-# `- [x]` done. As long as that file exists and has open items, a Stop with no
-# stated blocker gets sent back with a short reminder naming the first 5 open
-# items, instead of ending the turn.
-#
-# Cap: at most STOP_CONTINUE_MAX (default 3) automatic continuations per session
-# — a genuinely stuck run must end and get reviewed, not repeat forever. Do not
-# run this alongside `/goal`: that is a second, unrelated Stop hook deciding
-# whether to continue from a spoken condition instead of a checklist, and the
-# two stacking is exactly how one audited session got 578 Stop-hook firings and
-# 1.3B input tokens out of a goal with no checkable condition.
-#
-# NOTE: stop_hook_active=true is the NORMAL state on every continuation this
-# hook itself grants — per the hooks reference (code.claude.com/docs/en/hooks.md,
-# Stop input), it is "true when Claude Code is already continuing as a result of
-# a stop hook". Exiting silently on it would cap this hook at exactly one
-# continuation ever, which defeats the feature; it IS the intended re-entry
-# path. What actually bounds the loop is the persistent per-session counter
-# below, which does not depend on stop_hook_active at all.
-#
-# NOTE: never block from an uncertain read. If the transcript fallback for the
-# last message can't be parsed at all, the hook stays silent rather than
-# blocking on a guess — a wrong "let it stop" costs one review, a wrong "keep
-# going" can spend the rest of the cap on nothing.
+# Continue an unattended run only from its own open TODO checkboxes. Show at most five items and
+# cap automatic continuations per session (default three). Do not combine with `/goal`. Re-entry
+# is expected; the persisted counter bounds it. Never nudge when the last response cannot be
+# assessed.
 set -uo pipefail
 
 input="$(cat)"
@@ -44,9 +19,7 @@ cd "$cwd" 2>/dev/null || exit 0
 root="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
 [[ -n "$root" ]] || exit 0
 
-# NOTE: same worktree redirection as sessionend-fold.sh — the checklist lives in
-# the MAIN checkout, not under --show-toplevel, whenever this session is running
-# from a worktree. Told apart by git-dir differing from common-dir.
+# NOTE: Resolve the checklist in the main checkout for linked worktrees.
 gitdir="$(git rev-parse --path-format=absolute --git-dir 2>/dev/null)"
 common="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"
 if [[ -n "$common" && "$gitdir" != "$common" ]]; then
@@ -78,18 +51,8 @@ if [[ "$have_last_msg" != "true" ]]; then
   [[ $? -eq 0 ]] || exit 0
 fi
 
-# Job-list conventions (see CLAUDE.md): a line starting with one of these, or a
-# statement that the run itself is blocked, means it already reported its own stop
-# condition — nudging it again would talk over that report. The keyword may sit
-# behind a list marker, a CLAUDE.md block label (✘ ! ? ») or markdown bold, and
-# CLAUDE.md's own dead-end label `✘ failed` counts with or without a colon.
-# NOTE: "blocked" alone is not a blocker: "the guard blocked the command" and
-# "non-blocking" are ordinary progress prose. Only the run saying it IS blocked
-# counts — "blocked on/by …", a line starting with "blocked:", or the Russian
-# "заблокирован(а/о)" / "блокирует" as a statement, not "разблокирован".
-# NOTE: Cyrillic is matched with explicit [Зз]/[Бб] — under LC_ALL=C (hooks in a
-# headless container) `grep -i` folds ASCII only, and the sentence-initial
-# "Заблокирован:" was slipping through.
+# Honor explicit blocker or completion reports, including Markdown labels. Do not treat
+# incidental 'blocked' prose as a report. Match Cyrillic case explicitly under the C locale.
 lead='^[[:space:]]*(-|\*|>|✘|✔|!|\?|»)?[[:space:]]*(\*\*|__|`)?'
 if grep -qiE "${lead}(needs input|failed|result)(\*\*|__|\`)?:" <<<"$msg_text" \
   || grep -qE '^[[:space:]]*✘[[:space:]]*failed' <<<"$msg_text" \
@@ -116,8 +79,7 @@ if [[ -f "$state" ]]; then
   [[ "$count" =~ ^[0-9]+$ ]] || count=0
 fi
 
-# NOTE: GNU form first — BSD md5sum does not exist at all under that name, only
-# `md5`, which prints the bare digest when reading stdin (no filename to prefix).
+# NOTE: Try GNU md5sum first, then BSD md5.
 items_hash="$(printf '%s' "$open_items" | md5sum 2>/dev/null | awk '{print $1}')"
 [[ -n "$items_hash" ]] || items_hash="$(printf '%s' "$open_items" | md5 2>/dev/null)"
 
@@ -126,9 +88,7 @@ if [[ -n "$transcript" && -f "$transcript" ]]; then
   cur_size="$(stat -c %s "$transcript" 2>/dev/null || stat -f %z "$transcript" 2>/dev/null)"
 fi
 
-# Stuck: the exact same open items as the last continuation, and nothing new on
-# the transcript since — another nudge would only repeat itself forever, so stop
-# regardless of how much of the cap is left.
+# Stop when the open-item hash and transcript size are unchanged, even below the cap.
 if [[ -n "$prev_hash" && "$items_hash" == "$prev_hash" \
   && -n "$prev_size" && -n "$cur_size" && "$cur_size" == "$prev_size" ]]; then
   exit 0

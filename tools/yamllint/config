@@ -1,8 +1,4 @@
-# User-level fallback: yamllint reads it only when the project has no .yamllint
-# of its own. Mirrors the rules ansible-lint runs yamllint with
-# (ansiblelint/data/.yamllint), so plain yaml and ansible files are held to the
-# same standard instead of the strict upstream default (80 columns,
-# document-start, truthy on GitHub Actions' `on:`).
+# User-level fallback based on ansible-lint; the GitHub Actions exception is below.
 extends: default
 
 rules:

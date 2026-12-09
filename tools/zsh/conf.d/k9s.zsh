@@ -1,7 +1,5 @@
-# k9s: switches the Solarized skin to match the terminal background, detected by
-# _term_is_light (OSC 11). config.yaml keeps `skin: solarized`, and the wrapper repoints
-# the solarized.yaml symlink at the dark or light file.
-# Override: K9S_THEME=light|dark
+# Keep `skin: solarized`; repoint the skin symlink for the detected background or
+# `K9S_THEME=light|dark`.
 k9s() {
     local theme skindir="${XDG_CONFIG_HOME:-$HOME/.config}/k9s/skins"
     case "$K9S_THEME" in

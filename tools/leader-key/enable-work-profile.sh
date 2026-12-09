@@ -1,18 +1,13 @@
 #!/bin/bash
 
-# Required parameters:
 # @raycast.schemaVersion 1
 # @raycast.title Enable Work Profile
 # @raycast.mode silent
 
-# Optional parameters:
 # @raycast.icon 🤖
 
-# Documentation:
 # @raycast.author CosmDandy
 
-# NOTE: /System/Volumes/Data/Applications is the same directory as /Applications through a
-# firmlink, so the paths are written in the short form.
 open /Applications/Telegram.app
 open /Applications/Microsoft\ Teams.app
 open /System/Applications/Mail.app

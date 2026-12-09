@@ -1,4 +1,3 @@
-# Atuin — command history synced to a private server.
 # Full option reference: https://docs.atuin.sh/configuration/config/
 
 auto_sync = true
@@ -8,33 +7,25 @@ sync_frequency = "30m"
 
 search_mode = "fuzzy"
 filter_mode = "host"
-# history across the whole git tree instead of a single cwd — enables the "workspace"
-# filter mode. Without it, history in a monorepo is torn apart by subdirectory.
+# Make workspace search available across repository subdirectories.
 workspaces = true
-# after && || | append to the line instead of replacing it
 command_chaining = true
 
 style = "full"
 inline_height = 0 # 0 = always fullscreen
-# NOTE: the Up arrow is "peek at the last command", not a full search, so it gets its own
-# compact height while fullscreen stays with Ctrl+R.
+# NOTE: Keep Up-arrow search compact and Ctrl+R fullscreen.
 inline_height_shell_up_key_binding = 15
 ctrl_n_shortcuts = true # ctrl+1..9 instead of alt for numeric shortcuts
 show_help = false
 show_tabs = false
 
-# skip commands matching the default secret patterns (AWS, GH PAT, Slack, Stripe)
 secrets_filter = true
-# NOTE: do not record layout misses. A command starting with Cyrillic can never run — no
-# binary in PATH has a Cyrillic name — while Cyrillic in arguments, paths and comments is
-# still recorded, because it can only appear after the first token.
+# NOTE: Skip likely layout mistakes at the start of a command; allow Cyrillic in arguments.
 history_filter = ["^\\s*\\p{Cyrillic}"]
-# Enter runs the command; Tab returns it to the shell for editing
 enter_accept = true
 
 [stats]
-# Keep the top list about work, not about moving around and shell syntax. This only
-# affects `atuin stats` — history and search still record everything.
+# Exclude routine commands from stats, not from recorded history.
 ignored_commands = [
   # navigation and looking at things
   "cd",
@@ -50,8 +41,7 @@ ignored_commands = [
   "exit",
   "source",
   "which",
-  # shell syntax, not commands. A multi-line `while true; do ...` is split by newline,
-  # so its continuation lines surface as separate "commands".
+  # Shell syntax that can clutter stats.
   "echo",
   "export",
   "eval",
@@ -66,7 +56,7 @@ ignored_commands = [
   "do",
   "done",
   "#",
-  # same split, but for flags continuing an `ansible-playbook -e` / `curl -w` line
+  # Standalone continuation flags seen in stats.
   "-e",
   "-w",
   # own aliases whose whole point is being too short to be worth a row
@@ -76,13 +66,8 @@ ignored_commands = [
   "dpd",
   "v"
 ]
-# Count the subcommand as part of the command, so `devpod up` and `devpod ssh` are separate
-# rows rather than one lumped `devpod`.
-# NOTE: this list REPLACES the upstream default entirely, so the whole upstream set is
-# repeated here plus everything below.
-# Only tools whose second token is a verb belong here. `ssh`, `ping`, `curl`, `scp` and the
-# git-clone aliases take an argument there instead — listing them would shatter one row
-# into one per host or repo.
+# This list replaces the defaults. Include commands whose next word is a subcommand, not a
+# target.
 common_subcommands = [
   # vcs and forges
   "git",
@@ -214,8 +199,7 @@ common_subcommands = [
 [keys]
 prefix = 'h'
 
-# NOTE: disabled on purpose — the search runs in the current pane. With enabled = true
-# atuin inside tmux opens it as a centred popup instead.
+# NOTE: Keep surrounding panes visible during search.
 [tmux]
 enabled = false
 

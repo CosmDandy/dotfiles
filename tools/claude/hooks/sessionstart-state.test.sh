@@ -1,9 +1,5 @@
 #!/usr/bin/env bash
-# Behaviour tests for sessionstart-state.sh.
-#
-# Usage: bash tools/claude/hooks/sessionstart-state.test.sh
-# Needs jq (so does the hook).
-# NOTE: no `set -e` — the test counts failures and must reach the end.
+# Requires jq; collect all failures.
 set -uo pipefail
 
 HOOK="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/sessionstart-state.sh"
@@ -22,10 +18,8 @@ newrepo() {
   printf '%s' "$r"
 }
 
-# run_hook <sid> <source> <cwd> -> sets OUT (raw stdout) and CTX (additionalContext, or "").
-# NOTE: the hook derives its repo root from `git rev-parse --show-toplevel` with no -C, i.e.
-# from its OWN process cwd — the JSON .cwd field is only used for the worktree "where" line.
-# So the test must actually cd into $cwd, not just report it in the JSON.
+# Assert raw output and context; change process cwd because payload cwd only supplies the path
+# hint.
 run_hook() {
   local sid=$1 src=$2 cwd=$3
   OUT="$(jq -nc --arg s "$sid" --arg src "$src" --arg c "$cwd" \
@@ -61,8 +55,7 @@ rm -rf "$R" "$HOME"
 printf '\n== Session id: именует ОСНОВНОЙ checkout, даже запущенный из воркетри ==\n'
 HOME="$(mktemp -d)"; export HOME
 R="$(newrepo)"
-# mktemp on macOS returns a /var/... path that is itself a symlink into /private/var/...;
-# git resolves symlinks, so comparing against the raw mktemp path would never match.
+# Use physical paths to match Git's resolution of macOS temp paths.
 R="$(cd "$R" && pwd -P)"
 SID=33334444-0000-0000-0000-000000000002
 SID8=33334444
@@ -95,8 +88,8 @@ run_hook "$SID" "startup" "$R"
 [[ $CTX == *"PROGRESS.ffffffff.md"* ]] && ok "чужой PROGRESS-фрагмент назван" \
   || bad "чужой PROGRESS-фрагмент назван" "$CTX"
 [[ $CTX == *"TODO.ffffffff.md"* ]] && ok "чужой TODO назван" || bad "чужой TODO назван" "$CTX"
-# The bare filename "PROGRESS.<sid8>.md" legitimately appears in the "Session id:" line
-# above; only the absolute path in the "other sessions" listing would mean it leaked there.
+# Check the absolute path in the other-session listing, not the legitimate filename in the
+# session banner.
 [[ $CTX != *"$R/PROGRESS.${SID8}.md"* ]] && ok "собственный фрагмент не попал в список чужих" \
   || bad "собственный фрагмент не в списке чужих" "$CTX"
 rm -rf "$R" "$HOME"

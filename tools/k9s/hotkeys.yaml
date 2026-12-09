@@ -1,5 +1,4 @@
-# Quick jumps to the frequent views.
-# NOTE: Shift-<digit> on purpose — the letters are taken by column sorting.
+# Leave Shift+letters available for column sorting.
 hotKeys:
   shift-1:
     shortCut: Shift-1

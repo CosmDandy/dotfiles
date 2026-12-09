@@ -455,7 +455,7 @@ function knowledgeCard(action: string, data: Record<string, unknown> | undefined
       if (data.can_create_child === true && !data.body) return { summary: "Eligible for first fact", fields };
     }
     if (summary || typeof data.error === "string") return { summary: summary ?? "Not applied", fields };
-    // Historical synchronous replies only; a queue result takes precedence over any PR field.
+    // Use legacy synchronous PR fields only when no queue state is present.
     if (!proposal || status !== undefined || typeof data.new_pr !== "boolean"
         || typeof data.pr !== "string" || typeof data.path !== "string") return undefined;
     const number = /\/pull\/(\d+)\/?$/.exec(data.pr)?.[1];

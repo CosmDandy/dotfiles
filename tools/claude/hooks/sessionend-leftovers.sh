@@ -1,16 +1,6 @@
 #!/usr/bin/env bash
-# SessionEnd: list what this session created in git and did not clean up — worktrees and
-# branches — as open items in TODO.<sid8>.md, which sessionend-fold.sh then carries into
-# PROGRESS.md ## Next for the next session to see.
-#
-# A hook rather than a rule because the rule exists (CLAUDE.md: "delete that branch and its
-# worktree") and the transcripts say it is not followed: of 22 sessions that created a
-# branch or worktree, 2 cleaned up fully, 9 partially, 9 not at all; four sessions shared
-# one worktree branch and two force-deleted other sessions' branches. Nothing is removed
-# here — another live session may be using the branch — the leftover is only written down.
-#
-# Must run BEFORE sessionend-fold.sh in settings.json (hooks run in list order).
-# NOTE: no `set -e` — a grep with no match is the normal path here.
+# Report session-created Git leftovers as open TODO items; do not delete them. If enabled, run
+# before folding so those items are included. No grep match is normal.
 set -uo pipefail
 
 input="$(cat)"
@@ -22,8 +12,7 @@ sid8="${sid:0:8}"
 
 cd "$cwd" 2>/dev/null || exit 0
 root="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
-# NOTE: same worktree redirection as sessionend-fold.sh — the TODO lives in the MAIN
-# checkout, and `git worktree list` / `git branch` are answered from there.
+# NOTE: Resolve the main checkout for worktree inventory and TODO output.
 gitdir="$(git rev-parse --path-format=absolute --git-dir 2>/dev/null)"
 common="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"
 if [[ -n "$common" && "$gitdir" != "$common" ]]; then

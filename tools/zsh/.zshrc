@@ -1,12 +1,7 @@
 # Terminal compatibility
 
-# NOTE: the verdict is cached per TERM value, not hardcoded. `infocmp` is a
-# process spawn on every shell — 3-7 ms — for an answer that changes only when
-# the terminfo database does. An allowlist would have been wrong here: the value
-# most likely to be MISSING is xterm-ghostty inside a container, which is the
-# exact case this check exists for, so it must still be asked once per machine.
-# Both outcomes are remembered; a container without the entry pays the spawn
-# once, not on every shell.
+# NOTE: Cache both terminfo outcomes per `TERM`; probe instead of assuming remote hosts know
+# `xterm-ghostty`.
 () {
     local dir=${XDG_CACHE_HOME:-$HOME/.cache}/zsh
     local ok=$dir/term-ok-$TERM bad=$dir/term-bad-$TERM
@@ -69,18 +64,12 @@ _defer_arm() {
 
 # External environment
 
-# NOTE: never hardcode this — the repo is ~/.dotfiles on macOS and ~/dotfiles on
-# Linux, and the `(N)` globs below skip missing paths without a word.
+# NOTE: Resolve the checkout path for macOS and Linux.
 export DOTFILES_DIR="${HOME}/.dotfiles"
 [[ ! -d "$DOTFILES_DIR" ]] && export DOTFILES_DIR="${HOME}/dotfiles"
 
-# NOTE: whitelist, not `set -a` — that exported every token in .env into every
-# child process. Anything not listed here stays a shell variable, so a new .env
-# entry does not leak by default.
-# NOTE: two possible homes. On the mac the file is the repo's own .env; in a
-# container it is delivered by `dp secrets` as a 0600 file, because the devpod
-# --workspace-env-file route wrote the same values into /etc/envfile.json with
-# mode 644, where every process in the container could read them.
+# NOTE: Prefer the workspace `work.env` over the checkout `.env`; export only the allowlist so
+# new entries are not inherited by default.
 () {
     local f
     for f in "$HOME/.config/dp/work.env" "$DOTFILES_DIR/.env"; do
@@ -90,9 +79,7 @@ export DOTFILES_DIR="${HOME}/.dotfiles"
 if [[ -n $_DP_ENV_FILE ]]; then
     source "$_DP_ENV_FILE"
     () {
-        # NOTE: no GITLAB_TOKEN here on purpose. glab keeps token and default
-        # host in its own config (`dp secrets <id> gitlab` writes it in a
-        # container), and an exported GITLAB_TOKEN would override that token.
+        # NOTE: Leave `GITLAB_TOKEN` unexported so it cannot override glab's configured token.
         local -a keep=(JIRA_URL JIRA_USERNAME JIRA_API_TOKEN TIMING_MCP_URL)
         local -a found=()
         local line v
@@ -110,8 +97,7 @@ if [[ -n $_DP_ENV_FILE ]]; then
     }
 fi
 
-# Linux containers have no Keychain, so they authenticate with a long-lived
-# OAuth token written at workspace creation. The file never exists on the mac.
+# Load the workspace OAuth token from its private file.
 if [[ -r "$HOME/.config/claude/token" ]]; then
     export CLAUDE_CODE_OAUTH_TOKEN="$(<"$HOME/.config/claude/token")"
 fi
@@ -122,16 +108,12 @@ fi
 
 # SSH agent forwarding across a tmux reattach
 
-# NOTE: mkdir before ln — in a container ~/.ssh may not exist at all now that
-# github's keys are baked into /etc/ssh/ssh_known_hosts and nothing creates the
-# directory.
+# NOTE: Create `~/.ssh` first; system known_hosts does not require a user directory.
 if [[ -n "$SSH_AUTH_SOCK" && "$SSH_AUTH_SOCK" != "$HOME/.ssh/ssh_auth_sock" ]]; then
     mkdir -p -m 700 "$HOME/.ssh"
     ln -sf "$SSH_AUTH_SOCK" "$HOME/.ssh/ssh_auth_sock"
 fi
-# NOTE: export only when the socket is alive; unconditionally it pointed at last
-# session's dead symlink and ssh reported a connection error instead of "no
-# agent".
+# NOTE: Export the stable path only if it resolves to a socket.
 [[ -S "$HOME/.ssh/ssh_auth_sock" ]] && export SSH_AUTH_SOCK="$HOME/.ssh/ssh_auth_sock"
 
 # zsh options
@@ -159,25 +141,18 @@ setopt HIST_SAVE_NO_DUPS
 setopt HIST_FIND_NO_DUPS
 setopt HIST_VERIFY          # show !! and !$ in the line instead of running them
 setopt SHARE_HISTORY
-# NOTE: set here because we now skip the system /etc/zshrc, which used to set it.
-# With SHARE_HISTORY every shell rewrites the file constantly; fcntl locking is
-# what keeps a dozen of them from corrupting each other's entries, and the
-# lock-file fallback is the weaker option.
+# NOTE: Use fcntl locking for shared history even when the system rc is skipped.
 setopt HIST_FCNTL_LOCK
 
 # Completion system
 
-# NOTE: dedupe before touching fpath. nix-darwin's /etc/zshenv re-runs
-# set-environment for every zsh process, so fpath arrives with 62 entries for 25
-# unique directories and compinit walks every duplicate.
+# NOTE: Deduplicate before `compinit` walks `fpath`.
 typeset -U path fpath
 
 # Cache only — no hand-written completions are kept in the repo any more.
 fpath=("${XDG_CACHE_HOME:-$HOME/.cache}/zsh/completions" $fpath)
 
-# NOTE: nobody else adds these. On Linux there is no nix-darwin, so without this
-# line nix-package completions were missing entirely; zinit adds its own
-# directory 150 lines below, i.e. after compinit.
+# NOTE: Add Nix and zinit completion directories before `compinit`, including on Linux.
 () {
     local d
     for d in "$HOME/.nix-profile/share/zsh/site-functions" \
@@ -187,9 +162,7 @@ fpath=("${XDG_CACHE_HOME:-$HOME/.cache}/zsh/completions" $fpath)
     done
 }
 
-# Generate CLI completions into the cache when missing.
-# NOTE: count files before and after — with -C compinit reads the dump instead
-# of fpath and would not see a freshly created _tool for up to a day.
+# Invalidate the dump when CLI completion files are added; `-C` would reuse it.
 typeset -g _comp_fresh=0
 () {
     local cdir="${XDG_CACHE_HOME:-$HOME/.cache}/zsh/completions"
@@ -214,16 +187,8 @@ typeset -g _comp_fresh=0
 }
 
 autoload -Uz compinit
-# NOTE: deferred, and FIRST in the queue. Everything else that touches
-# completions — the zinit completions plugin, bashcompinit, terraform,
-# argcomplete — is queued behind it, because they add to fpath or wrap
-# `complete`, and both only mean anything once compinit has run.
-# Cost of deferring: Tab does nothing for the few ms between the prompt
-# appearing and this running.
-# NOTE: the anonymous function is not cosmetic — `(#q...)` needs EXTENDED_GLOB,
-# which zinit only enables three hundred lines below. Without it the cache
-# branch was unreachable and every start paid a full compinit: 1.45s against
-# 0.13s.
+# NOTE: Queue `compinit` first, ahead of completion consumers. `(#q…)` requires `EXTENDED_GLOB`
+# here.
 _compinit_run() {
     setopt local_options extended_glob
     # NOTE: our OWN dump file. Debian's /etc/zsh/zshrc runs a global compinit
@@ -265,8 +230,7 @@ alias lt='eza --tree --level=2 --icons'
 alias grep='grep --color=auto'
 alias diff='diff --color=auto'
 alias less='less -R'
-# NOTE: the alias covers only a hand-typed less; git, man and kubectl start
-# their own pager and need the same flags through the variable.
+# NOTE: Programs that launch their own pager need `LESS`; a shell alias does not reach them.
 export LESS='-R -F -X -i'
 export LESSHISTFILE=/dev/null
 
@@ -299,16 +263,14 @@ alias lzd='lazydocker'
 
 # DevPod
 
-# NOTE: `devpod ssh` tunnels the caller's SSH_AUTH_SOCK itself and never reads
-# the `Host *.devpod` IdentityAgent, so without this wrapper the full main agent
-# goes into the container.
+# NOTE: DevPod forwards the caller's agent socket, not the `IdentityAgent` selected by OpenSSH;
+# prefer the dedicated socket.
 devpod() {
     local sock="$HOME/.local/state/ssh-agents/devpod.sock"
     if [[ -S "$sock" ]]; then
         SSH_AUTH_SOCK="$sock" command devpod "$@"
     else
-        # NOTE: warn instead of falling through silently — a dead launchd agent
-        # once cost a whole `devpod up`, reported only as a bare git exit 128.
+        # NOTE: Warn on macOS before falling back to the main agent.
         if [[ "$OSTYPE" == darwin* ]]; then
             local label="org.nixos.ssh-devpod-agent"
             print -u2 "devpod: dedicated agent socket is down, container gets the main agent instead"
@@ -414,33 +376,18 @@ autoload -Uz _zinit
 
 # External tool integrations
 
-# Each of these tools prints a shell script and we eval it. Printing it costs a
-# process spawn per shell — measured 17 ms for starship, 42 for atuin, 26 for
-# direnv — and a terminal tab that opens once an hour never gets those cheap.
-# So the script is generated once into the cache and sourced from there, and
-# regenerated only when the binary itself is newer.
-# NOTE: safe to cache — nothing in the output is baked at generation time. The
-# two lines that looked per-run (atuin's ATUIN_SESSION, starship's
-# STARSHIP_SESSION_KEY) are code that runs when the script is SOURCED, so every
-# shell still gets its own value.
+# Cache generated init scripts; Atuin and Starship assign their session IDs when sourced, not
+# when generated.
 _init_cached() {
     emulate -L zsh
-    # NOTE: and then turn LOCAL_OPTIONS back off before sourcing. `emulate -L`
-    # implies it, so every `setopt` the sourced script runs would be undone the
-    # moment this function returns — starship sets PROMPT_SUBST, and without it
-    # the prompt printed its own `$(starship prompt …)` as literal text.
+    # NOTE: Disable `LOCAL_OPTIONS` so init options such as Starship's `PROMPT_SUBST` survive
+    # this helper.
     unsetopt local_options
     local tool=$1; shift
     (( $+commands[$tool] )) || return 0
     local file="${XDG_CACHE_HOME:-$HOME/.cache}/zsh/init-${tool}.zsh"
-    # NOTE: the cache is stamped with the RESOLVED path of the binary, not with
-    # a timestamp. Under nix every file in the store carries mtime 1970 and so
-    # does the profile symlink, so `-nt` can never fire — while the script being
-    # cached may hold an absolute store path that the next garbage collection
-    # removes. That is exactly how direnv broke: the hook pointed at a store
-    # path that no longer existed, and every prompt in every container answered
-    # "no such file or directory" instead of loading .envrc.
-    # A cache written before this existed has no stamp, so it is rebuilt once.
+    # NOTE: Key the cache by resolved executable path, not mtime: Nix paths change and cached
+    # hooks can point into a collected store path.
     local real=${commands[$tool]:A} stamp="$file.src" prev=
     [[ -r $stamp ]] && prev=$(<$stamp)
     if [[ ! -s $file || $prev != $real ]]; then
@@ -461,10 +408,7 @@ _init_cached starship starship init zsh
 
 # Prompt behaviour on top of starship
 
-# NOTE: starship's git engine (gitoxide) spawns `git config --show-origin …` on
-# every prompt only to locate the system gitconfig — 6 of 20 ms. The variable
-# skips that lookup and is set for starship's own process alone, so the git you
-# run still reads the system config (credential.helper lives there).
+# NOTE: Skip system Git config only for Starship's prompt; normal Git still needs it.
 PROMPT=${PROMPT//'$('/'$(GIT_CONFIG_NOSYSTEM=1 '}
 RPROMPT=${RPROMPT//'$('/'$(GIT_CONFIG_NOSYSTEM=1 '}
 
@@ -496,69 +440,20 @@ autoload -Uz add-zle-hook-widget add-zsh-hook
 add-zle-hook-widget line-finish _prompt_collapse
 add-zsh-hook precmd _prompt_restore
 
-# fzf is configured here but NOT wired into zle — see the note further down.
-# Its only callers are the pickers in conf.d, which pipe their own rows in.
+# Pickers supply their own rows. Do not initialize fzf widgets: Atuin owns history search.
 if (($+commands[fzf])); then
-    # NOTE: DEFAULT_COMMAND only matters when fzf is started with no input on
-    # stdin. The CTRL_T and ALT_C variants went with the widgets that used them.
     (($+commands[fd])) && export FZF_DEFAULT_COMMAND='fd --type f --hidden --follow --exclude .git'
-    # --color=base16 keeps the parts nobody tunes (info, spinner, prompt) on the
-    # terminal palette. The keys that carry the theme are set in hex by the
-    # wrapper below, and deliberately NOT by index: in Solarized the ANSI 0-15
-    # map is IDENTICAL in light and dark, so an index cannot express "lighter in
-    # the light theme". Worse, ghostty's iTerm2 preset puts #bbb5a2 at index 7,
-    # far darker than Solarized's own base2 — the selection bar came out a grey
-    # slab. The hex values below are the ones nvim already uses, so a picker and
-    # an editor buffer highlight the current line identically.
-    # NOTE: --gutter=' ' erases the column of '▌' fzf draws down the left edge
-    # (its default gutter character) in the same tone as the text.
-    # NOTE: minimal plus ONE border, not the `full` preset — full frames every
-    # section separately (input, header, list), which is six rows of chrome
-    # around three rows of content. --style must stay ahead of --border and
-    # --info here: a preset resets them, so it would undo both.
-    # NOTE: horizontal, i.e. no side rails, because with them fzf draws every
-    # section rule one column PAST the right inner padding — measured at 1 left
-    # against 0 right, the same for --header-border, --list-border=top and
-    # --input-border=bottom, and --padding only shifts the pair. Without the
-    # side rails there is no right edge to be short of, and the gap between the
-    # frame and the text goes with it.
-    # NOTE: `~` makes the height a ceiling instead of a constant — the window
-    # grows with the list. The ceiling is in ROWS, not per cent: 40% of a tall
-    # terminal is a wall of empty frame, and the useful size of a picker does
-    # not depend on how big the window happens to be.
-    # NOTE: --header-border=bottom is the one rule inside the frame — without it
-    # the header runs straight into the first item.
-    # NOTE: kept as the base so the theme can be re-applied on top of it
-    # without stacking; _fzf_theme_apply rebuilds FZF_DEFAULT_OPTS from here.
+    # Apply the preset first: it resets border and info options. A row-based ceiling keeps
+    # short lists compact; horizontal borders avoid the asymmetric side gutter.
+    # Theme switches rebuild options from this base rather than stacking color overrides.
     typeset -g _FZF_BASE_OPTS='--height=~15 --layout=reverse --style=minimal --border=horizontal --header-border=bottom --color=base16,gutter:-1 --gutter=" " --info=inline-right --prompt="❯ " --pointer="▸" --marker="✓"'
-    # NOTE: guard on -t 0, not `-o zle` — `fzf --zsh` has no guard of its own
-    # and floods stderr in headless runs, while -i enables the zle option even
-    # without a terminal.
-    # NOTE: no `eval "$(fzf --zsh)"`. Those widgets — Ctrl-T, Ctrl-R, Alt-C —
-    # went unused: history is atuin's and the pickers here feed fzf their own
-    # input. It cost a process spawn per shell plus six bindkey lines whose only
-    # job was to undo the bindings fzf had just made, and the ordering rule
-    # "fzf strictly before atuin" existed for the same reason. All of it goes.
 
-    # Which theme to paint the pickers in. 0 = dark, 1 = light.
-    #
-    # NOTE: asked of the OS or of an env var — NEVER of the terminal at startup.
-    # The OSC 11 query below has to put the tty in raw mode and read it, and
-    # anything typed before that read is swallowed. Measured with A/B runs:
-    # characters typed 150 ms after a tmux window opened reached the prompt with
-    # the probe disabled and vanished with it enabled. A shell must not touch
-    # the terminal before its first prompt, however cheap the query looks.
+    # Use an override or OS setting at startup; OSC 11 reads the tty and can consume typeahead.
     _term_bg_is_dark() {
         emulate -L zsh
-        # An explicit answer wins: this is how a container learns the theme,
-        # since it has no system setting to read.
+        # An explicit override takes precedence, including in containers.
         [[ -n $DP_TERM_BG ]] && { [[ $DP_TERM_BG == dark ]]; return }
-        # NOTE: cached, because `defaults read` is not the 9 ms it measures as in
-        # isolation — inside a real startup a trace put it at 31 ms, a third of
-        # the whole pre-prompt path, for a value that changes twice a day. The
-        # file is read in microseconds; one shell every five minutes pays the
-        # process, and `term-theme` forces a refresh when the flip must be seen
-        # at once.
+        # NOTE: Cache the macOS appearance lookup; `term-theme` updates the cache.
         local cache=${XDG_CACHE_HOME:-$HOME/.cache}/zsh/term-bg
         local -a fresh=($cache(Nms-300))
         if (( $#fresh )); then
@@ -576,44 +471,26 @@ if (($+commands[fzf])); then
         return 0    # container, nobody said otherwise: dark
     }
 
-    # Ask the TERMINAL itself. This is the only thing that works where the OS
-    # cannot answer — a container over ssh, where ghostty still replies through
-    # tmux and the ssh channel (verified from inside a devcontainer).
-    # NOTE: deliberately NOT called at startup; see the note above. Run it from
-    # a prompt, where eating the input queue costs nothing because it is empty.
+    # Probe the terminal only on explicit request, outside startup and picker pipelines.
     _term_bg_probe() {
         emulate -L zsh
         local old reply
-        # NOTE: the guard is opening /dev/tty, not `[[ -r /dev/tty ]]` — the
-        # device node exists and is world-readable even for a process with no
-        # controlling terminal, so only the open tells the truth. This is what
-        # keeps headless runs from touching the terminal at all.
-        # NOTE: the braces catch the SHELL's own complaint, not stty's. With no
-        # controlling terminal the `< /dev/tty` redirection is what fails, and
-        # zsh prints "device not configured" itself — a plain `2>/dev/null` on
-        # the command silences the wrong process.
+        # NOTE: Open `/dev/tty` to check for a controlling terminal; the group catches zsh's
+        # redirection error.
         { old=$(stty -g < /dev/tty) } 2>/dev/null || return 2
         {
             stty raw -echo < /dev/tty
             print -n '\e]11;?\e\\' > /dev/tty
-            # NOTE: -d '\' stops at the ST terminator. Reading until the timeout
-            # instead costs the whole 200 ms on every picker; this is ~8 ms.
+            # NOTE: Stop at the OSC ST terminator instead of waiting for timeout.
             IFS= read -r -s -t 0.2 -d '\' reply < /dev/tty
-            # NOTE: a late answer is worse than no answer — it is still queued
-            # on the tty and the NEXT program reads it as typed input. Seen for
-            # real: `11;rgb:fdfd/f6f6/e3e3` appeared in an fzf query line, since
-            # tmux hands the reply to a pane that is not the active one only
-            # when it gets around to it. So wait once more, and if it is still
-            # not a colour, swallow whatever is queued before letting go of the
-            # terminal.
+            # NOTE: Retry/drain a late OSC reply so it cannot become the next program's input.
             [[ $reply == *rgb:* ]] || IFS= read -r -s -t 0.3 -d '\' reply < /dev/tty
             if [[ $reply != *rgb:* ]]; then
                 local junk
                 while IFS= read -r -s -t 0.02 -k 1 junk < /dev/tty; do :; done
             fi
         } always {
-            # a terminal left in raw mode is a dead shell — restore it even if
-            # the read is interrupted
+            # Restore tty settings even if the read is interrupted.
             stty "$old" < /dev/tty
         }
         [[ $reply == *rgb:* ]] || return 2
@@ -622,9 +499,7 @@ if (($+commands[fzf])); then
         (( $#ch == 3 )) || return 2
         # rgb:RRRR/GGGG/BBBB — 16 bits per channel, the high byte decides
         local hex=${ch[1]:0:2}${ch[2]:0:2}${ch[3]:0:2}
-        # NOTE: plain globs. `##` here would need EXTENDED_GLOB, which
-        # `emulate -L zsh` does not set, and the pattern would quietly match
-        # nothing at all.
+        # NOTE: Use plain globs: `emulate -L zsh` does not enable `EXTENDED_GLOB`.
         [[ $hex == ?????? && $hex != *[^0-9a-fA-F]* ]] || return 2
         local -i r=16#${hex:0:2} g=16#${hex:2:2} b=16#${hex:4:2}
         (( (r * 299 + g * 587 + b * 114) / 1000 < 128 ))
@@ -681,45 +556,34 @@ if (($+commands[fzf])); then
     }
 fi
 
-# NOTE: atuin is the heaviest of the three even from cache — it defines the
-# widgets and spawns `atuin uuid` for the session id. Ctrl-R is unusable for the
-# few milliseconds between the prompt appearing and this running.
-# NOTE: the bindkey corrections MUST live in the same deferred unit, after the
-# init. They exist to undo bindings atuin makes, so running them at file scope
-# now — before atuin loads — would leave atuin's own bindings in place, which is
-# how '?' turned into a blocking AI request and vi navigation lost k and /.
+# NOTE: Initialize Atuin before restoring its overwritten bindings; Ctrl-R is unavailable until
+# deferred setup runs.
 _atuin_setup() {
     _init_cached atuin atuin init zsh
     # '?' back to a plain character on an empty prompt
     bindkey -r '?' 2> /dev/null
     bindkey -M viins '?' self-insert 2> /dev/null
-    # vicmd: stock widget names verified with `bindkey -M vicmd`
-    # (up-line-or-history, not vi-up-line-or-history)
+    # Use the stock `up-line-or-history` widget.
     bindkey -M vicmd 'k' up-line-or-history 2> /dev/null
     bindkey -M vicmd '/' vi-history-search-backward 2> /dev/null
     # The same keys in Graphite, in command mode only.
     bindkey -M vicmd 'т' up-line-or-history 2> /dev/null
     bindkey -M vicmd 'ъ' vi-history-search-backward 2> /dev/null
-    # Defined in conf.d/atuin.zsh, which is sourced long before this runs. It
-    # lives there because containers run an older copy of THIS file, baked into
-    # the image, while conf.d is read from the clone and arrives with a pull.
+    # Install the widget override from `conf.d/atuin.zsh` after Atuin creates its widgets.
     _atuin_inline_height
 }
 defer _atuin_setup
 
-# NOTE: deferred too. The hook fires on the NEXT prompt, so a directory with an
-# .envrc entered in the very first prompt activates one prompt later.
+# NOTE: Deferred direnv first sees `.envrc` at the next prompt.
 defer _init_cached direnv direnv hook zsh
 
-# bash-style completions. NOTE: deferred behind _compinit_run — `bashcompinit`
-# and every `complete -C` below are meaningless until compinit has set the
-# completion system up, and compinit no longer runs at file scope.
+# Run Bash-style completion registration after `compinit`.
 _bashcomp_init() {
     autoload -U +X bashcompinit && bashcompinit
     # dynamic path so it survives a nix update
     (($+commands[terraform])) && complete -o nospace -C "$(command -v terraform)" terraform
 
-    # ansible via argcomplete, cached so python is not spawned on every start
+    # Cache argcomplete output to avoid spawning Python at each startup.
     if (($+commands[register-python-argcomplete])); then
         local af="${XDG_CACHE_HOME:-$HOME/.cache}/zsh/completions/ansible-argcomplete.zsh"
         if [[ ! -f "$af" ]]; then

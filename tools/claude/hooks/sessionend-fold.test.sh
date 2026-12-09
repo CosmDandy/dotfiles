@@ -1,12 +1,5 @@
 #!/usr/bin/env bash
-# Behaviour tests for sessionend-fold.sh.
-#
-# Every case works against a throwaway git repo (mktemp) — running against a real checkout
-# would fold a live session's fragment.
-#
-# Usage: bash tools/claude/hooks/sessionend-fold.test.sh
-# Needs jq (so does the hook).
-# NOTE: no `set -e` — the test counts failures and must reach the end.
+# Use a disposable repo; never fold a live fragment. Requires jq; collect all failures.
 set -uo pipefail
 
 HOOK="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/sessionend-fold.sh"
@@ -25,8 +18,7 @@ newrepo() {
   printf '%s' "$r"
 }
 
-# run_hook <sid> <cwd> -> runs with cwd as $PWD (the hook cd's into .cwd from the input, but
-# also needs a real working directory of its own since it is invoked as a plain command).
+# Run with a real process cwd as well as payload cwd.
 run_hook() {
   local sid=$1 cwd=$2
   jq -nc --arg s "$sid" --arg c "$cwd" --arg r "other" \

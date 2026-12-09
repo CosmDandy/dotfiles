@@ -1,9 +1,6 @@
 #!/usr/bin/env bash
 
-# Отсутствие gitleaks — это отказ, а не повод пропустить проверку. Раньше здесь
-# стоял `if command -v gitleaks`, и на машине без бинаря сканирование исчезало
-# молча: коммиты проходили, выглядя проверенными. Осознанный пропуск возможен,
-# но только явным GITLEAKS_SKIP=1 — чтобы он был виден в истории команд.
+# Fail closed when Gitleaks is missing so an unscanned commit cannot look scanned.
 if [ "${GITLEAKS_SKIP:-}" = "1" ]; then
   echo "pre-commit: сканирование секретов пропущено (GITLEAKS_SKIP=1)" >&2
   exit 0
@@ -18,11 +15,8 @@ fi
 
 gitleaks protect --staged --no-banner || exit 1
 
-# Расшифрованный sops-файл выглядит как обычный YAML, и gitleaks его не ловит:
-# токен Proxmox или пароль сервиса не подходят под известные паттерны. Забыть
-# `sops -e` после ручной правки — самый дешёвый способ закоммитить секреты в
-# открытом виде, поэтому проверяем явно: у зашифрованного файла есть блок
-# `sops:` с метаданными.
+# Pattern scanning can miss decrypted SOPS content. Check staged files for the expected metadata
+# marker; this is not encryption validation.
 sops_plaintext=""
 while IFS= read -r f; do
   [ -z "$f" ] && continue
@@ -38,11 +32,8 @@ if [ -n "$sops_plaintext" ]; then
   exit 1
 fi
 
-# Файлы, которых не должно быть в git ни при каких обстоятельствах. gitleaks
-# ищет паттерны в содержимом и такое пропускает: terraform.tfstate — обычный
-# JSON, где токены лежат значениями полей, а приватный ключ распознаётся не
-# всегда. Хук глобальный (~/.git-hooks), поэтому он же прикрывает свежие репо,
-# куда .gitignore из шаблона ещё не приехал, и случаи `git add -f`.
+# Block sensitive files by name as well as by content. The global hook covers new repositories
+# and files already staged despite ignore rules.
 unsafe=""
 while IFS= read -r f; do
   [ -z "$f" ] && continue
@@ -69,9 +60,8 @@ if [ -n "$unsafe" ]; then
   echo "  → пропущено (UNSAFE_FILES_OK=1)" >&2
 fi
 
-# zizmor разбирает сами workflow: непиннутые uses:, template injection,
-# pwn-request, избыточные permissions. В CI он тоже стоит, здесь — чтобы
-# проблема не попадала в историю. Запускается только когда workflow затронуты.
+# Scan changed workflow files locally so findings can be fixed before commit. CI also scans
+# workflows.
 staged_workflows=$(git diff --cached --name-only --diff-filter=ACM \
   | grep -E '^\.github/workflows/.*\.ya?ml$' || true)
 
@@ -89,10 +79,7 @@ if [ -n "$staged_workflows" ]; then
   fi
 fi
 
-# Форматирование lua и nix. Без гейта конфиги расходятся молча: на 2026-08-06
-# stylua --check падал на 12 файлах из 34, nixfmt — на всех шести .nix.
-# stylua ищем и в PATH, и в mason: mason кладёт бинарь в путь, видимый только
-# изнутри nvim.
+# The index selects the paths; formatters read the working copies. Mason's StyLua may be off PATH.
 staged_lua=$(git diff --cached --name-only --diff-filter=ACM | grep -E '\.lua$' || true)
 if [ -n "$staged_lua" ]; then
   stylua_bin=""

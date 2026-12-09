@@ -13,12 +13,12 @@
       }
     ],
     "vim.normalModeKeyBindingsNonRecursive": [
-      // Escape to focus editor
+      // VSCodeVim normal-mode Escape; the out-of-editor binding is in keybindings.json.
       {
         "before": ["<Esc>"],
         "commands": ["workbench.action.focusActiveEditorGroup"]
       },
-      // Telescope-like functionality
+      // Search shortcuts
       {
         "before": ["<leader>", "s", "f"],
         "commands": ["workbench.action.quickOpen"]
@@ -35,7 +35,7 @@
         "before": ["<leader>", "/"],
         "commands": ["actions.find"]
       },
-      // Git functionality
+      // Git
       {
         "before": ["<leader>", "g", "b"],
         "commands": ["gitlens.toggleFileBlame:key"]
@@ -60,7 +60,7 @@
         "before": ["<leader>", "g", "u"],
         "commands": ["git.unstage"]
       },
-      // Window navigation
+      // Editor group navigation
       {
         "before": ["<C-y>"],
         "commands": ["workbench.action.focusLeftGroup"]
@@ -77,7 +77,6 @@
         "before": ["<C-a>"],
         "commands": ["workbench.action.focusAboveGroup"]
       },
-      // Terminal
       {
         "before": ["<leader>", "t", "t"],
         "commands": ["workbench.action.terminal.toggleTerminal"]
@@ -86,22 +85,18 @@
         "before": ["<leader>", "t", "n"],
         "commands": ["workbench.action.terminal.new"]
       },
-      // Formatting
       {
         "before": ["<leader>", "f"],
         "commands": ["editor.action.formatDocument"]
       },
-      // File explorer
       {
         "before": ["<leader>", "e"],
         "commands": ["workbench.view.explorer"]
       },
-      // Source control
       {
         "before": ["<leader>", "g"],
         "commands": ["workbench.view.scm"]
       },
-      // Debugging
       {
         "before": ["<leader>", "d"],
         "commands": ["workbench.view.debug"]
@@ -142,7 +137,7 @@
     "workbench.tree.renderIndentGuides": "always",
     "cursor.telemetryLevel": "off",
 
-    // ====== TELESCOPE-LIKE BEHAVIOR ======
+    // Quick Open and search
     "workbench.quickOpen.closeOnFocusLost": true,
     "workbench.quickOpen.location": "center",
     "workbench.commandPalette.location": "center",
@@ -197,7 +192,6 @@
     "cursor.autoShowChatPanelOnRequest": true,
     "cursor.cpp.disabledLanguages": [],
 
-    // ====== PERFORMANCE ======
     "extensions.autoUpdate": "on",
     "telemetry.telemetryLevel": "off",
     "update.showReleaseNotes": false,

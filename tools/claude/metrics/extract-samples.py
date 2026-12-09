@@ -19,8 +19,7 @@ spec = importlib.util.spec_from_file_location("sm", SM)
 sm = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(sm)
 
-# NOTE: the audit sessions themselves (2026-10 research run) are excluded so the
-# readers never rate the session that briefed them.
+# NOTE: Exclude the sessions that designed the audit from the sample.
 EXCLUDE_SIDS = {"899e9f87", "01908811", "687aba92"}
 random.seed(20261029)
 

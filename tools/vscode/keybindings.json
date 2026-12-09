@@ -1,5 +1,5 @@
 [
-  // ====== AI CURSOR FEATURES (work in all modes) ======
+  // Cursor commands in the shared keybindings file.
   {
     "key": "cmd+h",
     "command": "editor.action.inlineDiffs.nextChange",
@@ -18,7 +18,7 @@
     "key": "cmd+i",
     "command": "composerMode.agent"
   },
-  // ====== GLOBAL NAVIGATION (work in all modes) ======
+  // Escape outside editor text focus; preserve the widget guards.
   {
     "key": "escape",
     "command": "workbench.action.focusActiveEditorGroup",

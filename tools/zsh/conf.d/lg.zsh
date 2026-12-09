@@ -1,6 +1,4 @@
-# lazygit: switches the selection colour to match the terminal background. The base
-# config.yml plus a theme-{light,dark}.yml overlay through --use-config-file; the
-# background is detected by _term_is_light (OSC 11). Override with LG_THEME=light|dark.
+# Layer the background-matched theme over the base config; override with `LG_THEME=light|dark`.
 lg() {
     local theme cfg="${XDG_CONFIG_HOME:-$HOME/.config}/lazygit"
     case "$LG_THEME" in

@@ -1,15 +1,7 @@
 package main
 
-// Port of tools/claude/hooks/pretooluse-opsctx.sh: inject ops-domain
-// discipline once per session per domain.
-//
-// Why a hook and not just a rule: path-scoped rules fire when Claude READS a
-// file. Network diagnostics, BMC work and remote administration are
-// commands, not files — no glob ever matches, so the knowledge would never
-// load. This keys off the command itself and points at the right skill.
-//
-// Emits only additionalContext, never a permissionDecision — it must not
-// interfere with the PreToolUse guard, which runs alongside it.
+// Load ops guidance once per session and domain for commands that path-scoped rules cannot see.
+// Emit context only; the guard handles permissions.
 
 import (
 	"encoding/json"
@@ -22,23 +14,10 @@ import (
 	"time"
 )
 
-// commandPosition is the same anchoring pretooluse-guard.sh (and this
-// script) use, so a domain word quoted inside `git commit -m "..."` does not
-// trigger anything: only a word at command position — the start of the
-// string or right after a `;`, `&`, `|`, `&&` or `||` separator.
-//
-// NOTE: no `^`/`$` multiline flag here on purpose. The original tests this
-// with `grep -Eq ... <<<"$cmd"`, which matches per PHYSICAL LINE (success if
-// any line matches) and never lets a match span two lines. `^` alone would
-// only anchor to the whole string's start and miss a keyword at the start of
-// a later line; Go's (?m) would fix that but would also let `[[:space:]]`
-// elsewhere in a pattern swallow a newline and match across lines, which
-// grep never does either. matchesAnyLine (below) replicates the real
-// semantics: split on "\n" first, then match each line as its own string.
+// Match at command boundaries within each physical line, never across lines.
 const commandPosition = `(^|[;&|]|&&|\|\|)[[:space:]]*`
 
-// matchesAnyLine reports whether re matches at least one line of s, the way
-// `grep -Eq pattern <<<"$s"` does: tested line by line, never as one blob.
+// matchesAnyLine tests each physical line independently.
 func matchesAnyLine(re *regexp.Regexp, s string) bool {
 	for _, line := range strings.Split(s, "\n") {
 		if re.MatchString(line) {
@@ -98,10 +77,7 @@ func runOpsctx(_ []string) {
 		return
 	}
 
-	// Everything below runs only for an actual ops command — a few per
-	// session against hundreds of ordinary ones. Keeping the state
-	// directory and cleanup here instead of at the top is what makes the
-	// common path cheap.
+	// Touch latch state only for recognized ops commands.
 	sid := "nosession"
 	if v, ok := in["session_id"]; ok && v != nil {
 		if s, ok := v.(string); ok {
@@ -118,8 +94,7 @@ func runOpsctx(_ []string) {
 		return
 	}
 
-	// latches are per session; drop stale ones so the directory does not
-	// grow forever
+	// Prune stale per-session latches.
 	cleanupStaleLatches(state)
 
 	latch := filepath.Join(state, sid+"."+domain)
@@ -138,7 +113,6 @@ func runOpsctx(_ []string) {
 	emitJSON(out)
 }
 
-// cleanupStaleLatches mirrors `find "$state" -type f -mtime +7 -delete`.
 func cleanupStaleLatches(dir string) {
 	cutoff := time.Now().Add(-7 * 24 * time.Hour)
 	entries, err := os.ReadDir(dir)
@@ -159,8 +133,7 @@ func cleanupStaleLatches(dir string) {
 	}
 }
 
-// dig walks a decoded JSON map[string]any by nested keys, returning nil on
-// any missing/wrong-typed step — the equivalent of jq's `.a.b // empty`.
+// dig returns nil on any missing or wrongly typed step.
 func dig(v any, keys ...string) any {
 	for _, k := range keys {
 		m, ok := v.(map[string]any)
@@ -172,9 +145,7 @@ func dig(v any, keys ...string) any {
 	return v
 }
 
-// emitJSON writes v as compact JSON with a trailing newline, matching
-// `jq -nc`'s output shape byte for byte (field order comes from the struct,
-// not from map key sorting).
+// Emit one compact JSON line with the response fields in struct order.
 func emitJSON(v any) {
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetEscapeHTML(false)
