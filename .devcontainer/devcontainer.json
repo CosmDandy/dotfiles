@@ -1,44 +1,15 @@
 {
-  // Pull the last published devops image. Provisioning checks its baked inputs
-  // against the checkout before setup and reports the required env tag on a miss.
+  // Provisioning checks the image's baked inputs against the checkout and reports the required env tag on mismatch.
   "name": "Dotfiles DevContainer",
   "image": "ghcr.io/cosmdandy/devcontainer:devops",
-  // docker сам НЕ перетягивает уже имеющийся локальный тег — без этого хоста
-  // (сервер/OrbStack) навсегда залипали на первом скачанном образе (ловили
-  // образ 5-дневной давности). initializeCommand бежит на хосте до создания
-  // контейнера: дайджест не изменился — no-op за секунды; офлайн — едем на
-  // локальном (|| true).
+  // Refresh the mutable image tag on the host before creation; allow a cached image when the pull fails.
   "initializeCommand": "docker pull ghcr.io/cosmdandy/devcontainer:devops || true",
   "onCreateCommand": "bash .devcontainer/setup.sh",
-  // Обязательно, хотя в Dockerfile уже есть `USER cosmdandy`: образ несёт label
-  // devcontainer.metadata с унаследованным от базового образа Microsoft
-  // {"remoteUser":"vscode"}, и directive USER его НЕ перебивает — devcontainers
-  // читает label. Без этой строки контейнер поднимется под vscode (проверено).
+  // Set the remote user explicitly: devcontainer metadata and Dockerfile USER are separate.
   "remoteUser": "cosmdandy",
-  // Without this devpod "repairs" the gap between the container user's uid
-  // (1000) and the docker host user's, the most expensive way there is:
-  // chown -R over all of /home/cosmdandy. That is 1.5 GB and 54847 files (95%
-  // of them ~/.local/share/nvim — mason, lazy, treesitter parsers), and the
-  // host's overlay2 runs metacopy=false, so changing the owner copies every
-  // file up from the lower layer. Measured on kvt-d-01 (cluster is uid 1001):
-  // 8m32s out of an 8m52s devpod up, plus ~1.3 GB of writable layer per
-  // container.
-  //
-  // Worse, what it produces does not work: the chown covers only the home
-  // directory, /nix stays owned by 1000, and home-manager switch dies with
-  // "opening lock file /nix/var/nix/db/big-lock: Permission denied".
-  //
-  // The flag puts this repo back on the footing the work repos already have:
-  // they arrive via --devcontainer-image with no devcontainer.json of their
-  // own, never trigger the remap, and have run on uid 1000 all along (devpod
-  // creates the host-side content dir under the container user's uid —
-  // verified: every kvt-* content dir is owned by 1000).
+  // Keep the image UID: remapping copies up home files on overlay2 without changing /nix ownership.
   "updateRemoteUserUID": false,
-  // containerEnv против remoteEnv: первый задаёт переменные всему контейнеру,
-  // второй — только процессам, которые запускает инструмент. Локаль и таймзона
-  // нужны и фоновым демонам, и `docker exec`, поэтому им место в containerEnv
-  // (дублируют ENV пребилт-образа, но делают конфиг самодостаточным на голом).
-  // TERM/COLORTERM — свойство конкретной терминальной сессии, их место здесь.
+  // Locale and timezone must reach daemons and docker exec; TERM and COLORTERM are session-specific.
   "containerEnv": {
     "LANG": "en_US.UTF-8",
     "LC_ALL": "en_US.UTF-8",

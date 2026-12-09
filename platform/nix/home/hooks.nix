@@ -20,24 +20,15 @@ let
     "installPackages"
   ];
 
-  # Where home.packages ACTUALLY end up, which is not one place:
-  #   ~/.nix-profile/bin           — standalone home-manager (DevPod, containers)
-  #   /etc/profiles/per-user/<u>   — home-manager as a NixOS/nix-darwin module with
-  #                                  useUserPackages; ~/.nix-profile stays EMPTY there
-  #   /run/current-system/sw/bin   — the system profile: `go` on the mac, and
-  #                                  perl/shasum on NixOS, which has no /usr/bin at all
-  # NOTE: this list is what the NixOS stand turned up. With only ~/.nix-profile/bin,
-  # mason found neither python3 nor go and silently skipped seven packages
-  # (basedpyright, debugpy, mypy, yamllint, ansible-lint, jsonnet-language-server).
-  # A path that does not exist on a given host costs nothing.
+  # Standalone and module-based Home Manager put tools in different profiles;
+  # activation also needs system tools such as Go on macOS and shasum on NixOS.
   profilePath = lib.concatStringsSep ":" [
     "${config.home.homeDirectory}/.nix-profile/bin"
     "/etc/profiles/per-user/${config.home.username}/bin"
     "/run/current-system/sw/bin"
   ];
 
-  # NOTE: a file, not a shell variable — DAG entries are not guaranteed to share
-  # one shell, and the file survives the activation for reading afterwards.
+  # Persist warnings in a file so the summary and later inspection do not depend on shell scope.
   w = import ./warn.nix { inherit config; };
   warnFile = w.file;
   warn = w.mk;
@@ -134,11 +125,8 @@ in
       fi
     '';
 
-    # NOTE: the init.lua guard is what skips this during an image build before
-    # COPY tools/nvim — without the config the ~/.config/nvim symlink dangles.
-    # Install missing plugins on activation; updates belong to upd.
-    # NOTE: nvim from pkgs — on darwin it lives in the system profile, not
-    # ~/.nix-profile.
+    # Skip when the linked init.lua is absent. Install missing plugins here; upd handles updates.
+    # Include pkgs.neovim rather than relying on the user profile to contain nvim.
     syncNvimPlugins = after ''
       if [ -e "$HOME/.config/nvim/init.lua" ]; then (
         PATH="${profilePath}:${
@@ -172,19 +160,9 @@ in
       ); fi
     '';
 
-    # Mason packages (LSP servers, linters, formatters from ensure_installed).
-    # NOTE: a separate step after Lazy sync, with the Sync variant — the async
-    # command would let nvim exit before the install finishes. The command
-    # itself lazy-loads mason-tool-installer (its own spec in lsp.lua).
-    # NOTE: no guard on the mason directory either. The command is idempotent
-    # and costs 0s when complete, while "skip if something is installed" would
-    # break the multi-stage image: the devops stage inherits a non-empty mason/
-    # from core and would not deliver jsonnet-language-server, which needs go
-    # (devops profile only).
-    # NOTE: /run/current-system/sw/bin is nix-darwin's system profile — on the
-    # mac go lives there rather than in ~/.nix-profile, and without it mason
-    # logged "Could not find executable go in PATH" and skipped the package. On
-    # Linux the path simply does not exist.
+    # Run the synchronous Mason installer after Lazy and profile installation so Neovim
+    # waits for tools and can find their runtimes. Run even if mason/ exists: devops
+    # inherits core's tools but still needs to install its own.
     installMasonTools = afterNvim ''
       # NOTE: a subshell — every home.activation entry is concatenated into ONE
       # bash script, so an export here would leak into installZinit and
@@ -307,9 +285,7 @@ in
       run ${pkgs.bash}/bin/bash "${dotfiles}/tools/claude/install-resources.sh"
     '';
 
-    # The summary runs last. Activation still succeeds — offline must not break
-    # it — but skipped steps are now visible immediately instead of a week later
-    # in nvim.
+    # Summarize nonfatal hook warnings after their producers have run.
     reportWarnings =
       lib.hm.dag.entryAfter
         [

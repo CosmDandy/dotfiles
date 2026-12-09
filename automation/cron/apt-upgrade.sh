@@ -18,10 +18,7 @@ sudo apt-get upgrade -y -qq
 echo "$LOG_PREFIX Removing unused packages..."
 sudo apt-get autoremove -y -qq
 
-# NOTE: reboot only when the package manager asks for it. It used to be unconditional, so
-# the server rebooted every Sunday even for man-page updates, taking every running devpod
-# container with it. /var/run/reboot-required is created by the postinst scripts of the
-# kernel, libc, dbus and systemd — exactly the cases where the update needs one.
+# Honor the package manager's reboot marker to avoid unnecessary workspace downtime.
 if [[ -f /var/run/reboot-required ]]; then
   if [[ -f /var/run/reboot-required.pkgs ]]; then
     echo "$LOG_PREFIX Reboot required by: $(tr '\n' ' ' < /var/run/reboot-required.pkgs)"

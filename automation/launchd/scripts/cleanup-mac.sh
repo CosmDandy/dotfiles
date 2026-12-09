@@ -1,19 +1,12 @@
 #!/usr/bin/env bash
 set -uo pipefail
 
-# Reusable, non-sudo macOS cache cleanup. Safe to run by hand (alias: clean) or from
-# launchd. This job leaves the system profile to the privileged upd step.
-#
+# Non-privileged cleanup for manual or launchd runs; upd owns system profile cleanup.
 # Usage: ./cleanup-mac.sh [--dry-run] [--deep]
-#   --dry-run  show what would be removed, touch nothing
-#   --deep     also drop expensive-to-rebuild caches (Hyprnote's compiled ANE models —
-#              they come back on the next app launch, but that launch is slow)
 #
-# NOTE: deliberately untouched — ~/.lima (the PXE lab machines themselves, as opposed to
-# ~/Library/Caches/lima, which is only downloaded base images and goes under --deep), UTM
-# machines, Spokenly data, the speech model in ~/Library/Caches/qwen3-speech, the nvim
-# plugin and mason trees (~1.3 GB, restored only by a very slow first launch), and the
-# OrbStack disk with its containers; of docker, only dangling layers and the build cache.
+# Leave VM and container state, dictation data, speech models, and Neovim's
+# plugin and Mason trees alone. Reserve expensive-to-rebuild caches, including
+# Hyprnote's compiled models, for --deep.
 
 export PATH="/opt/homebrew/bin:/run/current-system/sw/bin:/nix/var/nix/profiles/default/bin:$HOME/.nix-profile/bin:$HOME/.bun/bin:/usr/local/bin:/usr/bin:/bin"
 
@@ -42,7 +35,6 @@ human() {
 
 free_kb() { df -k /System/Volumes/Data | awk 'NR==2 {print $4}'; }
 
-# Removes a path and counts what it freed; under --dry-run it only counts.
 reclaim() {
   local path="$1" label="$2" kb
   [[ -e "$path" ]] || return 0
@@ -52,20 +44,14 @@ reclaim() {
   if [[ -n "$DRY_RUN" ]]; then
     FREED=$((FREED + kb))
     log "  · $label — $(human "$kb")"
-  # NOTE: counted AFTER the removal succeeds, not before. rm silences its own
-  # errors here, so a path that could not be deleted used to be added to the
-  # total anyway and the closing "учтено к освобождению" overstated the result —
-  # while the honest before/after figure right below it disagreed.
+  # Count a path only after removal succeeds; rm errors are suppressed.
   elif rm -rf "$path" 2>/dev/null; then
     FREED=$((FREED + kb))
     log "  · $label — освобождено $(human "$kb")"
   fi
 }
 
-# Reports a size without touching anything. For caches that are cleaned by their
-# own tool (which decides what is unused) but whose real footprint is worth
-# seeing — otherwise a 400 MB directory stays invisible because the tool
-# considers all of it live.
+# Report cache footprint separately when the owning tool decides what to remove.
 report() {
   local path="$1" label="$2" kb
   [[ -e "$path" ]] || return 0
@@ -74,7 +60,6 @@ report() {
   log "  · $label — сейчас $(human "$kb"), не удаляется"
 }
 
-# Wrapper for package-manager cleaners, which count what they freed themselves.
 run_tool() {
   local label="$1"; shift
   if [[ -n "$DRY_RUN" ]]; then
@@ -92,17 +77,10 @@ run_tool "Homebrew" brew cleanup --prune=all
 run_tool "npm" npm cache clean --force
 command -v bun >/dev/null && run_tool "bun" bun pm cache rm
 UV_LOCK_TIMEOUT=10 run_tool "uv" uv cache prune
-# NOTE: upd bounds the system history; this separate cleanup expires only user profiles.
-# This used to be `-d`, which removes every old generation of every profile ("makes
-# rollbacks impossible"). Harmless today — without root the system profile is out of reach
-# — but the moment this script moves into a launchd daemon that `-d` would silently
-# destroy the rollback.
+# Expire old user generations without wiping rollback history; upd manages system history.
 run_tool "nix (профиль пользователя)" nix-collect-garbage --delete-older-than 3d
-# NOTE: not a deletion at all — identical files in the store are replaced by hard
-# links to one copy. The store is the biggest single thing on this disk (~6 GB)
-# and the garbage collector above cannot touch what is still referenced, while
-# this reclaims the duplication inside it. Slow (it hashes the store), which is
-# why it runs after the collector rather than before.
+# Deduplicate referenced store files with hard links. Run after garbage
+# collection so optimisation does not hash files about to be removed.
 run_tool "nix (дедупликация store)" nix-store --optimise
 
 # NOTE: dangling layers and the build cache only. No `system prune -a` and no container
@@ -125,16 +103,11 @@ reclaim "$HOME/Library/Application Support/Code/CachedData" "VS Code: прогр
 log "Кэши сборки..."
 reclaim "$HOME/Library/Caches/go-build" "кэш сборки Go"
 reclaim "$HOME/Library/Caches/pip" "кэш pip"
-# NOTE: the EVALUATION cache, not the store — nix rebuilds it on the next command.
-# Nothing else prunes it and it was the largest untouched directory in ~/.cache.
+# This is the evaluation cache, not the store; Nix rebuilds it on demand.
 reclaim "$HOME/.cache/nix" "кэш вычисления nix"
-# Application logs: individually tiny, collectively unbounded, and rotated by
-# nobody.
+# Application logs can grow without rotation.
 reclaim "$HOME/Library/Logs" "логи приложений"
 
-# uv is pruned above by its own cache command, which only drops what uv itself
-# considers unused — the directory stays the biggest one in ~/.cache either way,
-# so at least report its real size instead of leaving it invisible.
 report "$HOME/.cache/uv" "кэш uv"
 
 # Sparkle/Tauri leave downloaded update installers here and never clean up after
@@ -151,9 +124,7 @@ if [[ -n "$DEEP" ]]; then
   # Browser binaries, restored by `playwright install`. Deep only: the download
   # is large and comes back over the network.
   reclaim "$HOME/Library/Caches/ms-playwright" "браузеры Playwright"
-  # NOTE: this is the DOWNLOAD cache, a different thing from ~/.lima, which holds
-  # the machines themselves and is never touched. Re-downloading a base image is
-  # slow, hence deep only.
+  # Base images are slow to download again. This cache does not contain the VMs.
   reclaim "$HOME/Library/Caches/lima" "кэш образов lima"
 fi
 

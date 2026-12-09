@@ -1,15 +1,5 @@
-# Prebuilt devcontainer image for DevPod: Ubuntu + Nix + home-manager. Built in
-# CI for amd64+arm64 as ghcr.io/cosmdandy/devcontainer:{core,devops}. Store
-# paths and activation results are baked once; provisioning checks compatibility.
-#
-# The profile is a stage, not a build-arg: devops inherits core, so the lower
-# layers are literally the same and the registry deduplicates them — with :core
-# in hand a client pulls :devops as one delta.
-#
-# NOTE: nix-collect-garbage MUST stay in the SAME RUN as the switch. Deleting in
-# a separate layer frees nothing — the files stay in the lower layer under a
-# whiteout (measured: 68 MiB against 8 MiB), and build dependencies like
-# terraform's Go toolchain would be baked in forever.
+# Devops inherits core so clients can reuse the same layers. Collect Nix garbage in the
+# switch layer: deleting it later would hide build dependencies without freeing space.
 
 # ubuntu-24.04, pinned by the multi-arch index digest
 FROM mcr.microsoft.com/devcontainers/base@sha256:d94c97dd9cacf183d0a6fd12a8e87b526e9e928307674ae9c94139139c0c6eae AS base
@@ -18,18 +8,8 @@ ENV TZ=Europe/Moscow \
     LANG=en_US.UTF-8 \
     LC_ALL=en_US.UTF-8
 
-# The user comes from Microsoft's base image as vscode with uid 1000.
-# NOTE: RENAMED, not recreated — devpod's bind-mount permissions depend on uid
-# 1000 and a new user would get 1001. It must happen first in the stage, while
-# nobody is logged in as them (usermod -m moves the home directory) and before
-# any USER.
-# NOTE: the uid must stay 1000. Where it differs from the docker host's user,
-# devpod "fixes" it with a recursive chown of $HOME — 1.5 GB / 54847 files over
-# overlay2 with metacopy=false, measured at 8.5 minutes and a broken /nix.
-# Disabled through updateRemoteUserUID in .devcontainer/devcontainer.json.
-# NOTE: the sudo rule lives in /etc/sudoers.d/vscode and usermod does NOT follow
-# it, so without the rename cosmdandy would simply have no sudo — which
-# .devcontainer/setup.sh relies on when running on a bare image.
+# Rename the base user before switching users to preserve UID 1000 for bind mounts and /nix.
+# Rename the sudoers entry too; usermod does not update it.
 RUN usermod -l cosmdandy -d /home/cosmdandy -m vscode \
   && groupmod -n cosmdandy vscode \
   && sed -i 's/^vscode /cosmdandy /' /etc/sudoers.d/vscode \
@@ -63,26 +43,11 @@ ENV USER=cosmdandy \
     HOME=/home/cosmdandy
 WORKDIR /home/cosmdandy
 
-# NOTE: devcontainers reads remoteUser from the devcontainer.metadata LABEL, not
-# from the USER directive above. Work repositories get this image via
-# --devcontainer-image and set no remoteUser of their own, so the label is their
-# only source of truth — without it their `devpod up` asks for a vscode that no
-# longer exists.
-# NOTE: the value is overwritten whole (LABEL cannot append), dropping the
-# common-utils and git feature ids. Harmless — no devcontainer.json here
-# requests features. onCreateCommand lives here for the same reason: work
-# repositories have no devcontainer.json, and the label is the only place
-# provisioning can reach them from.
-# Persist conversations without overlaying the Pi config or credentials.
+# USER does not set devcontainers' remoteUser. Repositories without devcontainer.json
+# rely on this label for the login user and provisioning hook. Mount only Pi session data.
 LABEL devcontainer.metadata='[{"remoteUser":"cosmdandy","onCreateCommand":"/usr/local/bin/dotfiles-provision","mounts":["type=volume,source=pi-sessions-${devcontainerId},target=/home/cosmdandy/.pi/agent/sessions"]}]'
 
-# Nix single-user, version pinned and checksum-verified. This is the `single`
-# mode of platform/linux/install.sh, fixed rather than probed: an image build has
-# no systemd for a daemon to be supervised by, and neither does the container it
-# becomes.
-# NOTE: --no-channel-add — everything comes from the flake, and a channel would
-# bake ~400MB of unpinned nixpkgs-unstable into the image past
-# nix-collect-garbage.
+# The image has no systemd to supervise a Nix daemon. Skip channels: the flake pins nixpkgs.
 RUN curl -fsSL https://releases.nixos.org/nix/nix-2.33.1/install -o /tmp/nix-install \
   && echo "2bbe0d388d1bee5ee60ed67b844f428b6031a1b7c42d7d03319ad7133867290d  /tmp/nix-install" | sha256sum -c - \
   && sh /tmp/nix-install --no-daemon --no-channel-add \
@@ -109,23 +74,12 @@ COPY --chown=cosmdandy:cosmdandy tools/pi/patches/*.patch /opt/dotfiles/tools/pi
 COPY --chown=cosmdandy:cosmdandy tools/pi/subagents/package.json tools/pi/subagents/package-lock.json tools/pi/subagents/batch-fingerprints.mjs tools/pi/subagents/fleet-roster.mjs /opt/dotfiles/tools/pi/subagents/
 COPY --chown=cosmdandy:cosmdandy tools/pi/install-mcp.sh tools/pi/install-subagents-settings.sh tools/pi/settings.json tools/pi/mcp.json /opt/dotfiles/tools/pi/
 
-# NOTE: the nvim config has to exist for the activation hooks — home-manager
-# links ~/.config/nvim into ~/dotfiles, and with a dangling symlink the `-e
-# init.lua` guard fails, syncNvimPlugins/installMasonTools are skipped silently,
-# and 1.2 GB of plugins and mason downloads into EVERY workspace.
-# NOTE: it lives in /opt, not ~/dotfiles — devpod clones the real repository
-# there and a non-empty directory would break the clone. Each stage symlinks
-# ~/dotfiles -> /opt for the activation and removes it in the same RUN.
-# NOTE: the symlink must be recreated in EVERY stage. While core removed the
-# directory outright, devops was left with a dangling one and skipped mason
-# entirely — which is why jsonnet-language-server (needs go, only in devops)
-# could never reach the image.
+# Home Manager links init.lua through ~/dotfiles; a dangling link silently skips plugin
+# and Mason installs. Each build stage temporarily points ~/dotfiles at /opt/dotfiles,
+# then removes the link before the final checkout is copied in.
 COPY --chown=cosmdandy:cosmdandy tools/nvim /opt/dotfiles/tools/nvim
 
-# .zshrc for the same reason: zinit clones five plugins (~13 MB) on the first
-# interactive shell, which the user saw as a pause with progress bars in every
-# workspace. One `zsh -i -c exit` at build time is enough — the `wait lucid`
-# scheduler finishes first.
+# Copy the zsh config so the core build can warm zinit plugins with ZSH_NO_DEFER=1.
 COPY --chown=cosmdandy:cosmdandy tools/zsh /opt/dotfiles/tools/zsh
 
 # NOTE: github's host keys must be in the system known_hosts. Provisioning runs
@@ -137,12 +91,7 @@ RUN ssh-keyscan -t rsa,ecdsa,ed25519 github.com >> /etc/ssh/ssh_known_hosts \
   && chmod 644 /etc/ssh/ssh_known_hosts
 USER cosmdandy
 
-# NOTE: a thin wrapper that LIVES IN THE IMAGE, not a direct call to install.sh
-# — the wrapper is what updates the clone install.sh lives in, and rewriting a
-# running script under itself breaks wherever the shell happens to be reading.
-# The exec comes after the update. It uses reset --hard rather than pull: the
-# baked clone can lag behind main and holds no work of its own. Offline is not
-# fatal — it runs on the baked copy.
+# The wrapper lives outside the checkout so updating the clone cannot rewrite a running script.
 COPY --chown=root:root platform/linux/dotfiles-provision /usr/local/bin/dotfiles-provision
 
 # Fetch the exact public revision, never a moving main and never the builder's

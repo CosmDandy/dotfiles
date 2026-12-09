@@ -1,13 +1,6 @@
 #!/usr/bin/env zsh
-#
-# Shared library for the installers.
-# NOTE: no `set` of its own on purpose — this file is sourced, and `set -e` here would
-# change the CALLER's behaviour rather than its own. The installers set their own mode, and
-# the code below is written to survive it (hence the `${VAR:-}` guards).
-#
-# NOTE: zsh rather than bash because on a fresh mac nix is not installed yet, so
-# `#!/usr/bin/env bash` resolves to /bin/bash 3.2 (2007), where `"${arr[@]}"` on an empty
-# array under `set -u` dies with "unbound variable". The system zsh is 5.9.
+# Shared zsh library. Leave shell options to callers: this file is sourced.
+# Use system zsh before Nix is installed; macOS Bash 3.2 treats empty arrays as unset under `set -u`.
 
 if [ -z "${DOTFILES_ROOT:-}" ]; then
   # NOTE: ${(%):-%x} is the zsh-native path of the sourced file — BASH_SOURCE is empty here.
@@ -15,8 +8,7 @@ if [ -z "${DOTFILES_ROOT:-}" ]; then
   export DOTFILES_ROOT="$(dirname "$PLATFORM_DIR")"
 fi
 
-# NOTE: nix-darwin's /etc/zshenv rewrites PATH for every new zsh process, so sub-scripts
-# lose the /opt/homebrew/bin they inherited from install.sh and cannot find devpod or orb.
+# Restore Homebrew's PATH in each installer: nix-darwin's /etc/zshenv can reset the inherited PATH.
 [[ -x /opt/homebrew/bin/brew ]] && eval "$(/opt/homebrew/bin/brew shellenv)"
 
 RED='\033[0;31m'
@@ -32,8 +24,7 @@ print_section() {
 }
 
 confirm() {
-  # NOTE: headless (no tty) — `read -k 1` returns EOF instantly and the loop would spin
-  # forever, so auto-confirm and move on.
+  # Auto-confirm without a terminal; there is no one to answer the prompt.
   if [[ ! -t 0 ]]; then
     echo "$1 — no tty, auto-yes"
     return 0

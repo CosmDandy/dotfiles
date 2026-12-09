@@ -60,36 +60,16 @@ let
   );
   claudeIsolationDns = ../../automation/launchd/scripts/claude-isolation-dns.py;
 
-  # Claude Code updates only from upd, never in the background. TCC records the
-  # binary by its absolute path under ~/.local/share/claude/versions/<N>, so every
-  # new version re-asks for Desktop, Documents and the rest — with the latest
-  # channel that was a dialog almost daily.
-  # NOTE: managed settings, not tools/claude/settings.json: that file is shared
-  # with the containers, where there is no TCC and nothing else would update
-  # claude. It is also not a shell export: meeting-summary runs `claude -p` from
-  # launchd every 15 minutes, past zsh, and would pull every release itself.
+  # Disable background Claude Code updates on macOS: changing the versioned binary path
+  # can trigger new TCC prompts. Managed settings also cover launchd jobs that bypass zsh;
+  # leave shared container settings untouched and update explicitly with upd.
   claudeManagedSettings = pkgs.writeText "claude-managed-settings.json" (
     builtins.toJSON { env.DISABLE_AUTOUPDATER = "1"; }
   );
 
-  # ProgramArguments для агента, который стартует ПРИ ЛОГИНЕ.
-  #
-  # Прямая ссылка на store-путь для такого агента не работает: /nix лежит на
-  # отдельном зашифрованном томе с `noauto` и монтируется determinate-nixd
-  # последней фазой инициализации — замерено 2026-08-16: загрузка 12:40:15,
-  # login items 12:40:40, /nix только в 12:40:51. В момент запуска исполняемого
-  # файла ещё нет, launchd не может его породить и ставит job код 78 (EX_CONFIG).
-  # KeepAlive не спасает: launchd после серии неудачных попыток перестаёт
-  # пробовать — так и оставались мёртвыми ssh-devpod-agent (KeepAlive = true) и
-  # ssh-sign-key, пока их не пнёшь руками после каждой перезагрузки.
-  #
-  # /bin/bash существует всегда, поэтому порождение удаётся сразу, а ожидание
-  # тома происходит уже ВНУТРИ job. mount(8), а не `test -d`: точка
-  # монтирования /nix создаётся synthetic.conf в самом начале загрузки и
-  # существует задолго до тома.
-  #
-  # Агентам по расписанию (backup, orphan-check) эта обёртка не нужна — они
-  # стартуют много позже загрузки, когда том уже на месте.
+  # Use /bin/bash for early launchd jobs: the encrypted /nix volume may mount after launchd
+  # tries to spawn them, and KeepAlive alone does not reliably recover from that failure.
+  # Check the mount table, not directory existence: synthetic.conf creates /nix before it is mounted.
   awaitNix = program: [
     "/bin/bash"
     "-c"
@@ -97,7 +77,7 @@ let
   ];
 in
 {
-  # NOTE: the daemon belongs to Determinate, so no `nix.*` option exists here.
+  # Determinate manages the Nix daemon; set its options in nix.custom.conf below.
   nix.enable = false;
 
   # Homebrew
@@ -148,11 +128,7 @@ in
       # Window manager
       "nikitabobko/tap/aerospace"
       "spokenly"
-      # Utilities
-      # NOTE: logi-options+ lives in platform/macos/install-extra.sh instead, and must
-      # NOT come back here. Its installer sleeps forever without a GUI session, and
-      # `brew bundle` runs inside activation with none — it hung the whole switch twice
-      # (2026-09-11), on install and on uninstall alike.
+      # Keep Logi Options+ in platform/macos/install-extra.sh: its installer can hang outside a GUI session.
       "tailscale-app"
       "amneziavpn"
       # "transmission"
@@ -176,8 +152,7 @@ in
     ];
   };
 
-  # brew never removes the .pkg/.dmg installers it downloads (790M → 38M here).
-  # NOTE: version directories stay — brew reads the installed version from them.
+  # Remove cached cask archives but keep version directories, which Homebrew uses to track installs.
   system.activationScripts.postActivation.text = ''
     find /opt/homebrew/Caskroom -maxdepth 3 -type f \
       \( -name '*.pkg' -o -name '*.dmg' -o -name '*.zip' \) -delete 2>/dev/null || true
@@ -202,16 +177,8 @@ in
 
   environment.systemPackages = with pkgs; [
     nodejs_24 # explicit major: hooks.nix pins the same one
-    # NOTE: mason's own runtimes, not languages written on this machine. node
-    # installs most of the LSP servers, python3 backs debugpy and mypy (and
-    # basedpyright is useless without an interpreter), go builds
-    # jsonnet-language-server. Drop any of them and mason fails that package on
-    # every install — the failure is a warning, not an error, so the server is
-    # simply missing until someone opens the log.
-    # NOTE: go WITHOUT its toolchain on purpose. gopls, gotools, gofumpt, delve
-    # and golangci-lint only matter for writing Go here, which now happens in
-    # Linux. Removing go itself instead would mean dropping
-    # jsonnet-language-server from the mason list in tools/nvim.
+    # Keep Python for Mason tools and Go for jsonnet-language-server.
+    # The rest of the Go development toolchain lives in the Linux devops profile.
     python3
     go
     # Go hooks from this flake; tools/claude/cli/wrapper.sh finds claude-cli on
@@ -236,14 +203,10 @@ in
     neovim
     tree-sitter # CLI used by nvim-treesitter (main) to compile parsers
     tmux
-    # NOTE: this one terminfo instead of environment.enableAllTerminfo (nine
-    # packages, one of them rio, which builds from source on every uncached
-    # bump). macOS ncurses ships a truncated tmux-256color — 105 capabilities
-    # against 175 — so shift+arrows and shift+Home/End stop being recognised
-    # inside tmux.
+    # macOS's tmux-256color entry lacks shifted-key capabilities. Install the complete entry
+    # without building every terminfo package.
     tmux.terminfo
-    # NOTE: declared for macOS too — .tmux.conf is shared and loads the plugin
-    # by file existence, so without it prefix+f silently did nothing here.
+    # The shared tmux config enables prefix+f only if tmux-thumbs is installed.
     tmuxPlugins.tmux-thumbs
     atuinPackage
     btop
@@ -263,10 +226,7 @@ in
     pinentry_mac
     sops
     age
-    # NOTE: these three are called by tools/claude/hooks/posttooluse-lint.sh
-    # through the shell PATH, where mason's copies are invisible. The helper
-    # returns 0 when a binary is missing, so removing them does not break
-    # anything visibly — it silently stops linting every file edited here.
+    # The Claude lint hook checks the shell PATH, not Mason's bin directory, and skips missing tools.
     yamllint
     shellcheck
     ansible-lint
@@ -281,8 +241,6 @@ in
 
   system = {
     stateVersion = 6;
-    # Comes from flake.nix (mkDarwin) so the flake stays a function of the
-    # commit — install-nix.sh used to sed this into a tracked file.
     primaryUser = user;
   };
 
@@ -373,10 +331,8 @@ in
       StandardErrorPath = "/Users/${config.system.primaryUser}/Library/Logs/knowledge-autopull.log";
     };
 
-    # Guards the boot race: /nix mounts ~11s after login items start, so configs
-    # symlinked through the store dangle and AeroSpace falls back to defaults.
-    # NOTE: PATH is set explicitly — launchd hands out an empty one, and the
-    # aerospace CLI comes from a cask in /opt/homebrew/bin.
+    # Direct config links prevent the login race; reload AeroSpace after /nix mounts as a fallback.
+    # Include /opt/homebrew/bin in the launchd PATH for the cask's CLI.
     wait-nix-reload.serviceConfig = {
       ProgramArguments = awaitNix "${waitNixReloadScript}/bin/wait-nix-reload";
       EnvironmentVariables = {
@@ -402,10 +358,7 @@ in
       StandardErrorPath = "/Users/${config.system.primaryUser}/Library/Logs/ssh-devpod-agent.log";
     };
 
-    # NOTE: git signs with the `key::` form, which makes ssh-keygen look for the
-    # private half in the agent only — nothing else puts it there, so without
-    # this every reboot ends in "No private key found for public key" on the
-    # first commit.
+    # Git's `key::` signing key needs the private half loaded into the SSH agent after login.
     ssh-sign-key.serviceConfig = {
       ProgramArguments = awaitNix "${sshSignKeyScript}/bin/ssh-sign-key";
       EnvironmentVariables = {
@@ -417,12 +370,8 @@ in
       StandardErrorPath = "/Users/${config.system.primaryUser}/Library/Logs/ssh-sign-key.log";
     };
 
-    # Call summaries from anarlog through `claude -p`. Polled every 15 min
-    # instead of watching files — there is no way to know when anarlog finishes
-    # writing the transcript, and the delay does not matter.
-    # NOTE: deliberately NOT a store path. The script reads prompt.md through
-    # Path(__file__).parent, which would point into the store while prompt.md
-    # stayed in the repository.
+    # Poll rather than reacting to individual writes while anarlog may still be writing.
+    # Run from the clone because summarize-meeting.py reads prompt.md beside itself.
     meeting-summary.serviceConfig = {
       ProgramArguments = [
         "/Users/${config.system.primaryUser}/.dotfiles/automation/meeting/summarize-meeting.py"
@@ -477,8 +426,7 @@ in
     };
   };
 
-  # NOTE: reattach is what makes Touch ID work under tmux — there the process is
-  # detached from the Aqua session and the prompt never appears at all.
+  # Reattach tmux sessions to Aqua so sudo can display its Touch ID prompt.
   security.pam.services.sudo_local = {
     touchIdAuth = true;
     reattach = true;
@@ -529,16 +477,10 @@ in
   };
 
   networking = {
-    # From flake.nix, so the configuration name and the hostname cannot drift
-    # apart on another user.
     hostName = hostname;
     localHostName = hostname;
 
-    # The machine is regularly on foreign networks, where every listening port —
-    # a dev server, a kubectl port-forward, restic during a restore — was
-    # reachable.
-    # NOTE: blockAllIncoming stays false on purpose: blocking everything breaks
-    # AirDrop, Handoff and local dev servers reached from the phone.
+    # Limit exposure on untrusted networks without blocking AirDrop, Handoff or LAN access to dev servers.
     applicationFirewall = {
       enable = true;
       blockAllIncoming = false;
@@ -571,9 +513,7 @@ in
       wvous-tr-corner = 1;
       wvous-bl-corner = 1;
       wvous-br-corner = 1;
-      # NOTE: an empty list clears pinned apps; commenting the line out instead
-      # leaves the dock unmanaged, which is how a fresh machine kept Apple's
-      # default set.
+      # An empty list clears pinned apps; omitting it leaves them unmanaged.
       persistent-apps = [ ];
       persistent-others = [
         {

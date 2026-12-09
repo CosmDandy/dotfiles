@@ -1,23 +1,13 @@
 #!/usr/bin/env bash
 set -uo pipefail
 
-# Report-only orphan detector: finds things that point at software which no
-# longer exists (LaunchAgents, system extensions, network services, TCC grants,
-# native messaging hosts, privileged helpers, unmanaged apps) and prints them.
-# NEVER deletes anything — the sibling of cleanup-mac.sh with the opposite job.
-# Runs without sudo, tolerates every check failing on its own, safe to re-run.
-#
-# Usage: ./orphan-check.sh [--quiet]
-#   --quiet  print only sections with findings, so the launchd log stays empty on a clean
-#            machine
+# Report potential orphans without removing them or requiring sudo.
+# Usage: ./orphan-check.sh [--quiet] (--quiet omits sections with no findings).
 
 export PATH="/opt/homebrew/bin:/run/current-system/sw/bin:/nix/var/nix/profiles/default/bin:$HOME/.nix-profile/bin:$HOME/.bun/bin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
-# NOTE: this script runs both as a bash launchd agent and by hand under zsh. In
-# zsh a glob with no match is an error rather than an empty list, while bash
-# passes the pattern through literally and the `[[ -e ]]` checks filter it.
-# null_glob evens that out, and it is guarded because `setopt` does not exist in
-# bash at all.
+# When invoked from zsh, avoid errors for unmatched globs. Bash leaves
+# unmatched patterns literal, and the existence checks skip them.
 [[ -n "${ZSH_VERSION:-}" ]] && setopt null_glob 2>/dev/null
 
 LOG_PREFIX="[orphan-check]"
@@ -35,8 +25,6 @@ done
 
 log() { echo "$LOG_PREFIX $*"; }
 
-# Each section accumulates into a temp file and is printed only once its count
-# is known — otherwise --quiet could not decide whether to show the header.
 print_section() {
   local title="$1" file="$2" count
   count=$(wc -l < "$file" 2>/dev/null | tr -d ' ')
@@ -76,17 +64,11 @@ print_section "LaunchAgents/LaunchDaemons с несуществующим бин
 
 # --- 2. System extensions with no owner --------------------------------------
 
-# NOTE: mdfind by bundle id is NOT the deciding test here — the staged copy of
-# any installed extension lives in /Library/SystemExtensions and matches itself,
-# so an orphan and a legitimate extension give the same self-only result. The
-# real signal is the system's own state: enabled/active empty, [state] like
-# "terminated waiting to uninstall on reboot". Active ones are not checked at
-# all.
+# Use system extension status, not Spotlight ownership: the staged copy
+# matches its own bundle ID even when its owning app is gone.
 c2="$WORKDIR/c2"
 : > "$c2"
-# NOTE: one field per `read` instead of five — zsh and bash collapse empty
-# leading tab-separated fields differently, which shifted the columns under zsh.
-# awk splits.
+# Read a whole record: Bash and zsh split leading empty tab-separated fields differently.
 while IFS= read -r rec; do
   [[ -n "$rec" ]] || continue
   id="${rec%%$'\t'*}"; rest="${rec#*$'\t'}"
@@ -172,9 +154,7 @@ if [[ -d /Library/PrivilegedHelperTools ]]; then
     [[ -e "$helper" ]] || continue
     name=$(basename "$helper")
     grep -q "\"$name\"" "$claims" 2>/dev/null && continue
-    # NOTE: second source of ownership — pkg installers (Microsoft Office and
-    # the like) place a helper outside SMPrivilegedExecutables but do leave a
-    # receipt, and a live receipt is as much an owner as an Info.plist entry.
+    # An installed package receipt can claim a helper absent from SMPrivilegedExecutables.
     pkgid=$(pkgutil --file-info "$helper" 2>/dev/null | awk '/^pkgid:/ {print $2; exit}')
     if [[ -n "$pkgid" ]] && pkgutil --pkg-info "$pkgid" &>/dev/null; then
       continue
@@ -186,10 +166,8 @@ print_section "PrivilegedHelperTools без заявившего приложе�
 
 # --- 7. Applications in /Applications that nothing manages -------------------
 
-# "Managed" means a brew cask owns it (the list plus the cask metadata — .app
-# stanzas, uninstall.delete, pkgutil receivers, because for pkg installers brew
-# does not declare the .app directly), the Mac App Store (_MASReceipt), or the
-# nix store. Everything else never updates itself.
+# Check package receipts too: a Homebrew cask that installs a pkg may not
+# list the application directly. A finding does not rule out self-updates.
 c7="$WORKDIR/c7"
 : > "$c7"
 if command -v brew >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then

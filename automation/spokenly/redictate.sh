@@ -1,17 +1,9 @@
 #!/usr/bin/env bash
-# Re-transcribe the last Spokenly recording and paste it into the current input field.
+# Re-transcribe and paste the last Spokenly recording. Escape can cancel
+# transcription after Spokenly has already saved the audio.
 #
-# An accidental Escape during dictation cancels the transcription, but Spokenly has already
-# saved the .wav in History. Recovering it by hand means: open the window, History,
-# "transcribe again", copy, come back, paste. This does the same on one key.
-#
-# Spokenly runs a local MCP server (plain HTTP + JSON-RPC) with a transcribe_file tool.
-# NOTE: the port lives in mcp-bridge.sh, which the app rewrites for the current port — it
-# cannot be hardcoded.
-#
-# Bind it from anything that can run a file (Leader Key, a Raycast script command, skhd).
-# NOTE: the launching process needs Accessibility permission, or the paste silently does
-# nothing — the text still lands in the clipboard.
+# The app rewrites its bridge script when the local port changes; do not hardcode it.
+# The launcher needs Accessibility permission to paste; otherwise the text stays on the clipboard.
 set -uo pipefail
 
 SUPPORT="$HOME/Library/Application Support/Spokenly"
@@ -32,10 +24,8 @@ die() {
 port="$(awk -F= '/^PORT=/{print $2; exit}' "$BRIDGE")"
 [[ -n "$port" ]] || die "В mcp-bridge.sh нет строки PORT="
 
-# History is split into YYYY-MM-DD directories.
-# NOTE: only the two newest are scanned — there are thousands of recordings taking
-# gigabytes, and the second day is needed only when today's directory is still empty
-# (the recording happened before midnight).
+# Scan only the two newest date directories to bound the search while covering
+# a recording from before midnight if today's directory is empty.
 days=()
 while IFS= read -r d; do
   days+=("$d")
@@ -63,8 +53,7 @@ fi
 
 printf '%s' "$text" | pbcopy
 
-# NOTE: the pause lets focus return to the input field from the launcher overlay that
-# started the script — without it Cmd+V sometimes lands in the launcher window itself.
+# Let focus return from the launcher to the input field before pasting.
 sleep 0.3
 osascript -e 'tell application "System Events" to keystroke "v" using command down' >/dev/null 2>&1 \
   || notify "Текст в буфере, но вставить не смог — нет прав Accessibility"

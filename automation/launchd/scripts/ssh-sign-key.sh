@@ -1,26 +1,15 @@
 #!/usr/bin/env bash
-# Loads the commit-signing key into the system ssh-agent at login.
+# Load the commit-signing key at login. Git's public-key signing configuration
+# needs the private key in the agent selected by SSH_AUTH_SOCK. This signing-only
+# key is not added by ordinary SSH connections, and the DevPod agent is separate.
 #
-# NOTE: git signs with `user.signingkey = key::ssh-ed25519 …`, and the `key::` form makes
-# ssh-keygen look for the private half IN THE AGENT — in that mode it does not read files
-# at all. The system agent is only ever filled as a side effect of `AddKeysToAgent yes`
-# during ssh connections, and this key is used for no ssh connection, so it never gets
-# there by itself. After every reboot the agent comes up without it and `git commit` fails
-# with "No private key found for public key".
-#
-# The dedicated container agent holds this key too, but git talks to whatever socket
-# $SSH_AUTH_SOCK points at — the system agent — so it is needed in both.
-#
-# NOTE: ssh-add by absolute path — --apple-use-keychain exists only in Apple's build from
-# /usr/bin, and nix's openssh shadows it in PATH.
+# Use Apple's ssh-add for Keychain support even if Nix comes first in PATH.
 
 set -uo pipefail
 
 KEY="$HOME/.ssh/id_ed25519_sign"
 
-# NOTE: launchd hands a user agent the system ssh-agent socket in the inherited
-# environment. Without it there is nowhere to add the key, and that is a broken
-# configuration rather than "nothing to do".
+# The inherited socket selects the system agent. Treat its absence as a configuration error.
 if [[ -z "${SSH_AUTH_SOCK:-}" ]]; then
   echo "SSH_AUTH_SOCK не задан — системный агент недоступен" >&2
   exit 1
@@ -31,8 +20,7 @@ if [[ ! -f "$KEY" ]]; then
   exit 1
 fi
 
-# Idempotent by fingerprint rather than by invocation: a repeat ssh-add would silently
-# rewrite the agent entry and hit the Keychain for nothing.
+# Check the fingerprint first to avoid an unnecessary Keychain lookup on repeat runs.
 fp=$(/usr/bin/ssh-keygen -lf "$KEY.pub" 2>/dev/null | awk '{print $2}')
 if [[ -n "$fp" ]] && /usr/bin/ssh-add -l 2>/dev/null | grep -qF "$fp"; then
   echo "ключ подписи уже в агенте: $fp"

@@ -1,18 +1,10 @@
-# Prunes old versions of ghcr.io/cosmdandy/devcontainer. GitHub offers no retention policy
-# for user-owned packages, so it is done through the API.
+# Dated release tags select stale GHCR versions. Deleting a version removes all
+# its tags, including any env tag. Keep versions with protected tags and leave
+# untagged manifests alone: a multi-arch index may still reference them.
 #
-# Only versions carrying an immutable <profile>-<date>-<sha7> tag and no protected tag are
-# deleted. Protected: the floating core/devops and the per-arch core-amd64 and friends.
-# NOTE: imagetools puts the floating and the fresh immutable tag on ONE manifest, so
-# protecting the floating tag automatically preserves the latest build.
-# NOTE: untagged versions are deliberately left alone — they are the per-arch child
-# manifests the indexes point at. Bulk-deleting untagged is a popular recipe that breaks
-# multi-arch images. Public package storage is free, so the goal here is a readable tag
-# list, not saved space.
-#
-# NOTE: requires the GHCR_CLEANUP_TOKEN secret — GITHUB_TOKEN does not work, because the
-# package belongs to the user rather than the repository and the API needs a classic PAT
-# with read:packages + delete:packages:
+# Deleting versions from this user-owned package requires GHCR_CLEANUP_TOKEN, a
+# classic PAT with read:packages and delete:packages; GITHUB_TOKEN is
+# insufficient:
 #   gh auth refresh -s read:packages,delete:packages
 #   gh secret set GHCR_CLEANUP_TOKEN --repo CosmDandy/dotfiles
 name: devcontainer-cleanup
@@ -31,9 +23,8 @@ on:
         type: string
         default: '8'
 
-# NOTE: packages: write here was a dead permission — the deletion runs under the classic
-# PAT, and GITHUB_TOKEN is not admitted to user packages at all. The job only reads the
-# repo.
+# The job token only needs checkout access; package deletion uses the separate
+# PAT.
 permissions: {}
 
 env:
@@ -49,14 +40,13 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
-          # Everything below runs through gh api with its own PAT; the checkout token has
-          # no use in .git/config.
+          # The API uses a separate PAT, so later steps do not need checkout
+          # credentials.
           persist-credentials: false
 
-      # Normally devcontainer.json carries a floating tag and this digest is empty, so
-      # there is nothing to protect. But when the image is pinned for a rollback, that
-      # version must never be deleted, even as the oldest one.
-      # NOTE: JSONC with comments, so the digest is pulled out with a regex rather than jq.
+      # Keep the digest pinned for a rollback even if it falls outside the
+      # retention window. Read it directly because the file contains JSONC
+      # comments.
       - name: Read pinned digest
         id: pinned
         run: |

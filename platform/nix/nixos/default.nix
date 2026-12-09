@@ -1,7 +1,4 @@
-# NixOS stand: the same user environment as the Linux containers, but with the system
-# layer declared too. On Ubuntu that layer is `platform/linux/install.sh` plus an apt
-# minimum (zsh git xz-utils curl); here it is this file, and the apt minimum has no
-# counterpart at all — nix is the system.
+# The Proxmox stand shares the Linux Home Manager profile and declares its system layer in NixOS.
 {
   lib,
   pkgs,
@@ -11,9 +8,7 @@
   ...
 }:
 let
-  # The owner's personal key, the same one Proxmox cloud-init hands to the VMs.
-  # NOTE: public half only, and deliberately in the public repo — it is what makes the
-  # stand reachable after disko has wiped cloud-init's copy off the disk.
+  # Keep the owner's public key available for SSH access after disko replaces the cloud-init disk contents.
   ownerKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIrGaPmqicysKoalLIq7Y6gMGX3n2vImMwCzwhTO+hM2 i@cosmdandy.dev personal file 2026-08";
   homeDir = "/home/${user}";
 in
@@ -53,10 +48,7 @@ in
 
   networking.hostName = hostname;
   networking.useDHCP = lib.mkDefault true; # 192.168.20.0/24 has a DHCP server
-  # NOTE: without this the address MOVES. dhcpcd identifies itself by a generated DUID,
-  # Ubuntu's netplan asked by MAC — so the same VM got a second lease the moment it
-  # stopped being Ubuntu (.206 → .209, mid-install, with nixos-anywhere still polling
-  # the old address). `clientid` puts the MAC back in the request.
+  # Use the MAC-based DHCP client ID so the lease survives migration from Ubuntu to NixOS.
   networking.dhcpcd.extraConfig = "clientid";
 
   time.timeZone = "Europe/Moscow";
@@ -77,32 +69,21 @@ in
       user
     ];
   };
-  # NOTE: the stand rebuilds the whole devops profile over and over on 64 GiB. Without
-  # this the old generations' closures alone fill the disk in a few days.
+  # Prune old generations so repeated devops rebuilds do not fill the 64 GiB disk.
   nix.gc = {
     automatic = true;
     dates = "weekly";
     options = "--delete-older-than 14d";
   };
 
-  # NOTE: mason and Claude Code install PREBUILT binaries that expect a
-  # /lib64/ld-linux-x86-64.so.2 NixOS does not have. This is the one thing an
-  # ubuntu host gets for free and a NixOS host does not.
+  # Mason and Claude Code ship prebuilt binaries that expect the conventional Linux ELF loader.
   programs.nix-ld = {
     enable = true;
-    # NOTE: this ADDS to the base set (zlib, openssl, stdenv.cc.cc …) rather than
-    # replacing it — the module contributes that set as an ordinary definition inside
-    # its own `config`, not as the option's default, and listOf concatenates
-    # definitions. The base set is what makes lua-language-server, stylua, hadolint
-    # and tflint run at all.
-    # NOTE: icu is the one addition. mason's marksman is a .NET binary and dies with
-    # "Couldn't find a valid ICU package installed on the system" — on Ubuntu libicu
-    # comes with the base image, here nothing pulls it in.
+    # Add ICU for Mason's .NET-based Marksman; list merging preserves the standard nix-ld libraries.
     libraries = [ pkgs.icu ];
   };
 
-  # The login shell comes from the SYSTEM closure, exactly as on Ubuntu — a broken or
-  # not-yet-built user profile must never lock the account out.
+  # Keep the login shell in the system closure so login works without a usable home profile.
   programs.zsh.enable = true;
   users.users.${user} = {
     isNormalUser = true;
