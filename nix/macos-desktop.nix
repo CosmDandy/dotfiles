@@ -28,9 +28,9 @@ let
   cleanupMacScript = pkgs.writeShellScriptBin "cleanup-mac" (
     builtins.readFile ../automation/launchd/scripts/cleanup-mac.sh
   );
-  orphanCheckScript = pkgs.writeShellScriptBin "orphan-check" (
-    builtins.readFile ../automation/launchd/scripts/orphan-check.sh
-  );
+  # orphanCheckScript = pkgs.writeShellScriptBin "orphan-check" (
+  #   builtins.readFile ../automation/launchd/scripts/orphan-check.sh
+  # );
   knowledgeAutopullScript = pkgs.writeShellScriptBin "knowledge-autopull" (
     builtins.readFile ../automation/launchd/scripts/knowledge-autopull.sh
   );
@@ -171,22 +171,22 @@ in
 
     # Report-only: dangling references to software that is gone. An hour after
     # cleanup-mac so the two do not compete for disk and Spotlight.
-    orphan-check.serviceConfig = {
-      ProgramArguments = [
-        "${orphanCheckScript}/bin/orphan-check"
-        "--quiet"
-      ];
-      StartCalendarInterval = [
-        {
-          Weekday = 0;
-          Hour = 13;
-          Minute = 0;
-        }
-      ];
-      RunAtLoad = false;
-      StandardOutPath = "/Users/${config.system.primaryUser}/Library/Logs/orphan-check.log";
-      StandardErrorPath = "/Users/${config.system.primaryUser}/Library/Logs/orphan-check.log";
-    };
+    # orphan-check.serviceConfig = {
+    #   ProgramArguments = [
+    #     "${orphanCheckScript}/bin/orphan-check"
+    #     "--quiet"
+    #   ];
+    #   StartCalendarInterval = [
+    #     {
+    #       Weekday = 0;
+    #       Hour = 13;
+    #       Minute = 0;
+    #     }
+    #   ];
+    #   RunAtLoad = false;
+    #   StandardOutPath = "/Users/${config.system.primaryUser}/Library/Logs/orphan-check.log";
+    #   StandardErrorPath = "/Users/${config.system.primaryUser}/Library/Logs/orphan-check.log";
+    # };
 
     knowledge-autopull.serviceConfig = {
       ProgramArguments = [ "${knowledgeAutopullScript}/bin/knowledge-autopull" ];
@@ -235,20 +235,20 @@ in
 
     # Poll rather than reacting to individual writes while anarlog may still be writing.
     # Run from the clone because summarize-meeting.py reads prompt.md beside itself.
-    meeting-summary.serviceConfig = {
-      ProgramArguments = [
-        "/Users/${config.system.primaryUser}/.dotfiles/automation/meeting/summarize-meeting.py"
-        "--save-to"
-        "/Users/${config.system.primaryUser}/Recordings/calls"
-      ];
-      EnvironmentVariables = {
-        PATH = "/run/current-system/sw/bin:/Users/${config.system.primaryUser}/.local/bin:/usr/bin:/bin";
-      };
-      StartInterval = 900;
-      RunAtLoad = false;
-      StandardOutPath = "/Users/${config.system.primaryUser}/Library/Logs/meeting-summary.log";
-      StandardErrorPath = "/Users/${config.system.primaryUser}/Library/Logs/meeting-summary.log";
-    };
+    # meeting-summary.serviceConfig = {
+    #   ProgramArguments = [
+    #     "/Users/${config.system.primaryUser}/.dotfiles/automation/meeting/summarize-meeting.py"
+    #     "--save-to"
+    #     "/Users/${config.system.primaryUser}/Recordings/calls"
+    #   ];
+    #   EnvironmentVariables = {
+    #     PATH = "/run/current-system/sw/bin:/Users/${config.system.primaryUser}/.local/bin:/usr/bin:/bin";
+    #   };
+    #   StartInterval = 900;
+    #   RunAtLoad = false;
+    #   StandardOutPath = "/Users/${config.system.primaryUser}/Library/Logs/meeting-summary.log";
+    #   StandardErrorPath = "/Users/${config.system.primaryUser}/Library/Logs/meeting-summary.log";
+    # };
   };
 
   # Root daemons: pf and /etc/resolver need root. Claude is reachable only through
