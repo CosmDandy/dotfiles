@@ -81,7 +81,7 @@ with tempfile.TemporaryDirectory() as directory:
     key = run(repo/CONTAINER/'image-key', cwd=repo)
     for path in ('tools/pi/AGENTS.md', 'tools/pi/extensions/work-mode.ts', 'tools/pi/themes/theme.json',
                  'tools/pi/README.md', 'tools/pi/statusline/statusline_test.go', 'tools/zsh/.zshrc',
-                 'nix/home/darwin.nix', 'nix/hosts/macbook-cosmdandy.nix', 'nix/hosts/macmini-cosmdandy.nix',
+                 'nix/home/darwin.nix', 'nix/hosts/macbook-cosmdandy.nix', 'nix/hosts/macmini-codekvt.nix',
                  'nix/macos-desktop.nix', 'nix/darwin.nix', 'nix/hosts/nixos-stand/default.nix', 'tools/nvim/lua/config/keymaps.lua'):
         write(repo/path, 'live'); commit()
         assert run(repo/CONTAINER/'image-key', cwd=repo) == key, path

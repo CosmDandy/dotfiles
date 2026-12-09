@@ -44,7 +44,7 @@ git -C "$DOTFILES_ROOT" submodule update --init --recursive -- private assets \
 "$DOTFILES_ROOT/bootstrap/macos-nix.sh" --host "$host"
 
 case $host in
-  macbook-cosmdandy|macmini-cosmdandy) "$DOTFILES_ROOT/bootstrap/macos-extra.sh" --host "$host" ;;
+  macbook-cosmdandy|macmini-codekvt) "$DOTFILES_ROOT/bootstrap/macos-extra.sh" --host "$host" ;;
 esac
 
 END_TIME=$(date +%s)

@@ -91,14 +91,14 @@ class UpdateTest(unittest.TestCase):
                 self.assertIn('--no-update-lock-file', operations[1])
 
     def test_mini_applies_its_own_host(self):
-        self.env['MOCK_LOCAL_HOST'] = 'macmini-cosmdandy'
+        self.env['MOCK_LOCAL_HOST'] = 'macmini-codekvt'
         result, calls = self.run_upd('install')
         self.assertEqual(result.returncode, 0, result.stderr)
         switches = [c for c in calls if c[0] == 'darwin-rebuild']
-        self.assertEqual([c[-1] for c in switches], [f'{ROOT}/nix#macmini-cosmdandy'])
+        self.assertEqual([c[-1] for c in switches], [f'{ROOT}/nix#macmini-codekvt'])
 
     def test_unknown_mac_stops_before_upgrades_or_activation(self):
-        for name in ['unregistered-mini', 'MACBOOK-COSMDANDY']:
+        for name in ['unregistered-mini', 'macmini-cosmdandy', 'MACBOOK-COSMDANDY']:
             with self.subTest(name=name):
                 self.log.unlink(missing_ok=True)
                 self.env['MOCK_LOCAL_HOST'] = name
@@ -110,7 +110,7 @@ class UpdateTest(unittest.TestCase):
     def test_bootstrap_mac_host_requires_an_explicit_tracked_name(self):
         selector = ROOT / 'bootstrap/macos-host.sh'
         self.env['MOCK_LOCAL_HOST'] = 'macbook-cosmdandy'
-        for args, expected in [(['--host', 'macbook-cosmdandy'], 0), (['--host', 'macmini-cosmdandy'], 0), ([], 2),
+        for args, expected in [(['--host', 'macbook-cosmdandy'], 0), (['--host', 'macmini-codekvt'], 0), ([], 2),
                                (['--host', 'MACBOOK-COSMDANDY'], 1),
                                (['--host', '../darwin'], 1), (['--host', 'nixos-stand'], 1), (['--host'], 2)]:
             with self.subTest(args=args):

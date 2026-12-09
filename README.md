@@ -19,7 +19,9 @@ git clone git@github.com:CosmDandy/dotfiles.git ~/.dotfiles &&
   cd ~/.dotfiles && ./install.sh --host macbook-cosmdandy
 ```
 
-На Mac mini с Apple Silicon и пользователем `cosmdandy` замени аргумент на `--host macmini-cosmdandy`. Его приложения перечислены отдельно в `nix/hosts/macmini-cosmdandy.nix`. Интерактивные подсказки для дисплея и клавиатуры MacBook на mini не запускаются.
+На Mac mini с Apple Silicon и пользователем `cosmdandy` замени аргумент на `--host macmini-codekvt`. Его приложения перечислены отдельно в `nix/hosts/macmini-codekvt.nix`. Интерактивные подсказки для дисплея и клавиатуры MacBook на mini не запускаются.
+
+Если на mini уже применялся `macmini-cosmdandy`, после обновления клона один раз примени новое имя явно: `sudo darwin-rebuild switch --no-update-lock-file --flake ~/.dotfiles/nix#macmini-codekvt`. Затем снова используй `upd`.
 
 `--host` выбирает конфигурацию при первой установке. Для другого Mac сначала добавь в Git его собственный файл `nix/hosts/<имя>.nix`. После установки `upd` выбирает хост по `LocalHostName`; неизвестное имя останавливает обновление.
 
