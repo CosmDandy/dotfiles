@@ -31,6 +31,12 @@ if [[ -d "$DOTFILES_ROOT/assets/wallpapers" ]]; then
         "Select the folder’s shuffle tile → Show on all Spaces"
 fi
 
+if [[ $host == macbook-cosmdandy ]]; then
+    setup_app "Finder" \
+        "Open ~/Desktop as a folder → View → Sort By → Date Added" \
+        "Open ~/Downloads → View → Sort By → Date Added"
+fi
+
 setup_app "OrbStack" \
     "Automatically download updates → on"
 

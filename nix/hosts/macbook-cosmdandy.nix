@@ -96,7 +96,7 @@ in
     }:
     {
       home.activation.finderViews = lib.hm.dag.entryBetween [ "reportWarnings" ] [ "linkGeneration" ] ''
-        run ${pkgs.python3.withPackages (ps: [ ps.ds-store ])}/bin/python ${../../tools/finder/views.py} \
+        run ${pkgs.python3}/bin/python3 ${../../tools/finder/views.py} \
           || ${
             (import ../home/warn.nix { inherit config; }).mk
               "Finder view settings were not applied; see the error above"
