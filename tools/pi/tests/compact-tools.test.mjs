@@ -219,6 +219,22 @@ try {
   finish(manage, "exited", false, { mode: "management" });
   assert.match(body(manage), /foreman_worker/);
 
+  const tasks = Array.from({ length: 10 }, (_, i) => ({ agent: "basic", task: `Check case ${i + 1}` }));
+  const crowdedAgents = tool("subagent", { tasks }, "crowded-agents");
+  crowdedAgents.markExecutionStarted();
+  crowdedAgents.updateResult({ content: [], details: { results: tasks.map((task, index) => ({ ...task, index,
+    sessionName: index === 8 ? "basic: Verify router" : undefined, status: index < 8 ? "completed" : "running",
+  })) } }, true);
+  assert.match(rows(crowdedAgents)[1], /● Verify router · basic/);
+  assert.match(rows(crowdedAgents)[2], /● Check case 10 +· basic/);
+  assert.match(rows(crowdedAgents).at(-1), /… 2 more · \/agents/);
+  finish(crowdedAgents, "");
+  const titled = tool("subagent", { agent: "basic", task: "Audit router", label: "Verify routes" }, "titled-agent");
+  titled.markExecutionStarted();
+  assert.match(rows(titled)[1], /Verify routes · basic/);
+  finish(titled, "", false, { results: [{ agent: "basic", sessionName: "basic: Verify routes" }] });
+  assert.match(rows(titled)[0], /Verify routes · basic/);
+
   const wideNames = tool("subagent", { tasks: [
     { agent: "審査員", model: "Sol" }, { agent: "agent", model: "Astra" },
   ] }, "wide-agent-names");

@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { totalmem } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Type } from "typebox";
@@ -21,7 +22,7 @@ const readOnlyTools = new Set([
   "mcp__exa__web_search_exa", "mcp__exa__web_fetch_exa",
 ]);
 
-const agentInstructions = ` Agents is enabled: use the subagent tool for authorized, independent investigation or review. Default to one basic agent for an ordinary brief: subagent({agent:"basic", task:"<brief>", context:"fresh"}). Choose a specialist instead when its advertised focus materially helps the task. Use tasks or chain only for genuinely distinct subtasks or when the operator asks for multiple agents, not to get more perspectives on one brief.
+const agentInstructions = ` Use the subagent tool for authorized, independent investigation or review. Default to one basic agent for an ordinary brief: subagent({agent:"basic", task:"<brief>", label:"<short task title>", context:"fresh"}). Give each launch a short action title, not a role name. Choose a specialist instead when its advertised focus materially helps the task. Use tasks or chain only for genuinely distinct subtasks or when the operator asks for multiple agents, not to get more perspectives on one brief.
 Default to fresh context and a cheaper model when it fits. Fork only when the task needs the prior conversation.
 Keep noise out of this context. Broad search, log trawls, unfamiliar code, another
 repo — a subagent, returning findings and \`file:line\`
@@ -66,12 +67,13 @@ export default async function (pi: ExtensionAPI) {
   let mode: Mode = "execute";
   let executeTools: string[] | undefined;
   let profile = profiles[0];
-  let agents = false;
+  let agentLimit = 0;
+  let agentSessionId: string | undefined;
   let ceiling: CeilingRegistration | undefined;
   let workerRegistration: { dispose(): void } | undefined;
   const foreman = registerForemanWorkers(pi, () => mode === "foreman" && !!workerRegistration);
   const agentTools = new Set<string>();
-  const mayDelegate = () => mode === "execute" && agents;
+  const mayDelegate = () => mode === "execute" && agentLimit > 0;
   const launchDenied = () => mode !== "execute"
     ? "Switch to Execute before launching a subagent."
     : "Enable Agents with Option+G in Execute before launching a subagent.";
@@ -105,7 +107,17 @@ export default async function (pi: ExtensionAPI) {
 
   const packageDir = join(getAgentDir(), "subagent-package", "pi-subagents");
   const entry = join(packageDir, "bundle", "index.js");
+  const capacityModule = join(packageDir, "execute-capacity.mjs");
   const load = (path: string) => import(pathToFileURL(path).href);
+  const capacity: {
+    setExecuteLimit(sessionId: string, limit: number): void;
+    executeAgentLimits(totalBytes: number, constrainedBytes: number | undefined): number[];
+  } | undefined = existsSync(capacityModule) ? await load(capacityModule) : undefined;
+  const setExecuteLimit = capacity?.setExecuteLimit;
+  const agentLimits = capacity?.executeAgentLimits(totalmem(), process.constrainedMemory()) ?? [0];
+  const syncAgentLimit = () => {
+    if (agentSessionId) setExecuteLimit?.(agentSessionId, mode === "execute" ? agentLimit : 0);
+  };
   const registerCeiling: ((options: { sessionId: string; source: string; ceiling: Ceiling }) => CeilingRegistration) | undefined =
     existsSync(entry) ? (await load(join(packageDir, "src", "api", "capability-ceiling.js"))).registerSubagentCapabilityCeiling : undefined;
 
@@ -177,21 +189,22 @@ export default async function (pi: ExtensionAPI) {
     if (ctx.mode !== "tui") return;
     if (mode === "explore") ctx.ui.setStatus("work-mode", "EXPLORE");
     else if (mode === "foreman") ctx.ui.setStatus("work-mode", `FOREMAN${profile.name === "Autonomous" ? " · AUTONOMOUS" : ""}`);
-    else ctx.ui.setStatus("work-mode", [profile.name === "Autonomous" ? "AUTONOMOUS" : "", agents ? "AGENTS" : ""].filter(Boolean).join(" · ") || undefined);
+    else ctx.ui.setStatus("work-mode", [profile.name === "Autonomous" ? "AUTONOMOUS" : "", agentLimit ? `AGENTS ${agentLimit}` : ""].filter(Boolean).join(" · ") || undefined);
   }
 
-  async function toggleAgents(ctx: ExtensionContext) {
+  async function cycleAgents(ctx: ExtensionContext) {
     if (!ctx.isIdle()) {
-      ctx.ui.notify("Wait for the current run to finish before toggling Agents.", "info");
+      ctx.ui.notify("Wait for the current run to finish before changing the Agents limit.", "info");
       return;
     }
-    if (!agentTools.has("subagent")) {
-      ctx.ui.notify("The managed pi-subagents package is not installed.", "warning");
+    if (!agentTools.has("subagent") || !setExecuteLimit) {
+      ctx.ui.notify("Install the managed pi-subagents package with Execute limits and restart Pi.", "warning");
       return;
     }
-    agents = !agents;
+    agentLimit = agentLimits[(agentLimits.indexOf(agentLimit) + 1) % agentLimits.length];
+    syncAgentLimit();
     ceiling?.update(capability());
-    if (mode !== "execute") ctx.ui.notify(`Agents ${agents ? "enabled" : "disabled"} for Execute.`, "info");
+    if (mode !== "execute") ctx.ui.notify(`Agents ${agentLimit || "off"} for Execute.`, "info");
     else syncTools();
     showMode(ctx);
   }
@@ -221,7 +234,7 @@ export default async function (pi: ExtensionAPI) {
     if (active.length !== wanted.length || wanted.some(name => !active.includes(name))) pi.setActiveTools(wanted);
   }
 
-  function setExecuteTools(tools: string[], enabled = agents) {
+  function setExecuteTools(tools: string[], enabled = agentLimit > 0) {
     const wanted = tools.filter(name => !agentTools.has(name) && !foremanTools.has(name));
     if (enabled) wanted.push(...pi.getAllTools().map(tool => tool.name).filter(name => agentTools.has(name)));
     setTools(wanted);
@@ -253,6 +266,7 @@ export default async function (pi: ExtensionAPI) {
     if (mode === "execute") executeTools = pi.getActiveTools();
     const wasForeman = mode === "foreman";
     mode = next;
+    syncAgentLimit();
     if (wasForeman) {
       workerRegistration?.dispose();
       workerRegistration = undefined;
@@ -291,9 +305,9 @@ export default async function (pi: ExtensionAPI) {
     handler: async (_args, ctx) => selectProfile(ctx),
   });
 
-  const agentsMode = { description: "Toggle Agents", handler: toggleAgents };
+  const agentsMode = { description: `Cycle Agents: ${agentLimits.map(limit => limit || "off").join(", ")}`, handler: cycleAgents };
   pi.registerShortcut("alt+g", agentsMode);
-  pi.registerCommand("toggle-agents", { description: agentsMode.description, handler: (_args, ctx) => toggleAgents(ctx) });
+  pi.registerCommand("toggle-agents", { description: agentsMode.description, handler: (_args, ctx) => cycleAgents(ctx) });
 
   pi.on("session_start", async (event, ctx) => {
     if (await foreman.restore(ctx, event.reason === "fork")) {
@@ -303,7 +317,10 @@ export default async function (pi: ExtensionAPI) {
       catch (error) { ctx.ui.notify(String(error), "warning"); }
     }
     ceiling?.dispose();
-    ceiling = registerCeiling?.({ sessionId: ctx.sessionManager.getSessionId(), source: "work-mode", ceiling: capability() });
+    if (agentSessionId) setExecuteLimit?.(agentSessionId, 0);
+    agentSessionId = ctx.sessionManager.getSessionId();
+    syncAgentLimit();
+    ceiling = registerCeiling?.({ sessionId: agentSessionId, source: "work-mode", ceiling: capability() });
     syncTools();
     showMode(ctx);
   });
@@ -319,7 +336,8 @@ export default async function (pi: ExtensionAPI) {
     ceiling = undefined;
     workerRegistration?.dispose();
     workerRegistration = undefined;
-    if (event.reason === "reload" && (mode !== "execute" || agents)) {
+    if (agentSessionId) setExecuteLimit?.(agentSessionId, 0);
+    if (event.reason === "reload" && (mode !== "execute" || agentLimit)) {
       setExecuteTools(executeTools ?? pi.getActiveTools(), false);
       executeTools = undefined;
     }
@@ -327,7 +345,7 @@ export default async function (pi: ExtensionAPI) {
   pi.on("before_agent_start", event => {
     syncTools();
     if (mode === "execute") {
-      const delegation = agents ? agentInstructions : "";
+      const delegation = agentLimit ? ` The limit is ${agentLimit} concurrent subagents in this session.${agentInstructions}` : "";
       event.systemPromptOptions.sections["work_mode"] = `Execute profile: ${profile.name}. ${profile.instructions}${delegation}`;
     } else if (mode === "foreman") {
       event.systemPromptOptions.sections["work_mode"] = `Foreman mode (${profile.name}): ${profile.instructions}

@@ -106,6 +106,7 @@ with tempfile.TemporaryDirectory() as directory:
                  'tools/pi/patches/vim-transcript.patch', 'tools/pi/patches/pi-runtime-policy.patch',
                  'tools/pi/patches/subagents-fingerprints.patch',
                  'tools/pi/subagents/batch-fingerprints.mjs', 'tools/pi/subagents/fleet-roster.mjs',
+                 'tools/pi/subagents/execute-capacity.mjs',
                  'tools/pi/mcp.json',
                  'tools/pi/install-subagents-settings.sh', 'tools/pi/subagents/package.json',
                  'tools/pi/subagents/package-lock.json', 'tools/nvim/lua/plugins/editor/blink-cmp.lua',

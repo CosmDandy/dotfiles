@@ -8,6 +8,6 @@
   "missions": { "enabled": false },
   "scheduledRuns": { "enabled": false },
   "maxActiveAsyncRunsPerSession": 4,
-  "maxSubagentSpawnsPerRun": 30,
+  "maxSubagentSpawnsPerRun": 250,
   "disabledFeatures": ["workflow-scripts", "session-sharing", "external-machines", "gates"]
 }

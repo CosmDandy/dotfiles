@@ -21,7 +21,7 @@ type Activity = {
   durationMs?: number; tokens?: number | { total?: number };
 };
 type Source = Activity & {
-  agent?: string; index?: number; childId?: string; workflowKey?: string; state?: string; status?: string;
+  agent?: string; task?: string; label?: string; sessionName?: string; index?: number; childId?: string; workflowKey?: string; state?: string; status?: string;
   model?: string; thinking?: string; context?: string; runId?: string; sessionFile?: string;
   startedAt?: number; endedAt?: number; exitCode?: number; success?: boolean; stopped?: boolean; timedOut?: boolean;
   detached?: boolean; interrupted?: boolean; error?: string; acceptance?: { status?: string };
@@ -35,7 +35,7 @@ type Result = { details?: Details; content?: { type: string; text?: string }[]; 
 type Completion = { runId?: string; workflowRunId?: string; status?: string; state?: string; durationMs?: number; error?: string;
   results?: Source[]; childRuns?: Source[]; childOutputs?: Source[] };
 type DiskRun = { runId: string; sessionId?: string; state: string; startedAt?: number; endedAt?: number; error?: string; steps?: Source[] };
-type Row = { key: number | string; name: string; state: State; model?: string; effort?: string; context?: string;
+type Row = { key: number | string; name: string; title?: string; state: State; model?: string; effort?: string; context?: string;
   tokens?: number; duration?: number; started?: number; file?: string; runId?: string; error?: string; tool?: string; args?: string; target?: string; toolStarted?: number };
 type Card = { planned: Row[]; rows: Row[]; active: boolean; state?: State; error?: string; duration?: number; asyncId?: string; started?: number; historical?: boolean; workflow?: boolean; label?: string };
 type PreviewTool = (tool: string, args: string | undefined, target: string | undefined, theme: Theme, width: number) => string;
@@ -71,14 +71,32 @@ function modelLabel(id: string | undefined) {
   return /(?:^|[- ])sol(?:-medium)?$/i.test(name) ? "Sol" : /(?:^|[- ])astra$/i.test(name) ? "Astra" : name;
 }
 
-function plannedRows(args: { agent?: string; model?: string; tasks?: { agent?: string; model?: string }[];
-  chain?: { agent?: string; model?: string; parallel?: { agent?: string; model?: string }[] }[];
-  options?: { context?: string }; context?: string }): Row[] {
-  const children = args.tasks ?? args.chain?.flatMap(step => step.parallel ?? [step]) ?? [args];
+function rowTitle(source: Source, name: string, fallback?: string) {
+  const sessionName = firstLine(source.sessionName).split(" --- **Output:**", 1)[0];
+  const sessionTitle = sessionName.startsWith(`${name}: `) ? sessionName.slice(name.length + 2) : sessionName;
+  const task = firstLine(source.task ?? source.progress?.task);
+  const excerpt = task && sessionTitle.startsWith(`${task} `) ? task : sessionTitle;
+  const title = firstLine(source.label) || (excerpt !== name ? excerpt : "") || fallback || task;
+  return title && title !== name && title !== "[prompt redacted]" ? truncateToWidth(title, 40) : undefined;
+}
+
+function plannedRows(args: Source & { tasks?: Source[]; chain?: (Source & { parallel?: Source[] })[];
+  options?: { context?: string; label?: string } }): Row[] {
+  const children = args.tasks ?? args.chain?.flatMap(step => step.parallel ?? [step]) ?? [{ ...args, label: args.label ?? args.options?.label }];
   return children.filter(child => typeof child.agent === "string" && child.agent).map((child, key) => ({
-    key, name: child.agent!, state: "queued", context: args.options?.context ?? args.context ?? "fresh",
-    model: child.model ?? args.model,
+    key, name: child.agent!, title: rowTitle(child, child.agent!), state: "queued",
+    context: args.options?.context ?? args.context ?? "fresh", model: child.model ?? args.model,
   }));
+}
+
+function visibleRows<T>(rows: T[], state: (row: T) => State) {
+  if (rows.length <= maxRows) return rows;
+  const running: T[] = [], queued: T[] = [], settled: T[] = [];
+  for (const row of rows) {
+    const value = state(row);
+    (value === "running" ? running : value === "queued" ? queued : settled).push(row);
+  }
+  return [...running, ...queued, ...settled].slice(0, maxRows);
 }
 
 function tokensOf(source: Source) {
@@ -98,8 +116,9 @@ function projectRow(source: Source, key: Row["key"], previous: Row | undefined, 
     (tool === previous?.tool && toolStarted === previous?.toolStarted ? previous?.args : undefined) : lastTool?.args ?? previous?.args;
   const duration = durationOf(source) ?? progress.durationMs ?? source.durationMs ?? previous?.duration;
   const state = stateOf(source, active);
+  const name = source.agent ?? previous?.name ?? fallback?.name ?? "agent";
   return {
-    key, name: source.agent ?? previous?.name ?? fallback?.name ?? "agent", state, model,
+    key, name, title: rowTitle({ ...source, sessionName: source.sessionName ?? source.progress?.sessionName }, name, previous?.title ?? fallback?.title), state, model,
     effort: source.progress?.thinking ?? source.thinking ?? previous?.effort,
     context: source.context ?? context ?? previous?.context ?? fallback?.context,
     tokens, duration, started: source.startedAt ?? previous?.started ?? (state === "running" ? Date.now() - (duration ?? 0) : undefined),
@@ -117,7 +136,8 @@ function setRows(card: Card, sources: Source[], context?: string) {
     const key = rowKey(source, i);
     const old = previous.get(key);
     if (card.active && source.runId && old?.runId === source.runId && !isActive(old.state) && isActive(stateOf(source, true))) return old;
-    return projectRow(card.label ? { ...source, agent: card.label } : source, key, old, card.planned[i], context, card.active);
+    const row = projectRow(source, key, old, card.planned[source.index ?? i], context, card.active);
+    return card.label ? { ...row, name: card.label, title: undefined } : row;
   });
 }
 
@@ -140,29 +160,32 @@ function cardLines(card: Card, theme: Theme, width: number, padding: string, pre
   const title = padding + theme.fg("toolOutput", theme.bold("subagents"));
   const separator = quietMetadata(theme, " · ");
   const rows = card.rows.length ? card.rows : card.planned;
-  const shown = rows.slice(0, maxRows);
-  const rest = rows.length > maxRows ? `, +${rows.length - maxRows}` : "";
-  const names = shown.map(row => clean(row.name));
+  const shown = card.active ? visibleRows(rows, row => row.state) : rows.slice(0, maxRows);
+  const hidden = rows.length - shown.length;
+  const names = shown.map(row => clean(row.title ?? row.name));
   const nameTone = (name: string, state: State) => isActive(state) ? theme.fg("toolTitle", name)
     : theme.style(name, state === "completed" || state === "failed" ? toolStatusStyle(theme, tones[state])
       : { fg: mixColors(theme.colors.toolOutput, theme.colors[tones[state]], 0.58) });
+  const withRole = (row: Row, title: string, state = row.state) => nameTone(title, state) + (row.title ? separator + theme.fg("muted", clean(row.name)) : "");
   const count = (row: Row) => row.tokens === undefined ? "" : quietMetadata(theme, tokenText(row.tokens));
-  const list = (labels: string[]) => labels.join(theme.fg("toolOutput", ", ")) + (rest ? theme.fg("toolOutput", rest) : "");
+  const list = (labels: string[]) => labels.join(theme.fg("toolOutput", ", "));
+  const overflow = hidden ? [truncateToWidth(`${padding}  ${theme.fg("muted", `… ${hidden} more · /agents`)}`, width)] : [];
   const fit = (s: string) => truncateToWidth(s, width);
   if (card.state && !card.active) {
     const state = card.state;
     const reason = card.error ?? shown.find(row => row.error && row.state !== "completed")?.error ?? (state === "failed" ? "failed" : undefined);
     const end = card.duration !== undefined ? elapsed(card.duration) : "";
     const summary = list(shown.map((row, i) =>
-      [nameTone(names[i], isActive(row.state) ? state : row.state), count(row)].filter(Boolean).join(" ")));
+      [withRole(row, names[i], isActive(row.state) ? state : row.state), count(row)].filter(Boolean).join(" ")));
     const outcome = state !== "completed" && state !== "failed" ? nameTone(state, state) : "";
     const status = [summary, outcome].filter(Boolean).join("  ");
     const detail = !reason ? "" : state === "failed" ? theme.style(` — ${clean(reason)}`, toolStatusStyle(theme, "error"))
       : theme.fg("toolOutput", ` — ${clean(reason)}`);
-    return [timedLine(title + (status ? separator + status : "") + detail, end, width, theme)];
+    return [timedLine(title + (status ? separator + status : "") + detail, end, width, theme), ...overflow];
   }
-  const lines = [fit(title + (names.length ? separator + list(shown.map((row, i) => nameTone(names[i], row.state))) : ""))];
-  if (!card.active) return lines;
+  const lines = [fit(title + (names.length ? separator + list(shown.map((row, i) =>
+    card.active ? nameTone(clean(row.name), row.state) : withRole(row, names[i]))) : ""))];
+  if (!card.active) return [...lines, ...overflow];
   const nameWidths = names.map(visibleWidth);
   const nameColumn = Math.max(0, ...nameWidths);
   for (const [i, row] of shown.entries()) {
@@ -175,7 +198,7 @@ function cardLines(card: Card, theme: Theme, width: number, padding: string, pre
     const profile = [label && theme.fg("muted", label), effortLabel].filter(Boolean).join(" ");
     const total = row.started !== undefined && row.state === "running" ? Math.max(row.duration ?? 0, Date.now() - row.started) : row.duration;
     const context = row.context === "fresh" ? theme.fg("muted", "fresh") : row.context === "fork" ? theme.fg("toolTitle", "fork") : "";
-    const meta = [profile, context, count(row)].filter(Boolean).join(separator);
+    const meta = [row.title && theme.fg("muted", clean(row.name)), profile, context, count(row)].filter(Boolean).join(separator);
     const marker = row.state === "queued" ? theme.fg("muted", "◌") : row.state === "running" ? runningDot(theme) : " ";
     const name = nameTone(names[i], row.state);
     const columns = meta ? " ".repeat(nameColumn - nameWidths[i]) + separator + meta : "";
@@ -186,7 +209,7 @@ function cardLines(card: Card, theme: Theme, width: number, padding: string, pre
     else if (row.tool && row.state === "running" && width > padding.length + 8)
       lines.push(fit(branch + preview(row.tool, row.args, row.target, theme, width - padding.length - 6)));
   }
-  return lines;
+  return [...lines, ...overflow];
 }
 
 async function readBounded(path: string, max: number, tail: boolean) {
@@ -257,7 +280,7 @@ export function registerSubagentChat(pi: ExtensionAPI, preview: PreviewTool, tim
   }
   function fillCommands(card: Card) {
     if (hidden || !transcriptRoot || !card.active) return;
-    for (const row of card.rows) {
+    for (const row of visibleRows(card.rows, row => row.state)) {
       if (row.state !== "running" || !row.file || !row.tool || row.args || commands.has(row)) continue;
       commands.add(row);
       const epoch = generation;
@@ -280,13 +303,14 @@ export function registerSubagentChat(pi: ExtensionAPI, preview: PreviewTool, tim
     const status = await diskRun(asyncRoot, id, owners);
     if (generation !== epoch || !status || isActive(stateOf(status))) return;
     let changed = false;
-    for (const [i, step] of (status.steps ?? []).slice(0, maxRows).entries()) {
+    for (const [i, step] of (status.steps ?? []).entries()) {
       const key = rowKey(step, i);
       const row = card.rows.find(row => step.runId && row.runId ? row.runId === step.runId : row.key === key);
       const count = tokensOf(step);
       if (!row && !card.rows.some(existing => existing.key === key)) {
         // A sparse receipt can settle a hidden card before its first presentation read.
-        card.rows.splice(i, 0, projectRow(card.label ? { ...step, agent: card.label } : step, key, undefined, card.planned[i]));
+        const restored = projectRow(step, key, undefined, card.planned[step.index ?? i]);
+        card.rows.splice(i, 0, card.label ? { ...restored, name: card.label, title: undefined } : restored);
         changed = true;
       } else if (row && count !== undefined && row.tokens !== count) {
         row.tokens = count;
@@ -299,8 +323,8 @@ export function registerSubagentChat(pi: ExtensionAPI, preview: PreviewTool, tim
     const state = stateOf(completion);
     const rows = completion.results?.length ? completion.results : completion.childOutputs?.length ? completion.childOutputs : completion.childRuns;
     endings.set(id, { state, durationMs: completion.durationMs, error: firstLine(completion.error),
-      results: rows?.map(({ agent, runId, workflowKey, childId, index, ...row }) =>
-        ({ agent, runId, workflowKey, childId, index, state: stateOf(row), error: firstLine(row.error), tokens: tokensOf(row) })) });
+      results: rows?.map(({ agent, sessionName, label, runId, workflowKey, childId, index, ...row }) =>
+        ({ agent, sessionName, label, runId, workflowKey, childId, index, state: stateOf(row), error: firstLine(row.error), tokens: tokensOf(row) })) });
     const card = asyncCards.get(id);
     if (!card) return;
     if (rows?.length) setRows(card, rows);
@@ -352,14 +376,11 @@ export function registerSubagentChat(pi: ExtensionAPI, preview: PreviewTool, tim
             }
             return;
           }
-          const steps = (status.steps ?? []).slice(0, maxRows);
-          const rows = await Promise.all(steps.map(async step => {
-            if (!step.runId || step.runId === id) return step;
-            const live = await childStep(step.runId);
-            return live ? { ...step, ...live } : step;
-          }));
+          const steps = status.steps ?? [];
+          const live = new Map(await Promise.all(visibleRows(steps, step => stateOf(step, true)).map(async step => [step,
+            step.runId && step.runId !== id ? await childStep(step.runId) : undefined] as const)));
           if (generation !== epoch || asyncCards.get(id) !== card) return;
-          if (rows.length) setRows(card, rows);
+          if (steps.length) setRows(card, steps.map(step => ({ ...step, ...live.get(step) })));
           const state = stateOf(status);
           if (!isActive(state)) {
             settle(card, state, status.error, durationOf(status));

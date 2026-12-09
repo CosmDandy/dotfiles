@@ -1,0 +1,343 @@
+--- a/bundle/chunk-AJWRYQPH.js
++++ b/bundle/chunk-AJWRYQPH.js
+@@ -1,3 +1,4 @@
++import { acquireExecuteCapacity, getExecuteLimit } from "../execute-capacity.mjs";
+ import {
+   formatChildToolDiagnostic,
+   projectRuntimeAcknowledgedExtensions,
+@@ -11259,10 +11260,27 @@
+     return resolveNestedResumeTarget(resolved, trustedSessionRoots(parentSessionFile, deps), resolveSource);
+   }
+   return resolveResumeTarget(params, deps.state, { asyncRequireSessionFile: false });
++}
++function reserveExecuteChild(ctx, deps, signal, queued, runId) {
++  const poolId = resolveCurrentSessionId(ctx.sessionManager);
++  const options = {
++    rootDir: path18.join(path18.dirname(DIRS.async), "execute-child-capacity"),
++    abandonedSlotReleaseAfterMs: resolveAbandonedSlotReleaseAfterMs(deps.config.capacity?.abandonedSlotReleaseAfterMs),
++  };
++  return acquireExecuteCapacity({
++    sessionId: ctx.sessionManager.getSessionId(), poolId, signal, queued,
++    countAsync: () => getActiveAsyncCapacitySnapshot(poolId, undefined, options).used,
++    isFull: (error) => error instanceof ActiveAsyncCapacityError,
++    startAsync: runId === undefined ? undefined : (limit) => acquireActiveAsyncCapacity({
++      sessionId: poolId, limit, runId, kind: "runner", asyncDir: path18.join(DIRS.async, runId),
++    }, options),
++  });
+ }
+ async function resumeAsyncRun(input) {
+   const followUp = (input.params.message ?? input.params.task ?? "").trim();
+   const attachChain = (input.params.chain?.length ?? 0) > 0 ? input.params.chain : void 0;
++  const executeManaged = !input.deps.foremanRunId && getExecuteLimit(input.ctx.sessionManager.getSessionId()) !== undefined;
++  if (executeManaged && attachChain) return { content: [{ type: "text", text: "Start a separately limited chain instead of attaching one to an existing agent." }], isError: true, details: { mode: "management", results: [] } };
+   if (!followUp && !attachChain) {
+     return {
+       content: [{ type: "text", text: "action='resume' requires message." }],
+@@ -11559,7 +11577,9 @@
+   const topLevelResume = depth === 0 && !inheritedNestedRoute(input.deps) && !input.params.workflowParentRunId;
+   let activeAsyncCapacity;
+   try {
+-    activeAsyncCapacity = !topLevelResume ? void 0 : target.source === "async" ? transferActiveAsyncCapacity({
++    activeAsyncCapacity = executeManaged
++      ? await reserveExecuteChild(input.ctx, input.deps, input.signal, Boolean(input.params.workflowParentRunId), runId)
++      : !topLevelResume ? void 0 : target.source === "async" ? transferActiveAsyncCapacity({
+       sessionId: input.deps.state.currentSessionId,
+       limit: resolveMaxActiveAsyncRunsPerSession(input.deps.config.maxActiveAsyncRunsPerSession),
+       sourceRunId: target.runId,
+@@ -12618,6 +12638,9 @@
+ function launchLabel(label) {
+   return typeof label === "string" && label.trim() ? label.trim() : void 0;
+ }
++function taskLaunchLabel(label, task) {
++  return launchLabel(label) ?? launchLabel(task?.trimStart().split("\n", 1)[0].slice(0, 60));
++}
+ async function runAsyncPath(data, deps) {
+   const {
+     params,
+@@ -12773,7 +12796,7 @@
+       runFanoutBudget: data.runFanoutBudget,
+       parentWorkflowRunId: params.workflowParentRunId,
+       workflowKey: params.workflowKey,
+-      label: launchLabel(params.label),
++      label: taskLaunchLabel(params.label, params.task),
+       lane: params.lane,
+       workflowAwaitAsync: params.workflowAwaitAsync
+     }));
+@@ -13377,7 +13400,7 @@
+       runFanoutBudget: params.runFanoutAdmitted ? data.runFanoutBudget : { ...data.runFanoutBudget, parentPath: `${data.runFanoutBudget.parentPath ? `${data.runFanoutBudget.parentPath}/` : ""}single` },
+       cwd: singleCwd,
+       requestedCwd: data.requestedCwd,
+-      label: launchLabel(params.label),
++      label: taskLaunchLabel(params.label, authoredTask),
+       signal,
+       abortedAsStopped: params.workflowParentRunId !== void 0,
+       interruptSignal: interruptController.signal,
+@@ -14242,7 +14265,9 @@
+             && !params.action && !params.tasks && !params.chain && !params.workflow && !params.workflowScript : params.action === "resume")
+         ? foremanRequest[2] : undefined;
+     const sessionDeps = withSessionProjectTrust(executorDeps, ctx);
+-    const deps2 = foremanRunId ? { ...sessionDeps, foremanRunId, config: { ...sessionDeps.config, maxActiveAsyncRunsPerSession: 10 } } : sessionDeps;
++    const executeLimit = getExecuteLimit(ctx.sessionManager.getSessionId());
++    const deps2 = foremanRunId ? { ...sessionDeps, foremanRunId, config: { ...sessionDeps.config, maxActiveAsyncRunsPerSession: 10 } }
++      : executeLimit ? { ...sessionDeps, config: { ...sessionDeps.config, globalConcurrencyLimit: executeLimit } } : sessionDeps;
+     const workflowLaunchObserver = workflowLaunchObservers.get(params);
+     const inheritedUsageBudget = workflowOwnedUsageBudgets.get(params);
+     const retainedRequiredExtensions = workflowRetainedRequiredExtensions.get(params);
+@@ -16460,7 +16485,14 @@
+     const topLevelAsyncCapacityEligible = depth === 0 && !inheritedNestedRouteValue && !effectiveParams.workflowParentRunId;
+     const topLevelAsync = effectiveAsync && topLevelAsyncCapacityEligible;
+     let activeAsyncCapacity;
+-    if (topLevelAsync) {
++    const executeManaged = executeLimit !== undefined && !deps2.foremanRunId && hasSingle && depth === 0;
++    if (executeManaged && effectiveAsync) {
++      try {
++        activeAsyncCapacity = await reserveExecuteChild(ctx, deps2, signal, Boolean(effectiveParams.workflowParentRunId), asyncRunId);
++      } catch (error) {
++        return toExecutionErrorResult(effectiveParams, error, contextPolicy.contextSummary);
++      }
++    } else if (topLevelAsync) {
+       try {
+         const activeLimit = resolveMaxActiveAsyncRunsPerSession(deps2.config.maxActiveAsyncRunsPerSession);
+         activeAsyncCapacity = acquireActiveAsyncCapacity({
+@@ -16801,7 +16833,8 @@
+       }
+       const runFanoutAnnotateContent = !delegatedExecution;
+       if (hasSingle) {
+-        const result2 = await runSinglePath(execData, deps2);
++        const release = executeManaged ? await reserveExecuteChild(ctx, deps2, signal, Boolean(effectiveParams.workflowParentRunId)) : undefined;
++        const result2 = await runSinglePath(execData, deps2).finally(() => release?.());
+         writeNestedForegroundEvent("subagent.nested.completed", result2);
+         return attachMission(withRunFanoutBudget(withResolvedContext(result2, contextPolicy.contextSummary), runFanoutBudget, { annotateContent: runFanoutAnnotateContent }));
+       }
+--- a/bundle/chunk-VMJGZHUL.js
++++ b/bundle/chunk-VMJGZHUL.js
+@@ -330,7 +330,7 @@
+     throw new Error(`must contain plain JSON data: ${error instanceof Error ? error.message : String(error)}`);
+   }
+ }
+-function validatePlainJson(value, path, depth = 0) {
++function validatePlainJson(value, path, depth = 0, maxItems = MAX_ARGS_ITEMS) {
+   if (depth > MAX_ARGS_DEPTH) throw new Error(`${path} is too deeply nested.`);
+   if (value === null || typeof value === "boolean") return;
+   if (typeof value === "string") {
+@@ -343,15 +343,15 @@
+     return;
+   }
+   if (Array.isArray(value)) {
+-    if (value.length > MAX_ARGS_ITEMS) throw new Error(`${path} contains too many items.`);
+-    for (const [index, entry] of value.entries()) validatePlainJson(entry, `${path}[${index}]`, depth + 1);
++    if (value.length > maxItems) throw new Error(`${path} contains too many items.`);
++    for (const [index, entry] of value.entries()) validatePlainJson(entry, `${path}[${index}]`, depth + 1, maxItems);
+     return;
+   }
+   if (!isPlainRecord(value)) throw new Error(`${path} must contain plain JSON data.`);
+   if (Object.keys(value).length > MAX_ARGS_FIELDS) throw new Error(`${path} contains too many fields.`);
+   for (const [key, entry] of Object.entries(value)) {
+     if (!key.trim()) throw new Error(`${path} contains an empty field name.`);
+-    validatePlainJson(entry, `${path}.${key}`, depth + 1);
++    validatePlainJson(entry, `${path}.${key}`, depth + 1, maxItems);
+   }
+ }
+ function normalizeWorkflowArgs(value) {
+@@ -427,12 +427,13 @@
+     if (!isPlainRecord(input) || input.kind !== "tasks" && input.kind !== "chain") return { ok: false, error: "Structured workflow kind must be 'tasks' or 'chain'." };
+     const { kind, steps, task } = input;
+     if (!Array.isArray(steps) || steps.length === 0) return { ok: false, error: `${kind} must be a non-empty array.` };
+-    validatePlainJson(steps, kind);
++    validatePlainJson(steps, kind, 0, 250);
+     if (task !== void 0) {
+       if (typeof task !== "string" || !task.trim()) return { ok: false, error: "task must be a non-empty string when provided." };
+       validatePlainJson(task, "task");
+     }
+-    if (jsonByteLength({ [kind]: steps, task }) > MAX_ARGS_BYTES) return { ok: false, error: `${kind} input exceeds ${MAX_ARGS_BYTES} bytes.` };
++    const maxStructuredBytes = 128 * 1024;
++    if (jsonByteLength({ [kind]: steps, task }) > maxStructuredBytes) return { ok: false, error: `${kind} input exceeds ${maxStructuredBytes} bytes.` };
+     const script = buildStructuredWorkflowScript(kind, JSON.parse(JSON.stringify(steps)), task, false);
+     return { ok: true, resource: issueWorkflowResource(kind, STRUCTURED_WORKFLOW_RESOURCE_VERSION, script) };
+   } catch (error) {
+--- a/bundle/chunk-RIBMW6V3.js
++++ b/bundle/chunk-RIBMW6V3.js
+@@ -965,7 +965,7 @@
+   label: Type2.Optional(Type2.String({ minLength: 1, maxLength: 80, description: "2-4 words on what it does; appears wherever the run is listed." }))
+ };
+ var SubagentParams = keepTopLevelParameterDescriptions(Type2.Object(ModelTopLevelProperties));
+-var StructuredTask = { type: "object", properties: { agent: { type: "string", minLength: 1 }, task: { type: "string" }, cwd: { type: "string" }, model: { type: "string" } }, required: ["agent", "task"], additionalProperties: false };
++var StructuredTask = { type: "object", properties: { agent: { type: "string", minLength: 1 }, task: { type: "string" }, label: { type: "string", minLength: 1, maxLength: 80 }, cwd: { type: "string" }, model: { type: "string" } }, required: ["agent", "task"], additionalProperties: false };
+ var StructuredWorkflowProperties = {
+   action: Type2.Optional(Type2.String({ minLength: 1, description: 'Management/control only; omit for execution. Discover actions with {action:"guide",options:{topic:"tool-reference"}}.' })),
+   task: Type2.Optional(Type2.String({ description: "One-child task with agent, or the original request ({task}) with chain/tasks." })),
+--- a/src/runs/foreground/subagent-executor.js
++++ b/src/runs/foreground/subagent-executor.js
+@@ -1,3 +1,4 @@
++import { acquireExecuteCapacity, getExecuteLimit } from "../../../execute-capacity.mjs";
+ import { randomUUID } from "node:crypto";
+ import * as fs from "node:fs";
+ import * as path from "node:path";
+@@ -1657,9 +1658,27 @@
+     }
+     return resolveResumeTarget(params, deps.state, { asyncRequireSessionFile: false });
+ }
++function reserveExecuteChild(ctx, deps, signal, queued, runId) {
++    const poolId = resolveCurrentSessionId(ctx.sessionManager);
++    const options = {
++        rootDir: path.join(path.dirname(DIRS.async), "execute-child-capacity"),
++        abandonedSlotReleaseAfterMs: resolveAbandonedSlotReleaseAfterMs(deps.config.capacity?.abandonedSlotReleaseAfterMs),
++    };
++    return acquireExecuteCapacity({
++        sessionId: ctx.sessionManager.getSessionId(), poolId, signal, queued,
++        countAsync: () => getActiveAsyncCapacitySnapshot(poolId, undefined, options).used,
++        isFull: (error) => error instanceof ActiveAsyncCapacityError,
++        startAsync: runId === undefined ? undefined : (limit) => acquireActiveAsyncCapacity({
++            sessionId: poolId, limit, runId, kind: "runner", asyncDir: path.join(DIRS.async, runId),
++        }, options),
++    });
++}
+ async function resumeAsyncRun(input) {
+     const followUp = (input.params.message ?? input.params.task ?? "").trim();
+     const attachChain = (input.params.chain?.length ?? 0) > 0 ? input.params.chain : undefined;
++    const executeManaged = !input.deps.foremanRunId && getExecuteLimit(input.ctx.sessionManager.getSessionId()) !== undefined;
++    if (executeManaged && attachChain) 
++        return { content: [{ type: "text", text: "Start a separately limited chain instead of attaching one to an existing agent." }], isError: true, details: { mode: "management", results: [] } };
+     if (!followUp && !attachChain) {
+         return {
+             content: [{ type: "text", text: "action='resume' requires message." }],
+@@ -1987,7 +2006,9 @@
+     const topLevelResume = depth === 0 && !inheritedNestedRoute(input.deps) && !input.params.workflowParentRunId;
+     let activeAsyncCapacity;
+     try {
+-        activeAsyncCapacity = !topLevelResume ? undefined : target.source === "async"
++        activeAsyncCapacity = executeManaged
++            ? await reserveExecuteChild(input.ctx, input.deps, input.signal, Boolean(input.params.workflowParentRunId), runId)
++            : !topLevelResume ? undefined : target.source === "async"
+             ? transferActiveAsyncCapacity({
+                 sessionId: input.deps.state.currentSessionId,
+                 limit: resolveMaxActiveAsyncRunsPerSession(input.deps.config.maxActiveAsyncRunsPerSession),
+@@ -3173,6 +3194,9 @@
+ function launchLabel(label) {
+     return typeof label === "string" && label.trim() ? label.trim() : undefined;
+ }
++function taskLaunchLabel(label, task) {
++    return launchLabel(label) ?? launchLabel(task?.trimStart().split("\n", 1)[0].slice(0, 60));
++}
+ async function runAsyncPath(data, deps) {
+     const { params, effectiveCwd, agents, ctx, shareEnabled, sessionRoot, sessionFileForTask, thinkingOverrideForTask, artifactConfig, artifactsDir, effectiveAsync, controlConfig, intercomBridge, nestedRoute, contextPolicy, unknownAgentDiagnosticContext, } = data;
+     const hasChain = (params.chain?.length ?? 0) > 0;
+@@ -3317,7 +3341,7 @@
+             runFanoutBudget: data.runFanoutBudget,
+             parentWorkflowRunId: params.workflowParentRunId,
+             workflowKey: params.workflowKey,
+-            label: launchLabel(params.label),
++            label: taskLaunchLabel(params.label, params.task),
+             lane: params.lane,
+             workflowAwaitAsync: params.workflowAwaitAsync,
+         }));
+@@ -3927,7 +3951,7 @@
+             runFanoutBudget: params.runFanoutAdmitted ? data.runFanoutBudget : { ...data.runFanoutBudget, parentPath: `${data.runFanoutBudget.parentPath ? `${data.runFanoutBudget.parentPath}/` : ""}single` },
+             cwd: singleCwd,
+             requestedCwd: data.requestedCwd,
+-            label: launchLabel(params.label),
++            label: taskLaunchLabel(params.label, authoredTask),
+             signal,
+             abortedAsStopped: params.workflowParentRunId !== undefined,
+             interruptSignal: interruptController.signal,
+@@ -4970,7 +4994,9 @@
+                 && !params.action && !params.tasks && !params.chain && !params.workflow && !params.workflowScript : params.action === "resume")
+             ? foremanRequest[2] : undefined;
+         const sessionDeps = withSessionProjectTrust(executorDeps, ctx);
+-        const deps = foremanRunId ? { ...sessionDeps, foremanRunId, config: { ...sessionDeps.config, maxActiveAsyncRunsPerSession: 10 } } : sessionDeps;
++        const executeLimit = getExecuteLimit(ctx.sessionManager.getSessionId());
++        const deps = foremanRunId ? { ...sessionDeps, foremanRunId, config: { ...sessionDeps.config, maxActiveAsyncRunsPerSession: 10 } }
++            : executeLimit ? { ...sessionDeps, config: { ...sessionDeps.config, globalConcurrencyLimit: executeLimit } } : sessionDeps;
+         const workflowLaunchObserver = workflowLaunchObservers.get(params);
+         const inheritedUsageBudget = workflowOwnedUsageBudgets.get(params);
+         const retainedRequiredExtensions = workflowRetainedRequiredExtensions.get(params);
+@@ -7519,8 +7545,15 @@
+         const topLevelAsyncCapacityEligible = depth === 0 && !inheritedNestedRouteValue && !effectiveParams.workflowParentRunId;
+         const topLevelAsync = effectiveAsync && topLevelAsyncCapacityEligible;
+         let activeAsyncCapacity;
+-        if (topLevelAsync) {
++        const executeManaged = executeLimit !== undefined && !deps.foremanRunId && hasSingle && depth === 0;
++        if (executeManaged && effectiveAsync) {
+             try {
++                activeAsyncCapacity = await reserveExecuteChild(ctx, deps, signal, Boolean(effectiveParams.workflowParentRunId), asyncRunId);
++            } catch (error) {
++                return toExecutionErrorResult(effectiveParams, error, contextPolicy.contextSummary);
++            }
++        } else if (topLevelAsync) {
++            try {
+                 const activeLimit = resolveMaxActiveAsyncRunsPerSession(deps.config.maxActiveAsyncRunsPerSession);
+                 activeAsyncCapacity = acquireActiveAsyncCapacity({
+                     sessionId: requestSessionId,
+@@ -7911,7 +7944,8 @@
+             }
+             const runFanoutAnnotateContent = !delegatedExecution;
+             if (hasSingle) {
+-                const result = await runSinglePath(execData, deps);
++                const release = executeManaged ? await reserveExecuteChild(ctx, deps, signal, Boolean(effectiveParams.workflowParentRunId)) : undefined;
++                const result = await runSinglePath(execData, deps).finally(() => release?.());
+                 writeNestedForegroundEvent("subagent.nested.completed", result);
+                 return attachMission(withRunFanoutBudget(withResolvedContext(result, contextPolicy.contextSummary), runFanoutBudget, { annotateContent: runFanoutAnnotateContent }));
+             }
+--- a/src/workflows/workflow-resources.js
++++ b/src/workflows/workflow-resources.js
+@@ -72,7 +72,7 @@
+         throw new Error(`must contain plain JSON data: ${error instanceof Error ? error.message : String(error)}`);
+     }
+ }
+-function validatePlainJson(value, path, depth = 0) {
++function validatePlainJson(value, path, depth = 0, maxItems = MAX_ARGS_ITEMS) {
+     if (depth > MAX_ARGS_DEPTH)
+         throw new Error(`${path} is too deeply nested.`);
+     if (value === null || typeof value === "boolean")
+@@ -90,10 +90,10 @@
+         return;
+     }
+     if (Array.isArray(value)) {
+-        if (value.length > MAX_ARGS_ITEMS)
++        if (value.length > maxItems)
+             throw new Error(`${path} contains too many items.`);
+         for (const [index, entry] of value.entries())
+-            validatePlainJson(entry, `${path}[${index}]`, depth + 1);
++            validatePlainJson(entry, `${path}[${index}]`, depth + 1, maxItems);
+         return;
+     }
+     if (!isPlainRecord(value))
+@@ -103,7 +103,7 @@
+     for (const [key, entry] of Object.entries(value)) {
+         if (!key.trim())
+             throw new Error(`${path} contains an empty field name.`);
+-        validatePlainJson(entry, `${path}.${key}`, depth + 1);
++        validatePlainJson(entry, `${path}.${key}`, depth + 1, maxItems);
+     }
+ }
+ export function normalizeWorkflowArgs(value) {
+@@ -198,14 +198,15 @@
+         const { kind, steps, task } = input;
+         if (!Array.isArray(steps) || steps.length === 0)
+             return { ok: false, error: `${kind} must be a non-empty array.` };
+-        validatePlainJson(steps, kind);
++        validatePlainJson(steps, kind, 0, 250);
+         if (task !== undefined) {
+             if (typeof task !== "string" || !task.trim())
+                 return { ok: false, error: "task must be a non-empty string when provided." };
+             validatePlainJson(task, "task");
+         }
+-        if (jsonByteLength({ [kind]: steps, task }) > MAX_ARGS_BYTES)
+-            return { ok: false, error: `${kind} input exceeds ${MAX_ARGS_BYTES} bytes.` };
++        const maxStructuredBytes = 128 * 1024;
++        if (jsonByteLength({ [kind]: steps, task }) > maxStructuredBytes)
++            return { ok: false, error: `${kind} input exceeds ${maxStructuredBytes} bytes.` };
+         const script = buildStructuredWorkflowScript(kind, JSON.parse(JSON.stringify(steps)), task, false);
+         return { ok: true, resource: issueWorkflowResource(kind, STRUCTURED_WORKFLOW_RESOURCE_VERSION, script) };
+     }
+--- a/src/extension/schemas.js
++++ b/src/extension/schemas.js
+@@ -278,7 +278,7 @@
+ export const SubagentParams = keepTopLevelParameterDescriptions(Type.Object(ModelTopLevelProperties));
+ // Replaces workflow scripts when disabledFeatures lists "workflow-scripts". Kept small because every
+ // field is sent on every request; the executor validates step shapes and placeholders strictly.
+-const StructuredTask = { type: "object", properties: { agent: { type: "string", minLength: 1 }, task: { type: "string" }, cwd: { type: "string" }, model: { type: "string" } }, required: ["agent", "task"], additionalProperties: false };
++const StructuredTask = { type: "object", properties: { agent: { type: "string", minLength: 1 }, task: { type: "string" }, label: { type: "string", minLength: 1, maxLength: 80 }, cwd: { type: "string" }, model: { type: "string" } }, required: ["agent", "task"], additionalProperties: false };
+ const StructuredWorkflowProperties = {
+     action: Type.Optional(Type.String({ minLength: 1, description: "Management/control only; omit for execution. Discover actions with {action:\"guide\",options:{topic:\"tool-reference\"}}." })),
+     task: Type.Optional(Type.String({ description: "One-child task with agent, or the original request ({task}) with chain/tasks." })),

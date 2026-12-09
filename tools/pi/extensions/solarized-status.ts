@@ -464,7 +464,7 @@ export default function (pi: ExtensionAPI) {
             const modeColor = mode === "EXPLORE" ? blue : mode === "FOREMAN" ? theme.colors.accent : undefined;
             const modeLabel = labels.map(label => label === mode && modeColor
               ? theme.style(label, { fg: modeColor })
-              : theme.fg(label === "AGENTS" ? "accent" : "thinkingText", label)).join(theme.fg("dim", " · "));
+              : theme.fg(label.startsWith("AGENTS ") ? "accent" : "thinkingText", label)).join(theme.fg("dim", " · "));
             const borderColor = modeColor ? mixColors(theme.colors.borderMuted, modeColor, 0.5, "srgb") : undefined;
             const border = (text: string) => borderColor ? theme.style(text, { fg: borderColor }) : theme.fg("borderMuted", text);
             const frame = lines.map((line, i) => {

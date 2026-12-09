@@ -169,6 +169,8 @@
               patch --fuzz=0 -p1 < ${../../tools/pi/patches/subagents-fleet-roster.patch}
               patch --fuzz=0 -p1 < ${../../tools/pi/patches/subagents-foreman-capacity.patch}
               patch --fuzz=0 -p1 < ${../../tools/pi/patches/subagents-foreman-progress.patch}
+              patch --fuzz=0 -p1 < ${../../tools/pi/patches/subagents-execute-concurrency.patch}
+              cp ${../../tools/pi/subagents/execute-capacity.mjs} execute-capacity.mjs
               cp ${../../tools/pi/subagents/fleet-roster.mjs} bundle/dotfiles-fleet-roster.mjs
               cp ${../../tools/pi/subagents/batch-fingerprints.mjs} batch-fingerprints.mjs
               popd

@@ -103,10 +103,12 @@ export default pi => {
         : foregroundText;
       const [id, name, args] = ["child_basic_sentinel", "child_fresh_sentinel", "child_bg_sentinel", "child_specialist_sentinel"].includes(key)
         ? [key, "bash", { command: key === "child_fresh_sentinel" ? "sleep 3; printf '%s%s' pi_shell _ok" : "printf '%s%s' pi_shell _ok" }] : {
-        basic_delegate_probe: ["basic-probe", "subagent", { agent: "basic", task: "child_basic_sentinel", context: "fresh", async: false }],
+        basic_delegate_probe: ["basic-probe", "subagent", { agent: "basic", task: "child_basic_sentinel", label: "Verify shell access", context: "fresh", async: false }],
+        execute_fleet_probe: ["execute-fleet", "subagent", { async: true, tasks: Array.from({ length: 11 }, (_, i) =>
+          ({ agent: "scout", task: "child_execute_fleet_" + (i + 1) + "_sentinel", label: "Check case " + (i + 1) })) }],
         parallel_probe: ["parallel-probe", "subagent", { tasks: [
-          { agent: "scout", task: "child_batch_one_sentinel" },
-          { agent: "reviewer", task: "child_batch_two_sentinel" },
+          { agent: "scout", task: "child_batch_one_sentinel", label: "Scan first batch" },
+          { agent: "reviewer", task: "child_batch_two_sentinel", label: "Review second batch" },
         ], async: false }],
         child_batch_one_sentinel: ["foreground-shell", "bash", { command: "sleep 3; printf '%s%s' foreground_ stdout" }],
         background_card_probe: ["background-card", "subagent", { async: true, tasks: [
@@ -138,6 +140,10 @@ export default pi => {
         : /^child_fleet_(?:[0-9]+|replacement)_sentinel$/.test(key) ? [{
           type: "toolCall", id: "gate", name: "bash", arguments: { command: "while [ ! -f .release ]; do sleep 0.1; done", timeout: 150 },
         }] : [];
+      const executeGate = /^child_execute_fleet_([0-9]+)_sentinel$/.exec(key ?? "");
+      if (executeGate && model.id === "other") specs.push({ type: "toolCall", id: "execute-gate", name: "bash", arguments: {
+        command: "while [ ! -f .release-execute-" + executeGate[1] + " ]; do sleep 0.1; done", timeout: 100,
+      } });
       const calls = specs.filter(call => !context.messages.some(m => m.role === "toolResult" && m.toolCallId === call.id));
       const call = calls[0];
       const input = key === "child_card_first_sentinel" ? 30 : key === "child_card_second_sentinel" ? 20 : 10;
@@ -209,7 +215,7 @@ export default pi => {
   send("Escape");
   await waitFor(() => !frame().includes("Select model for reviewer"), "close model picker");
   send("M-g");
-  await waitFor(() => /\bAGENTS\b/.test(frame()), "Agents status");
+  await waitFor(() => /\bAGENTS 10\b/.test(frame()), "Agents status");
   send("BTab");
   await waitFor(() => frame().includes("EXPLORE"), "Explore mode");
   prompt("/run scout child_explore_sentinel");
@@ -217,7 +223,7 @@ export default pi => {
   send("BTab");
   await waitFor(() => /\bAGENTS\b/.test(frame()) && !frame().includes("EXPLORE"), "return to Execute");
   prompt("basic_delegate_probe");
-  await waitFor(() => frame().includes("DONE basic_delegate_probe") && /^ subagents · basic 40 tok +\d+ s *$/m.test(frame()), "single basic launch");
+  await waitFor(() => frame().includes("DONE basic_delegate_probe") && /^ subagents · Verify shell access · basic 40 tok +\d+ s *$/m.test(frame()), "single basic launch with title");
   const basicParent = requests().find(r => r.key === "basic_delegate_probe" && r.phase === "start");
   assert.match(basicParent.systemPrompt, /Default to one basic agent.*subagent\(\{agent:"basic"/);
   assert.match(basicParent.systemPrompt, /Choose a specialist instead when its advertised focus materially helps/);
@@ -234,18 +240,18 @@ export default pi => {
   assert.equal(basicChild.reasoning, "medium");
   prompt("/run scout child_fresh_sentinel");
   await waitFor(() => /^ subagents · scout *$/m.test(frame()) && /^ {5}└ shell · sleep 3\s*;/m.test(frame()), "aligned inline slash shell preview");
-  await waitFor(() => requests().some(r => r.key === "child_fresh_sentinel" && r.result) && /^ subagents · scout 40 tok +\d+ s *$/m.test(frame()), "fresh run with default virtual model");
+  await waitFor(() => requests().some(r => r.key === "child_fresh_sentinel" && r.result) && /^ subagents · child_fresh_sentinel · scout 40 tok +\d+ s *$/m.test(frame()), "fresh run with default virtual model");
   prompt("/run code-reviewer[model=probe/main] child_specialist_sentinel");
-  await waitFor(() => requests().some(r => r.key === "child_specialist_sentinel" && r.result) && /^ subagents · code-reviewer 40 tok +\d+ s *$/m.test(frame()), "specialist with no tool allowlist");
+  await waitFor(() => requests().some(r => r.key === "child_specialist_sentinel" && r.result) && /^ subagents · child_specialist_sentinel · code-reviewer 40 tok +\d+ s *$/m.test(frame()), "specialist with no tool allowlist");
   prompt("/run reviewer[model=probe/main:xhigh] child_fork_sentinel --fork");
-  await waitFor(() => requests().some(r => r.key === "child_fork_sentinel" && r.phase === "end") && /^ subagents · reviewer 20 tok +\d+ s *$/m.test(frame()), "fork run with a per-run override");
+  await waitFor(() => requests().some(r => r.key === "child_fork_sentinel" && r.phase === "end") && /^ subagents · child_fork_sentinel · reviewer 20 tok +\d+ s *$/m.test(frame()), "fork run with a per-run override");
   prompt("/run scout[model=probe/outside] child_outside_sentinel");
   await waitFor(() => frame().includes("outside the configured subagent model scope"), "model-scope rejection");
   prompt("parallel_probe");
   await waitFor(() => /^ subagents · scout, reviewer *$/m.test(frame()) && /└ shell · .*foreground_ stdout/.test(frame()), "parallel live card and command preview");
-  await waitFor(() => /^ {5}reviewer\b/m.test(frame()) && /^ {3}● scout\b/m.test(frame())
+  await waitFor(() => /^ {5}Review second batch\b/m.test(frame()) && /^ {3}● Scan first batch\b/m.test(frame())
     && /└ shell · .*foreground_ stdout/.test(frame()), "only the running child has a dot");
-  await waitFor(() => frame().includes("DONE parallel_probe") && /^ subagents · scout 40 tok, reviewer 20 tok +\d+ s *$/m.test(frame()), "parallel result with final token counts");
+  await waitFor(() => frame().includes("DONE parallel_probe") && /^ subagents · Scan first batch · scout 40 tok, Review second batch · reviewer 20 tok +\d+ s *$/m.test(frame()), "parallel result with final token counts and titles");
   prompt("background_card_probe");
   const liveCard = () => /^ {5}└ shell · sleep 12\s*;.*$/m.test(frame());
   await waitFor(liveCard, "background shell preview after the parent returned");
@@ -280,7 +286,7 @@ export default pi => {
   await waitFor(() => liveCard() && footerAgents(1), "footer updates as the first child finishes");
   await checkLiveDot(1);
   await waitFor(() => requests().some(r => r.key === "child_card_first_sentinel" && r.result?.some(x => x.text === "private_stdout")), "background shell completed");
-  const settledCard = () => !liveCard() && /^ subagents · scout 80 tok, reviewer 30 tok +\d+ s *$/m.test(frame());
+  const settledCard = () => !liveCard() && /^ subagents · child_card_first_sentinel · scout 80 tok, child_card_second_sentinel · reviewer 30 tok +\d+ s *$/m.test(frame());
   await waitFor(settledCard, "background compact history");
   const fleetIdle = () => !/agents? ↓|\b\d+ active agents?\b|\bAsync runs \d+\//.test(frame());
   await waitFor(fleetIdle, "last Execute child clears the footer without a native capacity row");
@@ -291,7 +297,7 @@ export default pi => {
       if (!line.includes('"customType":"subagent-notify"')) return false;
       return JSON.parse(line).details?.runs?.some(run => run.childOutputs?.some(child => child.agent === "scout"));
     })), "background completion receipt persisted");
-  await waitFor(() => /^ {3}AGENTS +· Ready *$/m.test(frame()) &&
+  await waitFor(() => /^ {3}AGENTS 10 +· Ready *$/m.test(frame()) &&
     requests().some(r => r.key === "child_card_second_sentinel" && r.model === "main" && r.phase === "end"), "parent idle after the completion notice");
   prompt("/reload");
   await waitFor(() => /reloaded/i.test(frame()) && settledCard(), "compact history survives reload");
@@ -317,6 +323,19 @@ export default pi => {
   assert.ok(results.some(r => r.key === "child_fresh_sentinel" && r.model === "other" && r.reasoning === "medium" && !r.inherited));
   assert.ok(results.some(r => r.key === "child_fork_sentinel" && r.model === "main" && r.reasoning === "xhigh" && r.inherited));
   assert.ok(!results.some(r => r.model === "outside" || r.key === "child_denied_sentinel" || r.key === "child_explore_sentinel"));
+  const executeFleet = Array.from({ length: 11 }, (_, i) => `child_execute_fleet_${i + 1}_sentinel`);
+  const executeStarted = key => requests().some(request => request.key === key && request.model === "other" && request.phase === "start");
+  await waitFor(() => fleetIdle(), "one-off async run releases its capacity");
+  prompt("execute_fleet_probe");
+  await waitFor(() => executeFleet.slice(0, 10).every(executeStarted) && footerAgents(10), "ten concurrent Execute children", 40000);
+  assert.ok(!executeStarted(executeFleet[10]), "the eleventh Execute child stays queued");
+  prompt("/run scout child_execute_overflow_sentinel");
+  await waitFor(() => /Agents 10 is at capacity/.test(frame()), "standalone foreground launch respects the same capacity");
+  assert.ok(!executeStarted("child_execute_overflow_sentinel"));
+  writeFileSync(join(directory, ".release-execute-1"), "");
+  await waitFor(() => executeStarted(executeFleet[10]), "queued Execute child starts after a slot is freed");
+  for (const [i] of executeFleet.entries()) writeFileSync(join(directory, `.release-execute-${i + 1}`), "");
+  await waitFor(() => fleetIdle() && /^ {3}AGENTS 10 +· Ready *$/m.test(frame()), "Execute fleet drains before Foreman");
   prompt("/foreman");
   await waitFor(() => /\bFOREMAN\b/.test(frame()), "Foreman mode");
   prompt("foreman_direct_write");

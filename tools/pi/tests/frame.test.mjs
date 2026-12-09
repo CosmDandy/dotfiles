@@ -154,6 +154,12 @@ try {
     globalThis.testCeiling = ceiling;
     return { update(value) { globalThis.testCeiling = value; }, dispose() { delete globalThis.testCeiling; } };
   }`);
+  const capacitySource = JSON.stringify(new URL("../subagents/execute-capacity.mjs", import.meta.url).href);
+  writeFileSync(join(packageDir, "execute-capacity.mjs"), `
+    import { executeAgentLimits as select } from ${capacitySource};
+    export { setExecuteLimit } from ${capacitySource};
+    export const executeAgentLimits = () => select(32_839_068 * 1024, 0);
+  `);
   const modes = await loadExtensions([fileURLToPath(new URL("../extensions/work-mode.ts", import.meta.url))], "/tmp", events);
   assert.deepEqual(modes.errors, []);
   const mode = modes.extensions[0];
@@ -239,7 +245,7 @@ try {
   await mode.commands.get("execute").handler("", modeContext);
   assert.deepEqual(menu, ["Autonomous (active)", "Pair"]);
   await agentsShortcut.handler(modeContext);
-  assert.match(notifications.pop(), /Agents enabled for Execute/);
+  assert.equal(notifications.pop(), "Agents 10 for Execute.");
   assert.deepEqual(globalThis.testCeiling.allowedAgents, []);
   await runSubagent();
   assert.match(notifications.pop(), /Switch to Execute before launching a subagent/);
@@ -253,9 +259,10 @@ try {
   assert.match(top(), /^ {3}EXPLORE/);
   idle = true;
   await shortcut.handler(modeContext);
-  assert.match(top(), /^ {3}AGENTS +· Ready/);
+  assert.match(top(), /^ {3}AGENTS 10 +· Ready/);
+  assert.ok(editor.render(151)[0].includes(themes.theme.fg("accent", "AGENTS 10")));
   await modeEvent("before_agent_start", { systemPromptOptions: { sections } });
-  assert.match(sections.work_mode, /Pair.*use the subagent tool/);
+  assert.match(sections.work_mode, /Pair.*10 concurrent subagents.*Use the subagent tool/);
   assert.match(sections.work_mode, /Every scope, once: a subagent reviews the diff/);
   assert.match(sections.work_mode, /cheaper model/);
   assert.deepEqual(activeTools, [...buildTools, "subagent"]);
@@ -265,12 +272,16 @@ try {
   assert.equal(notifications.pop(), "Agent launched");
   idle = false;
   await agentsShortcut.handler(modeContext);
-  assert.match(top(), /^ {3}AGENTS +· Ready/);
+  assert.match(top(), /^ {3}AGENTS 10 +· Ready/);
   assert.equal(notifications.length, 2);
   idle = true;
   await profileShortcut.handler(modeContext);
-  assert.match(top(), /^ {3}AUTONOMOUS · AGENTS/);
-  assert.deepEqual(activeTools, [...buildTools, "subagent"]);
+  assert.match(top(), /^ {3}AUTONOMOUS · AGENTS 10/);
+  for (const limit of [50, 100]) {
+    await agentsShortcut.handler(modeContext);
+    assert.match(top(), new RegExp(`^ {3}AUTONOMOUS · AGENTS ${limit} `));
+    assert.deepEqual(activeTools, [...buildTools, "subagent"]);
+  }
   await agentsShortcut.handler(modeContext);
   assert.doesNotMatch(top(), /AGENTS/);
   assert.deepEqual(activeTools, buildTools);
@@ -285,7 +296,7 @@ try {
   await profileShortcut.handler(modeContext);
   assert.match(top(), /^ +· Ready {3}$/);
   await agentsShortcut.handler(modeContext);
-  assert.match(top(), /^ {3}AGENTS +· Ready/);
+  assert.match(top(), /^ {3}AGENTS 10 +· Ready/);
   await shortcut.handler(modeContext);
   await modeEvent("session_shutdown", { reason: "reload" });
   assert.deepEqual(activeTools, buildTools);

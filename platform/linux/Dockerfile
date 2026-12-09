@@ -71,7 +71,7 @@ COPY --chown=cosmdandy:cosmdandy tools/pi/skills /opt/dotfiles/tools/pi/skills
 COPY --chown=cosmdandy:cosmdandy tools/claude/install-resources.sh /opt/dotfiles/tools/claude/install-resources.sh
 COPY --chown=cosmdandy:cosmdandy tools/pi/statusline /opt/dotfiles/tools/pi/statusline
 COPY --chown=cosmdandy:cosmdandy tools/pi/patches/*.patch /opt/dotfiles/tools/pi/patches/
-COPY --chown=cosmdandy:cosmdandy tools/pi/subagents/package.json tools/pi/subagents/package-lock.json tools/pi/subagents/batch-fingerprints.mjs tools/pi/subagents/fleet-roster.mjs /opt/dotfiles/tools/pi/subagents/
+COPY --chown=cosmdandy:cosmdandy tools/pi/subagents/package.json tools/pi/subagents/package-lock.json tools/pi/subagents/batch-fingerprints.mjs tools/pi/subagents/execute-capacity.mjs tools/pi/subagents/fleet-roster.mjs /opt/dotfiles/tools/pi/subagents/
 COPY --chown=cosmdandy:cosmdandy tools/pi/install-mcp.sh tools/pi/install-subagents-settings.sh tools/pi/settings.json tools/pi/mcp.json /opt/dotfiles/tools/pi/
 
 # Home Manager links init.lua through ~/dotfiles; a dangling link silently skips plugin
