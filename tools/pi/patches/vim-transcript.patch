@@ -1450,7 +1450,7 @@ index 6672529..bc1141d 100644
 -		if (initialSearchInput) this.filterModels(initialSearchInput);
 -		else this.updateList();
 +		if (currentModel) this.expanded.add(this.family(currentModel));
-+		this.filterModels(initialSearchInput ?? "", currentModel);
++		this.filterModels(initialSearchInput ?? "", initialSearchInput ? undefined : currentModel);
  		this.tui.requestRender();
  		void this.refreshModels();
  	}
@@ -1487,7 +1487,7 @@ index 6672529..bc1141d 100644
  			this.tui.requestRender();
  		} catch (error) {
  			if (this.closed) return;
-@@ -236,17 +243,12 @@
+@@ -236,19 +243,16 @@
  
  	private sortModels(models: ModelItem[]): ModelItem[] {
  		const sorted = [...models];
@@ -1508,14 +1508,20 @@ index 6672529..bc1141d 100644
 +			}
 +			return a.provider.localeCompare(b.provider) || a.id.localeCompare(b.id);
  		});
- 		return sorted;
+-		return sorted;
++		const llama = models.filter(item => item.provider === "llama.cpp");
++		let i = 0;
++		return sorted.map(item => item.provider === "llama.cpp" ? llama[i++]! : item);
  	}
-@@ -276,13 +278,47 @@
+ 
+ 	private getScopeText(): string {
+@@ -276,13 +280,49 @@
  		this.activeModels = this.scope === "scoped" ? this.scopedModelItems : this.allModels;
  		const currentIndex = this.activeModels.findIndex((item) => modelsAreEqual(this.currentModel, item.model));
  		this.selectedIndex = currentIndex >= 0 ? currentIndex : 0;
 -		this.filterModels(this.searchInput.getValue());
-+		this.filterModels(this.searchInput.getValue(), this.currentModel);
++		const query = this.searchInput.getValue();
++		this.filterModels(query, query ? undefined : this.currentModel);
  		if (this.scopeText) {
  			this.scopeText.setText(this.getScopeText());
  		}
@@ -1523,6 +1529,7 @@ index 6672529..bc1141d 100644
  
 -	private filterModels(query: string, preferredModel?: Model<any>): void {
 +	private family(model: Model<any>): string {
++		if (model.provider === "llama.cpp") return model.provider + "\0";
 +		return model.provider + "\0" + (/^(gpt-\d+(?:\.\d+)?)-/i.exec(model.id)?.[1] ?? "");
 +	}
 +
@@ -1558,9 +1565,9 @@ index 6672529..bc1141d 100644
 +
 +	private filterModels(query: string, preferredModel?: Model<any>, header = false): void {
  		if (query) {
- 			const filtered = fuzzyFilter(this.activeModels, query, (item) => {
- 				const defaultText = this.isDefaultModel(item.model) ? " default" : "";
-@@ -299,13 +335,13 @@
+ 			const filtered = fuzzyFilter(
+ 				this.activeModels,
+@@ -304,13 +344,13 @@
  				this.filteredModels = filtered;
  			}
  		} else {
@@ -1576,16 +1583,17 @@ index 6672529..bc1141d 100644
  			: -1;
  		if (preferredIndex >= 0) this.selectedIndex = preferredIndex;
  		else this.selectedIndex = query ? 0 : Math.min(this.selectedIndex, Math.max(0, this.filteredModels.length - 1));
-@@ -321,6 +357,18 @@
+@@ -326,6 +366,19 @@
  		);
  		const endIndex = Math.min(startIndex + MAX_VISIBLE, this.filteredModels.length);
  
++		const labelWidth = this.filteredModels.some(item => !item.tree?.header && item.model.label) ? Infinity : 36;
 +		const headings = ["In", "Out", "Read", "Write"];
 +		const widths = headings.map((s, i) => Math.max(s.length, ...this.activeModels.map(m => rates(m.model.cost)[i].length)));
 +		const priceRow = (left: string, cells: string[]) => {
 +			const right = cells.map((v, i) => v.padStart(widths[i])).join("  ");
 +			this.listContainer.addChild({ invalidate() {}, render(width: number) {
-+				const room = Math.min(36, width - right.length - 2);
++				const room = Math.min(labelWidth, width - right.length - 2);
 +				if (room < 18) return [truncateToWidth(left, width)];
 +				const label = truncateToWidth(left, room);
 +				return [label + " ".repeat(room + 2 - visibleWidth(label)) + theme.fg("muted", right)];
@@ -1595,10 +1603,11 @@ index 6672529..bc1141d 100644
  		// Show visible slice of filtered models
  		for (let i = startIndex; i < endIndex; i++) {
  			const item = this.filteredModels[i];
-@@ -331,15 +379,26 @@
+@@ -336,16 +389,27 @@
  			const isDefault = this.isDefaultModel(item.model);
  			const defaultBadge = isDefault ? theme.fg("muted", " · default") : "";
  
++			const labelText = item.model.label ? theme.fg("muted", ` · ${item.model.label}`) : "";
 +			if (item.tree) {
 +				if (i === startIndex || this.filteredModels[i-1].provider !== item.provider)
 +					this.listContainer.addChild(new Text(theme.fg("muted", item.provider), 0, 0));
@@ -1606,7 +1615,7 @@ index 6672529..bc1141d 100644
 +				const name = isSelected ? theme.fg("accent", label) : label;
 +				const line = theme.fg("dim", branch) + (header ? theme.bold(name) : name);
 +				if (header) this.listContainer.addChild(new Text(line, 0, 0));
-+				else priceRow(line + theme.fg("muted", `  ${Math.round(item.model.contextWindow / 1000)}K`) + (isCurrent ? " ✓" : "") + defaultBadge, rates(item.model.cost));
++				else priceRow(line + labelText + theme.fg("muted", `  ${Math.round(item.model.contextWindow / 1000)}K`) + (isCurrent ? " ✓" : "") + defaultBadge, rates(item.model.cost));
 +				continue;
 +			}
  			const cursor = isSelected ? theme.fg("accent", "→ ") : "  ";
@@ -1617,15 +1626,16 @@ index 6672529..bc1141d 100644
 +			const modelText = isSelected ? theme.fg("accent", shortName ?? item.id) : shortName ?? item.id;
 +			const name = shortName ? undefined : getDistinctModelName({ id: item.id, name: item.model.name });
  			const nameText = name ? theme.fg("muted", ` (${name})`) : "";
+-			const labelText = item.model.label ? theme.fg("muted", ` · ${item.model.label}`) : "";
  			const providerBadge = theme.fg("muted", `[${item.provider}]`);
- 			const line = `${cursor}${currentMarker}${modelText}${nameText} ${providerBadge}${defaultBadge}`;
+ 			const line = `${cursor}${currentMarker}${modelText}${nameText}${labelText} ${providerBadge}${defaultBadge}`;
  
 -			this.listContainer.addChild(new Text(line, 0, 0));
 +			priceRow(line, rates(item.model.cost));
  		}
  
  		// Add scroll indicator if needed
-@@ -357,10 +415,15 @@
+@@ -363,10 +427,16 @@
  			}
  		} else if (this.filteredModels.length === 0) {
  			this.listContainer.addChild(new Text(theme.fg("muted", "  No matching models"), 0, 0));
@@ -1634,6 +1644,7 @@ index 6672529..bc1141d 100644
  			const selected = this.filteredModels[this.selectedIndex];
  			this.listContainer.addChild(new Spacer(1));
  			this.listContainer.addChild(new Text(theme.fg("muted", `  Model Name: ${selected.model.name}`), 0, 0));
++			if (selected.model.label) this.listContainer.addChild(new Text(theme.fg("muted", `  ${selected.model.label}`), 0, 0));
 +			const detail = (cost: Model<any>["cost"]) => rates(cost).map((v, i) => `${headings[i]} ${v}`).join(" · ");
 +			this.listContainer.addChild(new Text(theme.fg("muted", `  USD/1M: ${detail(selected.model.cost)}`), 0, 0));
 +			for (const tier of selected.model.cost?.tiers ?? []) {
@@ -1642,7 +1653,7 @@ index 6672529..bc1141d 100644
  		}
  		if (this.refreshStatusMessage) {
  			this.listContainer.addChild(new Spacer(1));
-@@ -372,6 +435,17 @@
+@@ -378,6 +448,17 @@
  
  	handleInput(keyData: string): void {
  		const kb = getKeybindings();
@@ -1660,7 +1671,7 @@ index 6672529..bc1141d 100644
  		const pageIndex = getSelectPageIndex(kb, keyData, this.selectedIndex, this.filteredModels.length, MAX_VISIBLE);
  		if (kb.matches(keyData, "tui.input.tab")) {
  			if (this.scopedModelItems.length > 0) {
-@@ -416,7 +490,7 @@
+@@ -422,7 +503,7 @@
  		// Select and save as default
  		else if (kb.matches(keyData, "app.models.save") && this.onSelectAsDefaultCallback) {
  			const selectedModel = this.filteredModels[this.selectedIndex];

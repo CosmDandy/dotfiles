@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const dist = join(process.env.PI_TEST_MODULES, '@earendil-works/pi-coding-agent/dist');
 const { loadExtensions, createExtensionRuntime } = await import(pathToFileURL(join(dist, 'core/extensions/loader.js')));
-const { createCodemodeToolDefinition } = await import(pathToFileURL(join(dist, 'extensions/codemode/tool.js')));
+const { createCodemodeSection, createCodemodeToolDefinition, toCodemodeDeclaration } = await import(pathToFileURL(join(dist, 'extensions/codemode/tool.js')));
 const runtime = createExtensionRuntime();
 const loaded = await loadExtensions([fileURLToPath(new URL('../extensions/codex-web-search.ts', import.meta.url))], '/tmp', undefined, runtime);
 assert.deepEqual(loaded.errors, []);
@@ -76,29 +76,41 @@ test('Pi loads the model capability from models.json', async (t) => {
 
 test('Pi lists the search tool and its timeout guidance in the codemode catalog', () => {
   const search = extension.tools.get('codex_web_search').definition;
-  const codemode = createCodemodeToolDefinition();
-  const catalog = codemode.prepareLoadout({
-    callable: [search],
-    declared: [codemode],
-    getExposure: () => search.exposure,
-    getNamespace: () => undefined,
-    getPromptGuidelines: () => search.promptGuidelines,
-  }).descriptions.codemode;
-  assert.match(catalog, /tools\.codex_web_search/);
-  assert.match(catalog, /Omit timeout_ms/);
+  assert.match(createCodemodeSection([search], new Set(), 'on', 0), /Tools scripts can call: codex_web_search/);
+  assert.match(toCodemodeDeclaration(search, search.promptGuidelines).description, /Omit timeout_ms/);
 });
 
-test('short codemode deadlines are rejected before a hosted web search starts', () => {
-  const check = (code, toolName = 'codemode') => setup().tool_call({ toolName, input: { code } });
+test('short deadlines guard the resolved hosted search call, not the script text', async () => {
+  const hooks = setup();
+  const codemode = createCodemodeToolDefinition();
+  const toolCallId = 'script';
+  const run = async (header, script) => {
+    const input = { code: [header, script].filter(Boolean).join('\n') };
+    assert.equal(hooks.tool_call({ toolName: 'codemode', toolCallId, input }), undefined);
+    try {
+      return await codemode.execute(toolCallId, input, undefined, undefined, {
+        tools: [tool], sessionManager: { getBranch: () => [] },
+        async executeTool(name, args) {
+          assert.equal(name, tool.name);
+          const block = hooks.tool_call({ toolName: name, toolCallId: 'nested', parentToolCallId: toolCallId, input: args });
+          if (!block) searches++;
+          return { toolCall: { id: 'nested' }, isError: Boolean(block), result: { content: [{ type: 'text', text: block?.reason ?? 'stub search' }] } };
+        },
+      });
+    } finally { hooks.turn_end({}); }
+  };
+  let searches = 0;
   const short = '// @options: {"timeout_ms": 20000}';
-  const search = 'return await tools.codex_web_search({ query: "public query" });';
-  assert.match(check(`${short}\n${search}`).reason, /without timeout_ms.*300000/);
-  assert.equal(check(`${short}\nreturn await tools["codex_web_search"]({ query: "public query" });`).block, true);
-  assert.equal(check(search), undefined);
-  assert.equal(check(`// @options: {"max_output_tokens": 500}\n${search}`), undefined);
-  assert.equal(check(`// @options: {"timeout_ms": 300000}\n${search}`), undefined);
-  assert.equal(check(`${short}\nreturn await tools.read({ path: "README.md" });`), undefined);
-  assert.equal(check(`${short}\n${search}`, 'another_tool'), undefined);
+  const alias = 'const search = tools.CodexWebSearch; return search({ query: "public query" });';
+  const denied = await run(short, alias);
+  assert.equal(denied.isError, true);
+  assert.match(denied.content.map(item => item.text).join(' '), /without timeout_ms.*300000/);
+  assert.ok(!(await run(short, 'text("tools.CodexWebSearch()")')).isError);
+  assert.equal(searches, 0);
+  for (const header of ['', '// @options: {"max_output_tokens": 500}', '// @options: {"timeout_ms": 300000}']) {
+    assert.ok(!(await run(header, alias)).isError);
+  }
+  assert.equal(searches, 3);
 });
 
 test('the 180-second deadline is distinguished from a caller abort', async (t) => {

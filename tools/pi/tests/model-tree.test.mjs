@@ -57,4 +57,24 @@ try {
   picker.handleInput('\r');
   assert.equal(chosen, preset);
 } finally { picker.dispose(); }
-console.log('PASS: model tree, collapse, expand, flat search, scoped-only Sol medium, and model selection');
+const llama = ['z-first', 'a-first'].map((id, i) => ({ ...sol, id, provider: 'llama.cpp', name: id, rank: 1 - i, label: `draft for a long model ${i}` }));
+const runtime = { getAvailableSnapshot: () => llama, refresh: async () => ({ errors: new Map() }), getError: () => undefined };
+for (const query of ['', 'draft']) {
+  const list = new ModelSelectorComponent({ requestRender() {} }, llama[0], runtime, [], model => { chosen = model; }, () => {}, query);
+  try {
+    await new Promise(resolve => setImmediate(resolve));
+    const rows = plain(list.render(120).join('\n'));
+    assert.match(rows, /z-first[^\n]*draft for a long model 0/);
+    assert.match(rows, /a-first[^\n]*draft for a long model 1/);
+    assert.equal(rows.indexOf('a-first') < rows.indexOf('z-first'), Boolean(query));
+    list.handleInput('\r');
+    assert.equal(chosen, llama[query ? 1 : 0]);
+  } finally { list.dispose(); }
+}
+const draft = { ...llama[0], id: 'z-lab/Qwen3.8-27B-DFlash2-GGUF:Q4_K_M', label: 'hf cache · draft for qwen3.8-27b' };
+for (const query of ['', 'draft']) {
+  const list = new ModelSelectorComponent({ requestRender() {} }, draft, { ...runtime, getAvailableSnapshot: () => [draft] }, [], () => {}, () => {}, query);
+  try { assert.ok(plain(list.render(80).join('\n')).includes(draft.label)); }
+  finally { list.dispose(); }
+}
+console.log('PASS: model tree, collapse, expand, flat search, scoped-only Sol medium, labels, snapshot order, and ranked selection');

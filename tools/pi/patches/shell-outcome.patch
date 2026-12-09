@@ -168,15 +168,15 @@ diff --git a/packages/coding-agent/src/extensions/codemode/tool.ts b/packages/co
 index e046e02..2a31b51 100644
 --- a/packages/coding-agent/src/extensions/codemode/tool.ts
 +++ b/packages/coding-agent/src/extensions/codemode/tool.ts
-@@ -36,6 +36,7 @@ import { getDocsPath } from "../../config.ts";
- import type { ToolDefinition, ToolLoadout, ToolLoadoutChanges, ToolNamespace } from "../../core/extensions/types.ts";
+@@ -38,6 +38,7 @@
+ } from "../../core/extensions/types.ts";
  import type { ModelRegistry } from "../../core/model-registry.ts";
  import { SETTINGS_DEFAULTS } from "../../core/settings-defaults.ts";
 +import type { ShellOutcome } from "../../core/tools/bash.ts";
  import type { CodemodeMode } from "../../core/settings-manager.ts";
  import { type TypeBoxAgentTool, wrapToolDefinition } from "../../core/tools/tool-definition-wrapper.ts";
  import { loadCodemodeExecutor } from "./execute.lazy.ts";
-@@ -100,6 +101,7 @@ export interface CodemodeNestedCall {
+@@ -106,6 +107,7 @@
  	durationMs?: number;
  	/** Error text, truncated for display. */
  	error?: string;

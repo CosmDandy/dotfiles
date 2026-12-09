@@ -77,6 +77,10 @@ try {
   assert.deepEqual(await run(target), [], "already active");
   assert.equal(overlap.done, false);
   assert.equal(list.done, false); assert.equal(fuzzy.done, false);
+  const invalid = key("fast-docs", "invalid");
+  api.registerTool({ ...defs.get(target), name: invalid, parameters: { type: "object", properties: { "invalid name": { type: "string" } } } });
+  assert.deepEqual(await run(invalid), [], "an exact name cannot activate an undeclarable schema");
+  assert.ok(!active.includes(invalid));
   for (const tool of ["missing", "secret", "a_b"]) assert.deepEqual(await run(key("fast-docs", tool)), []);
   for (const tool of ["a-b", "a_b"]) {
     const assigned = key("fast-docs", tool, () => true);

@@ -113,10 +113,15 @@ export default function (pi: ExtensionAPI) {
     event.systemPromptOptions.sections.codex_web_search = `${route} ${searchGuidance}`;
   });
 
+  const shortScripts = new Set<string>();
+  pi.on("turn_end", () => { shortScripts.clear(); });
   pi.on("tool_call", (event) => {
+    if (event.toolName === "codex_web_search" && event.parentToolCallId && shortScripts.has(event.parentToolCallId)) {
+      return { block: true, reason: `codex_web_search needs a separate codemode script without timeout_ms (or with at least ${minCodemodeSearchTimeoutMs} ms). Retry hosted search before falling back to Exa.` };
+    }
     if (event.toolName !== "codemode" || !("code" in event.input) || typeof event.input.code !== "string") return;
-    const header = /^[\t ]*\/\/ @options:([^\r\n]*)/.exec(event.input.code);
-    if (!header || !/\btools\s*(?:\.\s*codex_web_search\b|\[\s*(["'])codex_web_search\1\s*\])\s*\(/.test(event.input.code.slice(header[0].length))) return;
+    const header = /^\s*\/\/ @options:([^\r\n]*)/.exec(event.input.code.split("\n", 1)[0]);
+    if (!header) return;
     let timeout: unknown;
     try {
       timeout = JSON.parse(header[1])?.timeout_ms;
@@ -124,7 +129,7 @@ export default function (pi: ExtensionAPI) {
       return; // Codemode reports invalid options itself.
     }
     if (typeof timeout === "number" && Number.isSafeInteger(timeout) && timeout > 0 && timeout < minCodemodeSearchTimeoutMs) {
-      return { block: true, reason: `codex_web_search needs a separate codemode script without timeout_ms (or with at least ${minCodemodeSearchTimeoutMs} ms). Retry hosted search before falling back to Exa.` };
+      shortScripts.add(event.toolCallId);
     }
   });
 }
