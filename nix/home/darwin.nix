@@ -50,6 +50,10 @@ in
   };
 
   home.activation = {
+    rexPreferences = after ''
+      run /usr/bin/swift ${../../tools/rex}/apply.swift com.superlogical.rex
+    '';
+
     # Link directly to the clone: AeroSpace and Leader Key can start before /nix mounts
     # and otherwise fall back to their defaults when store-backed links dangle.
     loginItemConfigs = after ''

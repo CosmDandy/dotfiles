@@ -369,7 +369,7 @@ defer _zinit_load
 # care about order. Platform files decide for themselves whether to load.
 for f in "$DOTFILES_DIR/tools/zsh/conf.d/"*.zsh(N); do source "$f"; done
 
-for f in "$DOTFILES_DIR/private/zsh/"*.sh(N); do source "$f"; done
+for f in "$DOTFILES_DIR/private/zsh/"*.sh(N-.); do source "$f"; done
 
 autoload -Uz _zinit
 ((${+_comps})) && _comps[zinit]=_zinit

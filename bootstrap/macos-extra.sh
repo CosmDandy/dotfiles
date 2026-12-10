@@ -137,10 +137,6 @@ setup_app "UTM"
 
 setup_app "Onyx"
 
-setup_app "Final Cut Pro"
-
-setup_app "Capture One"
-
 setup_app "DevPod"
 
 if [[ $host == macbook-cosmdandy ]]; then

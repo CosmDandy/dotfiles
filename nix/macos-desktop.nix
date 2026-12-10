@@ -105,6 +105,12 @@ in
     install -m 0644 ${claudeManagedSettings} "/Library/Application Support/ClaudeCode/managed-settings.json"
   '';
 
+  services.openssh = {
+    enable = true;
+    allowUsers = [ user ];
+    extraConfig = "AllowUsers ${user}";
+  };
+
   # Unattended agents must survive a kernel panic.
   power.restartAfterFreeze = true;
   # Launchd agents, applied by darwin-rebuild switch. nix-darwin labels them
