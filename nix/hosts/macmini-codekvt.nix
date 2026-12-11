@@ -10,18 +10,8 @@
   power.restartAfterPowerFailure = true;
 
   home-manager.users.cosmdandy =
-    { lib, pkgs, ... }:
+    { lib, ... }:
     {
-      home.activation.enableGraphite = lib.hm.dag.entryAfter [ "installKeyboardLayout" ] ''
-        if [ -d "$HOME/Library/Keyboard Layouts/Graphite.bundle" ] &&
-          ! /usr/bin/defaults export com.apple.HIToolbox - |
-            /usr/bin/plutil -extract AppleEnabledInputSources json -o - -- - |
-            ${pkgs.jq}/bin/jq -e 'any(.[]; ."KeyboardLayout ID" == -12172 and ."KeyboardLayout Name" == "Russian")' >/dev/null; then
-          run /usr/bin/defaults write com.apple.HIToolbox AppleEnabledInputSources -array-add \
-            '<dict><key>InputSourceKind</key><string>Keyboard Layout</string><key>KeyboardLayout ID</key><integer>-12172</integer><key>KeyboardLayout Name</key><string>Russian</string></dict>'
-        fi
-      '';
-
       home.activation.keyboardShortcuts =
         let
           disabledShortcut = parameters: ''

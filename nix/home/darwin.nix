@@ -1,6 +1,7 @@
 {
   config,
   lib,
+  osConfig,
   pkgs,
   ...
 }:
@@ -93,9 +94,17 @@ in
           run mkdir -p "$HOME/Library/Keyboard Layouts"
           run cp -R "$SRC/." "$DEST/"
         fi
-      else
-        ${warn "раскладка Graphite не установлена (сабмодуль assets/ не инициализирован)"}
       fi
+      layoutArgs=()
+      if [ ! -L "$DEST" ] && [ -f "$DEST/Contents/Resources/Russian.keylayout" ] &&
+        [ "$(/usr/bin/plutil -extract KLInfo_Russian.TISInputSourceID raw "$DEST/Contents/Info.plist" 2>/dev/null)" = 'org.sil.ukelele.keyboardlayout.graphitenew.russian' ]; then
+        layoutArgs+=(--graphite)
+      elif [ -z "''${DRY_RUN:-}" ]; then
+        ${warn "не найдена установленная раскладка Graphite; проверьте сабмодуль assets/"}
+      fi
+      run ${pkgs.python3}/bin/python3 ${../../tools/karabiner/enable-layouts.py} "''${layoutArgs[@]}" ${
+        lib.optionalString (osConfig.networking.hostName == "macbook-cosmdandy") "--apple-russian"
+      }
     '';
 
     # devpod is installed by the homebrew step of nix-darwin's activation, which
