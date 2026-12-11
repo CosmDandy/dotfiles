@@ -9,44 +9,6 @@
   system.primaryUser = "cosmdandy";
   power.restartAfterPowerFailure = true;
 
-  home-manager.users.cosmdandy =
-    { lib, ... }:
-    {
-      home.activation.keyboardShortcuts =
-        let
-          disabledShortcut = parameters: ''
-            <dict><key>enabled</key><false/><key>value</key><dict>
-              <key>type</key><string>standard</string><key>parameters</key>
-              <array>${lib.concatMapStrings (value: "<integer>${toString value}</integer>") parameters}</array>
-            </dict></dict>
-          '';
-        in
-        lib.hm.dag.entryAfter [ "linkGeneration" ] ''
-          run /usr/bin/defaults write com.apple.symbolichotkeys AppleSymbolicHotKeys -dict-add \
-            52 '${
-              disabledShortcut [
-                100
-                2
-                1572864
-              ]
-            }' \
-            59 '${
-              disabledShortcut [
-                65535
-                96
-                9437184
-              ]
-            }' \
-            60 '${
-              disabledShortcut [
-                32
-                49
-                262144
-              ]
-            }'
-        '';
-    };
-
   homebrew = {
     casks = [
       "karabiner-elements"
