@@ -13,7 +13,6 @@
     casks = [
       "karabiner-elements"
       "microsoft-teams"
-      "openvpn-connect"
       "orbstack"
       "leader-key"
       "ardia-browser/tap/ardia"
@@ -28,13 +27,9 @@
       "telegram"
       "onyx"
       "betterdisplay"
-      "flux-app"
       "nikitabobko/tap/aerospace"
       "spokenly"
       "tailscale-app"
-      "amneziavpn"
-      "yandextelemost"
-      "horos"
     ];
     brews = [
       "mas"

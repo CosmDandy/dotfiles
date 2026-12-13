@@ -20,7 +20,19 @@ in
     ".tmux.conf".source = link "tools/tmux/.tmux.conf";
     # .zshenv can disable the distro's compinit before it runs.
     ".zshenv".source = link "tools/zsh/.zshenv";
-    ".zprofile".source = link "tools/zsh/.zprofile";
+    ".zprofile" =
+      if pkgs.stdenv.hostPlatform.isDarwin then
+        {
+          text = ''
+            source "${dotfiles}/tools/zsh/.zprofile"
+            if [[ -r ~/.orbstack/shell/init.zsh ]]; then
+              source ~/.orbstack/shell/init.zsh
+              typeset -U PATH path fpath
+            fi
+          '';
+        }
+      else
+        { source = link "tools/zsh/.zprofile"; };
     ".zshrc".source = link "tools/zsh/.zshrc";
     ".zsh/completions".source = link "tools/zsh/completions";
     ".gitignore_global".source = link "tools/git/.gitignore_global";
