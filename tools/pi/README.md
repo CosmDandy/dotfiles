@@ -252,8 +252,8 @@ ChatGPT поддержка известна; другие маршруты вк�
 
 Home Manager на macOS и Linux добавляет `knowledge`, `exa`, `context7` и `itsaplan` из шаблона
 `tools/pi/mcp.json` в `~/.pi/agent/mcp.json`. Если сервер с таким именем уже
-настроен, его параметры сохраняются. Исключение: стандартная запись `itsaplan`
-с токеном из файла переезжает со старого IP на `plan.cosmdandy.dev`; состояние
+настроен, его параметры сохраняются. Стандартные записи с токеном из файла переезжают со старых IP:
+`knowledge` на `https://knowledge.ai.cosmdandy.dev/mcp`, `itsaplan` на `plan.cosmdandy.dev`; состояние
 `enabled` и остальные параметры не меняются.
 
 Bearer token читается при подключении из `~/.config/knowledge-platform/token`

@@ -28,7 +28,7 @@ try {
   assert.equal(servers.get("context7").url, "https://mcp.context7.com/mcp");
   assert.equal(servers.get("context7").exposure, "deferred");
   assert.equal(servers.get("knowledge").exposure, "deferred");
-  assert.equal(servers.get("knowledge").url, "http://100.64.0.1:7234/mcp");
+  assert.equal(servers.get("knowledge").url, "https://knowledge.ai.cosmdandy.dev/mcp");
   assert.equal(servers.get("exa").exposure, "deferred");
   const itsaplan = servers.get("itsaplan");
   assert.equal(itsaplan.url, "https://plan.cosmdandy.dev/api/mcp");

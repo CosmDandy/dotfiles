@@ -51,18 +51,19 @@ test('installs MCP defaults without replacing user configuration', t => {
   }
 });
 
-test('migrates only the legacy token-file It’s a Plan URL', t => {
+for (const [server, oldUrl, newUrl] of [
+  ['knowledge', 'http://100.64.0.1:7234/mcp', 'https://knowledge.ai.cosmdandy.dev/mcp'],
+  ['itsaplan', 'https://192.168.20.210:18443/api/mcp', 'https://plan.cosmdandy.dev/api/mcp'],
+]) test(`migrates only the legacy token-file ${server} URL`, t => {
   const dir = mkdtempSync(join(tmpdir(), 'pi-itsaplan-install-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const target = join(dir, 'mcp.json');
-  const oldUrl = 'https://192.168.20.210:18443/api/mcp';
-  const newUrl = 'https://plan.cosmdandy.dev/api/mcp';
-  const legacy = { ...defaults.mcpServers.itsaplan, url: oldUrl };
+  const legacy = { ...defaults.mcpServers[server], url: oldUrl };
   const check = (entry, expectedUrl) => {
-    writeFileSync(target, JSON.stringify({ mcpServers: { itsaplan: entry } }));
+    writeFileSync(target, JSON.stringify({ mcpServers: { [server]: entry } }));
     const result = spawnSync('bash', [script, template, target], { encoding: 'utf8' });
     assert.equal(result.status, 0, result.stderr);
-    assert.deepEqual(JSON.parse(readFileSync(target)).mcpServers.itsaplan, { ...entry, url: expectedUrl });
+    assert.deepEqual(JSON.parse(readFileSync(target)).mcpServers[server], { ...entry, url: expectedUrl });
   };
 
   check({ ...legacy, enabled: true, timeout: 15 }, newUrl);

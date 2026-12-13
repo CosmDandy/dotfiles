@@ -26,6 +26,14 @@ printf '%s\n' "$snapshot" | jq -es --argjson expected "$expected" --slurpfile de
     then error("Invalid Pi MCP configuration")
     else $defaults[0].mcpServers as $servers
     | (.[0] // {}) | .mcpServers = ($servers + (.mcpServers // {}))
+    | if $servers.knowledge.url == "https://knowledge.ai.cosmdandy.dev/mcp"
+        and (.mcpServers.knowledge | type == "object"
+          and .url == "http://100.64.0.1:7234/mcp"
+          and .headers == $servers.knowledge.headers
+          and (has("command") or has("auth") or has("oauth") | not))
+      then .mcpServers.knowledge.url = $servers.knowledge.url
+      else .
+      end
     | if $servers.itsaplan.url == "https://plan.cosmdandy.dev/api/mcp"
         and (.mcpServers.itsaplan | type == "object"
           and .url == "https://192.168.20.210:18443/api/mcp"
