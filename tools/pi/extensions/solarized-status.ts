@@ -42,6 +42,14 @@ const minTurnTimingMs = 30_000;
 const frameInset = (columns: number): number => columns >= 10 ? 3 : 0;
 const captionText = (text: string) => stripVTControlCharacters(text).replace(/[\p{Cc}\p{Cf}]/gu, "").trim();
 
+function footerModelName(model: ExtensionContext["model"]): string {
+  if (model?.api === "openai-codex-responses") {
+    const match = /^gpt-(\d+(?:\.\d+)?)-([a-z]+)$/.exec(model.id);
+    if (match) return `${match[1]} ${match[2][0].toUpperCase()}${match[2].slice(1)}`;
+  }
+  return model?.name ?? model?.id ?? "No model";
+}
+
 function ribbonRows([left, activity, limits]: [string, string, string], name: string, columns: number): string[] {
   const metrics = [activity, limits].filter(Boolean).join(ribbonSeparator);
   const leftWidth = visibleWidth(left);
@@ -356,7 +364,7 @@ export default function (pi: ExtensionAPI) {
         const limits = snapshot?.provider === provider ? activeLimits(snapshot.windows, Date.now()) : loadSharedLimits(cache, provider);
         const effort = pi.getThinkingLevel();
         const payload = {
-          model: { display_name: ctx.model?.name ?? ctx.model?.id ?? "No model", id: ctx.model?.id },
+          model: { display_name: footerModelName(ctx.model), id: ctx.model?.id },
           context_window: {
             used_percentage: usage?.percent ?? 0,
             context_window_size: usage?.contextWindow ?? ctx.model?.contextWindow,

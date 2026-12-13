@@ -321,6 +321,21 @@ try {
   assert.deepEqual(footer.render(151), cachedRibbon);
   assert.equal(widgets.size, 0, "no panel edges or padding widgets");
   assert.match(top().trim(), /Ready$/);
+  const originalModel = ctx.model;
+  for (const [provider, id, name, label] of [
+    ["litellm", "gpt-6.3-astra", "gpt-6.3-astra", /^ {3}6\.3 Astra · medium · 24% +$/],
+    ["openai-codex", "gpt-6.2-sol", "GPT-6.2 SOL", /^ {3}6\.2 Sol · medium · 24% +$/],
+    ["devpod-ws", "gpt-6-luna", "gpt-6-luna", /^ {3}6 Luna · medium · 24% +$/],
+    ["litellm", "codex-auto-review", "Auto Review", /^ {3}Auto Review · medium · 24% +$/],
+  ]) {
+    ctx.model = { ...originalModel, api: "openai-codex-responses", provider, id, name };
+    await emit("model_select");
+    await waitForRibbon(label);
+    assert.equal(ctx.model.id, id);
+    assert.equal(ctx.model.name, name);
+  }
+  ctx.model = originalModel;
+  await emit("model_select");
   await waitForRibbon(/^ {3}GPT-6\.1 SOL · medium · 24% +$/);
   assert.match(footer.render(151)[0], /\x1b\[2;38;5;11mmedium\x1b\[0m/);
   assert.match(footer.render(151)[0], /\x1b\[2;38;5;11mGPT-6\.1 SOL\x1b\[0m/);

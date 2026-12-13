@@ -49,7 +49,13 @@ for (const { provider, wsOnly, marked, reason } of cases) {
   assert.equal(prompts.length, split ? 2 : 1);
   assert.ok(prompts[0].includes(command) && prompts[0].includes(symptom));
   for (const prompt of prompts) {
-    assert.ok(prompt.includes('Additional focus: Preserve in my words, not a paraphrase:'));
+    if (reason === 'manual') {
+      assert.ok(prompt.includes('Additional focus: Preserve in my words, not a paraphrase:'));
+    } else {
+      assert.ok(prompt.includes('Rewrite the checkpoint instead of appending to it.'));
+      assert.ok(prompt.includes('Aim for at most 1500 words'));
+      assert.ok(!prompt.includes('every decision'));
+    }
     assert.ok(prompt.includes('Drop: file contents, tool output, search results, superseded reasoning.'));
     assert.equal(prompt.includes('Remember ticket DEMO-42.'), reason === 'manual');
   }
