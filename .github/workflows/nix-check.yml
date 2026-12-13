@@ -77,6 +77,9 @@ jobs:
         working-directory: nix
         run: |
           pi_store=$(nix build .#pi --no-link --print-out-paths)
+          PI_TEST_MODULES="$pi_store/lib/pi/node_modules" \
+            nix shell --inputs-from . nixpkgs#nodejs_24 --command \
+            node ../tools/pi/knowledge/analytics.test.mjs
           statusline_store=$(nix build .#pi-statusline \
             --no-link --print-out-paths)
           mkdir -p "$HOME/.pi/agent/bin"

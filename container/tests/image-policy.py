@@ -107,7 +107,7 @@ with tempfile.TemporaryDirectory() as directory:
     run('git', 'remote', 'set-url', 'origin', repo.as_uri(), cwd=clone)
     for path in ('tools/claude/rules/git.md', 'nix/flake.lock', 'nix/packages.nix', 'nix/home/pi.nix', 'tools/pi/statusline/main.go',
                  'tools/pi/patches/vim-transcript.patch', 'tools/pi/patches/pi-runtime-policy.patch',
-                 'tools/pi/patches/subagents-fingerprints.patch',
+                 'tools/pi/patches/subagents-fingerprints.patch', 'tools/pi/knowledge/analytics.patch',
                  'tools/pi/subagents/batch-fingerprints.mjs', 'tools/pi/subagents/fleet-roster.mjs',
                  'tools/pi/subagents/execute-capacity.mjs',
                  'tools/pi/mcp.json',

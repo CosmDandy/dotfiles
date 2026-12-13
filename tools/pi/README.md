@@ -276,6 +276,14 @@ Home Manager на macOS и Linux добавляет `knowledge`, `exa`, `context
 `knowledge` на `https://knowledge.ai.cosmdandy.dev/mcp`, `itsaplan` на `plan.cosmdandy.dev`; состояние
 `enabled` и остальные параметры не меняются.
 
+Для штатной записи `knowledge` по точному адресу `https://knowledge.ai.cosmdandy.dev/mcp`
+патч `tools/pi/knowledge/analytics.patch` добавляет к POST-запросам идентификатор
+разговора, текущую модель, имя машины и имя каталога проекта. Последние два можно
+задать через `KNOWLEDGE_DEVICE` и `KNOWLEDGE_PROJECT`. Это метки аналитики,
+не авторизация. Вручную заданные заголовки `X-Knowledge-*` имеют приоритет.
+При другом имени или URL сервера метки не добавляются. Переадресации штатного POST
+запрещены. Изменения вступают в силу только после пересборки и запуска нового Pi.
+
 Bearer token читается при подключении из `~/.config/knowledge-platform/token`
 или файла `KNOWLEDGE_TOKEN_FILE`. Значение не хранится в конфигурации, dotfiles
 или Nix store и не передаётся аргументом процесса. Отсутствующий или пустой файл

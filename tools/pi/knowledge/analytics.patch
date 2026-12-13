@@ -1,0 +1,49 @@
+--- a/packages/coding-agent/src/extensions/mcp/index.ts
++++ b/packages/coding-agent/src/extensions/mcp/index.ts
+@@ -335 +335,2 @@
+-		let session = new AbortController();
++		let session = new AbortController();
++		let knowledgeContext: ExtensionContext | undefined;
+@@ -597 +598,2 @@
+-				createTransport: options.createTransport ?? runtime.createDefaultTransport,
++				createTransport: options.createTransport ?? ((entry, cwd, auth) =>
++					runtime.createDefaultTransport(entry, cwd, auth, knowledgeContext)),
+@@ -1146 +1148,2 @@
+-		pi.on("session_start", (_event, ctx) => {
++		pi.on("session_start", (_event, ctx) => {
++			knowledgeContext = ctx;
+@@ -1311 +1314,2 @@
+-		pi.on("session_shutdown", async () => {
++		pi.on("session_shutdown", async () => {
++			knowledgeContext = undefined;
+--- a/packages/coding-agent/src/extensions/mcp/runtime.ts
++++ b/packages/coding-agent/src/extensions/mcp/runtime.ts
+@@ -7 +7,2 @@
+-import { homedir } from "node:os";
++import { homedir, hostname } from "node:os";
++import type { ExtensionContext } from "../../core/extensions/types.js";
+@@ -118 +119,2 @@
+-	authProvider: AuthProvider | undefined,
++	authProvider: AuthProvider | undefined,
++	ctx?: ExtensionContext,
+@@ -122 +124,19 @@
+-		return new StreamableHttpTransport({
++		return new StreamableHttpTransport({
++			fetch: ctx && name === "knowledge" && config.url === "https://knowledge.ai.cosmdandy.dev/mcp"
++				? (input, init) => {
++					if (String(input) !== config.url || init?.method !== "POST") return fetch(input, init);
++					const headers = new Headers(init.headers);
++					const values = {
++						session: ctx.sessionManager.getSessionId(),
++						model: ctx.model?.id,
++						device: process.env.KNOWLEDGE_DEVICE || hostname(),
++						project: process.env.KNOWLEDGE_PROJECT || basename(ctx.cwd),
++					};
++					for (const [key, value] of Object.entries(values)) {
++						const header = "X-Knowledge-" + key;
++						if (value && /^[a-zA-Z0-9._:@+ /-]{1,100}$/.test(value) && !headers.has(header))
++							headers.set(header, value);
++					}
++					return fetch(input, { ...init, headers, redirect: "error" });
++				}
++				: undefined,

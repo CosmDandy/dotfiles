@@ -72,6 +72,7 @@ let
                   ../tools/pi/patches/shell-outcome.patch
                   ../tools/pi/patches/codex-ws-only.patch
                   ../tools/pi/patches/which-key.patch
+                  ../tools/pi/knowledge/analytics.patch
                 ];
               }
             );
