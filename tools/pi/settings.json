@@ -7,18 +7,12 @@
   "defaultProvider": "openai-codex",
   "defaultModel": "gpt-6.2-sol",
   "defaultThinkingLevel": "xhigh",
-  "enabledModels": [
-    "openai-codex/gpt-6.2-sol:xhigh",
-    "openai-codex/sol-medium:medium",
-    "openai-codex/gpt-6.2-astra:xhigh"
-  ],
   "subagents": {
-    "defaultModel": "openai-codex/sol-medium:medium",
-    "defaultExtensions": ["~/.pi/agent/extensions/sol-medium.ts"],
+    "defaultModel": "openai-codex/gpt-6.2-sol:medium",
     "modelScope": {
       "enforce": true,
       "strict": true,
-      "allow": ["openai-codex/gpt-6.2-sol", "openai-codex/sol-medium", "openai-codex/gpt-6.2-astra"]
+      "allow": ["openai-codex/gpt-6.2-sol", "openai-codex/gpt-6.2-astra"]
     },
     "agentOverrides": {
       "scout": { "tools": ["read", "grep", "find", "ls", "bash"], "thinking": "medium", "inheritProjectContext": false },

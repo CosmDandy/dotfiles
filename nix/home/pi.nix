@@ -59,7 +59,6 @@ in
     ".pi/agent/extensions/solarized-status.ts".source = link "tools/pi/extensions/solarized-status.ts";
     ".pi/agent/extensions/compaction.ts".source = link "tools/pi/extensions/compaction.ts";
     ".pi/agent/extensions/compact-tools.ts".source = link "tools/pi/extensions/compact-tools.ts";
-    ".pi/agent/extensions/sol-medium.ts".source = link "tools/pi/extensions/sol-medium.ts";
     ".pi/agent/extensions/work-mode.ts".source = link "tools/pi/extensions/work-mode.ts";
     ".pi/agent/subagent-package".source = "${piTools.subagents}/lib/node_modules";
     ".pi/agent/agents".source = link "tools/pi/agents";
@@ -100,19 +99,14 @@ in
         esac
       fi
     done
-    ${lib.optionalString pkgs.stdenv.hostPlatform.isDarwin ''
-      if [ ! -e "$HOME/.pi/agent/models.json" ]; then
-        run ${pkgs.coreutils}/bin/install -m 0600 \
-          "${dotfiles}/tools/pi/codex-display-names.json" "$HOME/.pi/agent/models.json"
-      fi
-    ''}
     if [ ! -e "$HOME/.pi/agent/settings.json" ]; then
       run ${pkgs.coreutils}/bin/install -m 0600 \
         "${dotfiles}/tools/pi/settings.json" "$HOME/.pi/agent/settings.json"
     else
       run ${pkgs.coreutils}/bin/env PATH=${mcpPath} \
         ${pkgs.bash}/bin/bash "${dotfiles}/tools/pi/install-subagents-settings.sh" \
-        "${dotfiles}/tools/pi/settings.json" "$HOME/.pi/agent/settings.json"
+        "${dotfiles}/tools/pi/settings.json" "$HOME/.pi/agent/settings.json" \
+        "$HOME/.pi/agent/models.json"
     fi
   '';
 }
