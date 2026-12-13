@@ -1303,6 +1303,7 @@ _dp_new() {
   if [[ -z $provider ]]; then
     provider=$(_dp_pick_provider) || return 1
   fi
+  _dp_auto_check "$id" new || return $?
   print "▲ $id ← $repo ($profile${provider:+, $provider})"
   _dp_pull "$provider" "$profile"
   # NOTE: A failed `up` can leave a partially provisioned workspace; report the partial state.
@@ -1361,9 +1362,7 @@ _dp_recreate() {
   emulate -L zsh
   local id=$1
   [[ -z $id ]] && return 1
-  if (( $+functions[_dp_recreate_preflight] )); then
-    _dp_recreate_preflight "$id" || return $?
-  fi
+  _dp_auto_check "$id" recreate || return $?
   local _t0=$EPOCHREALTIME
   local -i _ms
   local image=$(_dp_ws_field "$id" .devContainerImage)
@@ -1393,40 +1392,41 @@ _dp_recreate() {
   return $rc
 }
 
-# Registry fields: `name|description|delivery function|probe position`; 0 means unprobed.
-# Delivery takes a workspace ID.
-typeset -ga DP_SECRETS=(
-  "claude|Claude Code token|_dp_put_claude|1"
-  "age|zone age key for sops|_dp_put_age|2"
-  "env|work env file (jira, gitlab, nomad…)|_dp_put_workenv|3"
-  "github|GitHub token for gh|_dp_put_github|4"
-  "gitlab|GitLab token and host for glab|_dp_put_gitlab|5"
-  "knowledge|MCP Knowledge bearer token|_dp_put_knowledge|6"
-  "itsaplan|It’s a Plan MCP token|_dp_put_itsaplan|0"
-)
+source "${${(%):-%x}:A:h:h:h}/devpod/secret-policy.zsh" || return 1
+
+_dp_pi_program() {
+  REPLY=${DOTFILES_DIR:-$HOME/.dotfiles}/private/devpod/pi-ws/provision
+  [[ -x $REPLY ]] || { print -u2 "pi-ws: missing $REPLY (private submodule)"; return 1; }
+}
+
+_dp_put_pi_ws() {
+  emulate -L zsh
+  local REPLY
+  _dp_pi_program && "$REPLY" "$1" --apply
+}
+
+_dp_auto_check() {
+  emulate -L zsh
+  local -a reply
+  local REPLY
+  _dp_auto_names || return 1
+  if (( ${reply[(Ie)pi-ws]} )); then
+    _dp_pi_program || return 1
+    [[ $2 == new ]] || "$REPLY" "$1" --check || return $?
+  fi
+  return 0
+}
 
 _dp_restore_secrets() {
   emulate -L zsh
-  local -a names=( ${DP_SECRETS%%\|*} )
-  # Only send this personal token to workspaces the owner explicitly chooses.
-  _dp_secrets "$1" ${names:#itsaplan}
+  local -a reply
+  _dp_auto_names || return 1
+  (( $#reply )) || return 0
+  _dp_secrets "$1" "${reply[@]}"
 }
 
 : ${DP_ENV_DEST:='$HOME/.config/dp/work.env'}
 : ${DP_ENV_SRC:=$HOME/.dotfiles/.env}
-
-# Deliver Knowledge's client token to the private file read at connect time.
-: ${DP_KNOWLEDGE_DEST:='$HOME/.config/knowledge-platform/token'}
-: ${DP_KNOWLEDGE_SRC:=$HOME/.config/knowledge-platform/token}
-
-_dp_secret_entry() {
-  emulate -L zsh
-  local e
-  for e in $DP_SECRETS; do
-    [[ ${${(s:|:)e}[1]} == $1 ]] && { print -r -- "$e"; return 0 }
-  done
-  return 1
-}
 
 # Use a 0600 `work.env` read by `.zshrc` with allowlisted exports. Avoid `--workspace-env-file`:
 # the earlier implementation exposed values in `/etc/envfile.json` and inherited environment.
@@ -1445,38 +1445,28 @@ _dp_put_workenv() {
   fi
 }
 
-_dp_put_knowledge() {
+_dp_vault_token() {
   emulate -L zsh
-  local id=$1
-  if [[ ! -s $DP_KNOWLEDGE_SRC ]]; then
-    print -u2 "knowledge: $DP_KNOWLEDGE_SRC is missing or empty — nothing to deliver"
-    return 1
-  fi
-  if _dp_put_file "$id" "$DP_KNOWLEDGE_DEST" < $DP_KNOWLEDGE_SRC; then
-    print "knowledge: token delivered to $id"
-  else
-    print -u2 "knowledge: token not delivered to $id"
-    return 1
-  fi
-}
-
-_dp_put_itsaplan() {
-  emulate -L zsh
-  local id=$1 token
-  token=$(rbw get plan-token 2>/dev/null) || {
-    print -u2 'itsaplan: cannot read plan-token from Bitwarden'
+  unsetopt xtrace allexport
+  local id=$1 item=$2 dest=$3 token
+  token=$(rbw get "$item" </dev/null 2>/dev/null) || {
+    print -u2 "dp: cannot read $item from Bitwarden"
     return 1
   }
   if [[ -z $token || $token == *[[:space:]]* ]]; then
-    print -u2 'itsaplan: plan-token must be a non-empty API token without whitespace'
+    print -u2 "dp: $item must be a non-empty token without whitespace"
     return 1
   fi
-  if print -r -- "$token" | _dp_put_file "$id" '$HOME/.config/itsaplan/token'; then
-    print "itsaplan: token delivered to $id"
-  else
-    print -u2 "itsaplan: token not delivered to $id"
-    return 1
-  fi
+  print -r -- "$token" | _dp_put_file "$id" "$dest" || return 1
+  print "dp: $item delivered to $id"
+}
+
+_dp_put_knowledge() {
+  _dp_vault_token "$1" knowledge-platform-token '$HOME/.config/knowledge-platform/token'
+}
+
+_dp_put_itsaplan() {
+  _dp_vault_token "$1" plan-token '$HOME/.config/itsaplan/token'
 }
 
 # NOTE: An optional pinned entry enables unattended key delivery.
@@ -1580,12 +1570,10 @@ _dp_secrets() {
 # Batch live checks in one remote call.
 : ${_DP_PROBE:='f=.devcontainer/devcontainer.json
 if [ -f "$f" ]; then grep -q remoteUser "$f" && dc=own || dc=root; else dc=none; fi
-[ -f "$HOME/.config/claude/token" ] && cl=1 || cl=0
-[ -f "$HOME/.config/sops/age/keys.txt" ] && ag=1 || ag=0
 d=$(cd /workspaces/* 2>/dev/null && git status --porcelain 2>/dev/null | wc -l)
 dh=$(git -C "$HOME/dotfiles" rev-parse --short HEAD 2>/dev/null)
 dd=$(git -C "$HOME/dotfiles" status --porcelain 2>/dev/null | wc -l)
-echo "$dc $cl $ag ${d:-0} ${dh:--} ${dd:-0}"'}
+echo "$dc ${d:-0} ${dh:--} ${dd:-0}"'}
 
 _dp_doctor() {
   emulate -L zsh
@@ -1596,7 +1584,9 @@ _dp_doctor() {
 
   local line id state image profile
   # NOTE: Declare locals outside the loop; repeated `local` can print an existing value in zsh.
-  local answer dc cl ag dirty dhead ddirty
+  local answer dc dirty dhead ddirty name entry pos flags
+  local -a reply
+  _dp_auto_names || return 1
   local -i findings=0
   local -a c
   while IFS= read -r line; do
@@ -1631,17 +1621,24 @@ _dp_doctor() {
     # rows and the doctor silently checked only the first workspace.
     answer=$(_dp_exec "$id" "$_DP_PROBE" < /dev/null 2>/dev/null | tr -d '\r')
     [[ -z $answer ]] && { print -r -- "${_DP_MUTED}·${_DP_OFF} $id: container did not answer"; continue }
-    read -r dc cl ag dirty dhead ddirty <<< "$answer"
+    read -r dc dirty dhead ddirty <<< "$answer"
 
     # Check repository `remoteUser` because it can change the login user.
     [[ $dc == root ]] && {
       print -r -- "${_DP_RED}✗${_DP_OFF} $id: own devcontainer.json without remoteUser — login will land as root"
       (( findings++ ))
     }
-    (( cl && ag )) || {
-      print -r -- "${_DP_YELLOW}⚠${_DP_OFF} $id: secrets incomplete (claude=$cl age=$ag) — dp secrets $id"
-      (( findings++ ))
-    }
+    flags=$c[11]
+    for name in "${reply[@]}"; do
+      entry=$(_dp_secret_entry "$name"); pos=${entry##*|}
+      if [[ ${flags[$pos]} == 0 ]]; then
+        print -r -- "${_DP_YELLOW}⚠${_DP_OFF} $id: missing $name — dp secrets $id $name"
+        (( findings++ ))
+      elif [[ ${flags[$pos]} != 1 ]]; then
+        print -r -- "${_DP_MUTED}·${_DP_OFF} $id: $name not verified"
+        (( findings++ ))
+      fi
+    done
     # 4. work a recreate would take with it
     (( dirty )) && print -r -- "${_DP_MUTED}·${_DP_OFF} $id: $dirty uncommitted files"
     # Entry scripts run from the workspace clone; compare against the caller's checkout, not the
@@ -1785,6 +1782,7 @@ dp() {
       print -r -- 'dp recreate <id>   rebuild the container and restore its secrets'
       print -r -- 'dp stop|rm <id>    stop, delete'
       print -r -- 'dp secrets [id]    deliver secrets, picking which'
+      print -r -- '                   automatic selection: tools/devpod/auto-secrets'
       print -r -- 'dp doctor [id]     drift: image, remoteUser, secrets, git'
       print -r -- 'dp gc              orphaned directories and containers on the hosts'
       print -r -- 'dp tmux [on|off|exit]  land in the container'\''s tmux; exit also closes the tab'

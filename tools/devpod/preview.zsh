@@ -80,17 +80,18 @@ esac
 # NOTE: Presence checks need a running container; recreation can discard secrets stored in its
 # unmounted home.
 if [[ $state == running ]]; then
-  local cl=${secrets[1]} ag=${secrets[2]} ev=${secrets[3]} gh=${secrets[4]} \
-        gl=${secrets[5]} kn=${secrets[6]} mark
-  [[ $cl == 1 ]] && mark="${G}✓${O} Claude token" || mark="${Y}✗${O} Claude token"
-  [[ $ag == 1 ]] && mark="$mark   ${G}✓${O} age key" || mark="$mark   ${Y}✗${O} age key"
-  [[ $ev == 1 ]] && mark="$mark   ${G}✓${O} work env" || mark="$mark   ${Y}✗${O} work env"
-  [[ $gh == 1 ]] && mark="$mark   ${G}✓${O} GitHub token" || mark="$mark   ${Y}✗${O} GitHub token"
-  [[ $gl == 1 ]] && mark="$mark   ${G}✓${O} GitLab token" || mark="$mark   ${Y}✗${O} GitLab token"
-  [[ $kn == 1 ]] && mark="$mark   ${G}✓${O} knowledge token" || mark="$mark   ${Y}✗${O} knowledge token"
-  print -r -- "$mark"
-  [[ $cl == 1 && $ag == 1 && $ev == 1 && $gh == 1 && $gl == 1 && $kn == 1 ]] || \
-    print -r -- "${M}restore: dp secrets $id (Ctrl-S)${O}"
+  source "${0:A:h}/secret-policy.zsh" || exit 1
+  local -a reply
+  local name entry pos value
+  _dp_auto_names || exit 1
+  for name in "${reply[@]}"; do
+    entry=$(_dp_secret_entry "$name"); pos=${entry##*|}; value=${secrets[$pos]}
+    case $value in
+      1) print -r -- "${G}✓${O} $name" ;;
+      0) print -r -- "${Y}✗${O} $name — dp secrets $id $name" ;;
+      *) print -r -- "${M}·${O} $name (unknown)" ;;
+    esac
+  done
   print -r -- "${M}git state — dp doctor $id${O}"
 elif [[ $state != new ]]; then
   print -r -- "${M}container not running — nothing to check secrets or git against${O}"
