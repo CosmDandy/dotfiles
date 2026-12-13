@@ -23,12 +23,33 @@ let
     pkgs.coreutils
     pkgs.jq
   ];
+  gatewaySetup = pkgs.writeShellScriptBin "pi-gateway-setup" ''
+    script="${dotfiles}/private/devpod/pi-ws/install-mac"
+    if [ ! -f "$script" ]; then
+      printf 'Pi gateway setup requires the private dotfiles submodule.\n' >&2
+      exit 1
+    fi
+    export PATH=${
+      lib.makeBinPath [
+        pkgs.coreutils
+        pkgs.jq
+        pkgs.nodejs_24
+        pkgs.rbw
+        piTools.agent
+      ]
+    }:$PATH
+    exec ${pkgs.bash}/bin/bash "$script" "$@"
+  '';
 in
 {
-  home.packages = lib.optionals (!pkgs.stdenv.hostPlatform.isDarwin) [
-    piTools.agent
-    piTools.statusline
-  ];
+  home.packages =
+    if pkgs.stdenv.hostPlatform.isDarwin then
+      [ gatewaySetup ]
+    else
+      [
+        piTools.agent
+        piTools.statusline
+      ];
 
   home.file = {
     # Replace the managed-installer shim, which otherwise shadows the Nix package.
