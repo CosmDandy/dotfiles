@@ -10,7 +10,7 @@
 
 ```sh
 pi --name 'Work 3' --no-extensions -e tools/pi/extensions/work-mode.ts \
-  -e tools/pi/extensions/solarized-status.ts -e tools/pi/extensions/sol-medium.ts
+  -e tools/pi/extensions/solarized-status.ts
 ```
 
 После запуска: `/foreman`. Команда загружает только расширения, нужные для пробы.

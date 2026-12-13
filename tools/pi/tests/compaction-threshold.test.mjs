@@ -10,7 +10,7 @@ const tmp = mkdtempSync(join(tmpdir(), "pi-threshold-"));
 const agent = join(tmp, "agent"), cwd = join(tmp, "cwd"), provider = join(tmp, "fixture.ts");
 const pkg = join(process.env.PI_TEST_MODULES, "@earendil-works/pi-coding-agent");
 const { PI_TEST_BIN: bin, PI_TEST_SUBAGENTS: subagents } = process.env;
-const alias = fileURLToPath(new URL("../extensions/sol-medium.ts", import.meta.url));
+const alias = fileURLToPath(new URL("./fixtures/sol-medium.ts", import.meta.url));
 const settings = JSON.parse(readFileSync(new URL("../settings.json", import.meta.url)));
 settings.compaction = { keepRecentTokens: 1 };
 const env = { PATH: process.env.PATH, HOME: tmp, PI_CODING_AGENT_DIR: agent, PI_OFFLINE: "1", PI_TELEMETRY: "0" };

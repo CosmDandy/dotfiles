@@ -61,6 +61,50 @@ test("upgrades the old managed agent tool lists, preserving other settings", t =
   assert.equal(statSync(path).ino, inode, "an unchanged file should not be replaced");
 });
 
+test("removes the old model presentation without discarding custom overrides", t => {
+  const directory = mkdtempSync(join(tmpdir(), "pi-native-models-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const settings = join(directory, "settings.json"), models = join(directory, "models.json");
+  writeFileSync(settings, JSON.stringify({
+    defaultProvider: "openai-codex", defaultModel: "sol-medium",
+    enabledModels: ["openai-codex/gpt-6.2-sol:xhigh", "openai-codex/sol-medium:medium", "openai-codex/gpt-6.2-astra:xhigh"],
+    subagents: {
+      defaultModel: "openai-codex/sol-medium:medium",
+      defaultExtensions: ["~/.pi/agent/extensions/sol-medium.ts", "custom.ts"],
+      modelScope: { allow: ["openai-codex/sol-medium", "openai-codex/gpt-6.2-sol"] },
+    },
+  }));
+  writeFileSync(models, JSON.stringify({ providers: {
+    "openai-codex": { modelOverrides: {
+      "gpt-6-astra": { name: "6 Astra" },
+      "gpt-6.2-sol": { name: "6.2 Sol", contextWindow: 123000 },
+      "gpt-6.2-astra": { name: "My Astra" },
+    } },
+    other: { baseUrl: "https://example.test" },
+  } }));
+  const install = () => {
+    const result = spawnSync("bash", [script, defaultsPath, settings, models], { encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+  };
+  install();
+  const actual = JSON.parse(readFileSync(settings));
+  assert.equal(actual.defaultModel, "gpt-6.2-sol");
+  assert.equal(actual.enabledModels, undefined);
+  assert.equal(actual.subagents.defaultModel, "openai-codex/gpt-6.2-sol:medium");
+  assert.deepEqual(actual.subagents.defaultExtensions, ["custom.ts"]);
+  assert.deepEqual(actual.subagents.modelScope.allow, ["openai-codex/gpt-6.2-sol"]);
+  assert.deepEqual(JSON.parse(readFileSync(models)), { providers: {
+    "openai-codex": { modelOverrides: {
+      "gpt-6.2-sol": { contextWindow: 123000 },
+      "gpt-6.2-astra": { name: "My Astra" },
+    } },
+    other: { baseUrl: "https://example.test" },
+  } });
+  const inode = statSync(models).ino;
+  install();
+  assert.equal(statSync(models).ino, inode);
+});
+
 test("adds Astra pins for the DevPod provider without changing local model choices", t => {
   const directory = mkdtempSync(join(tmpdir(), "pi-subagents-devpod-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
