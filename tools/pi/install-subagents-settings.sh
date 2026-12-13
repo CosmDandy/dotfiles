@@ -65,7 +65,6 @@ if [[ -f $models && ! -L $models ]]; then
         | if $short != null and .value.name == $short then .value |= del(.name) | select(.value != {}) else . end)
       | if .providers["openai-codex"].modelOverrides == {} then del(.providers["openai-codex"].modelOverrides) else . end
       | if .providers["openai-codex"] == {} then del(.providers["openai-codex"]) else . end
-      | if .providers == {} then del(.providers) else . end
     else . end
   ' "$models" > "$tmp"
   if ! jq -e --slurpfile updated "$tmp" '. == $updated[0]' "$models" >/dev/null; then
