@@ -42,6 +42,7 @@ on:
       - 'tools/pi/settings.json'
       - 'tools/nvim/init.lua'
       - 'tools/nvim/lua/plugins/**/*.lua'
+      - 'tools/zsh/cache-permissions.zsh'
       - 'tools/zsh/plugins.zsh'
       - '.github/workflows/devcontainer-image.yml'
   workflow_dispatch:

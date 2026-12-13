@@ -25,6 +25,8 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y zsh shellcheck yamllint
       - name: Check prebuilt image compatibility and provisioning policy
         run: python3 container/tests/image-policy.py
+      - name: Check zsh cache permissions
+        run: zsh -f tools/zsh/cache-permissions.test.zsh
       - name: Check DevPod delivery policy
         run: |
           zsh tools/devpod/auto-secrets.test.zsh

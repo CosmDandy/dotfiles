@@ -1,3 +1,5 @@
+source "${${(%):-%x}:A:h}/cache-permissions.zsh" || return 1
+
 # Terminal compatibility
 
 # NOTE: Cache both terminfo outcomes per `TERM`; probe instead of assuming remote hosts know
@@ -7,11 +9,10 @@
     local ok=$dir/term-ok-$TERM bad=$dir/term-bad-$TERM
     [[ -f $ok ]] && return
     [[ -f $bad ]] && { export TERM='xterm-256color'; return }
-    mkdir -p $dir 2> /dev/null
     if infocmp "$TERM" &> /dev/null; then
-        : > $ok 2> /dev/null
+        _zsh_cache_write "$ok" : 2> /dev/null
     else
-        : > $bad 2> /dev/null
+        _zsh_cache_write "$bad" : 2> /dev/null
         export TERM='xterm-256color'
     fi
 }
@@ -166,21 +167,20 @@ fpath=("${XDG_CACHE_HOME:-$HOME/.cache}/zsh/completions" $fpath)
 typeset -g _comp_fresh=0
 () {
     local cdir="${XDG_CACHE_HOME:-$HOME/.cache}/zsh/completions"
-    mkdir -p "$cdir"
     local -a before=("$cdir"/_*(N))
     local tool
     for tool in kubectl helm talosctl k9s devpod docker; do
-        (($+commands[$tool])) && [[ ! -f "$cdir/_$tool" ]] && "$tool" completion zsh > "$cdir/_$tool" 2> /dev/null
+        (($+commands[$tool])) && [[ ! -f "$cdir/_$tool" ]] && _zsh_cache_write "$cdir/_$tool" "$tool" completion zsh 2> /dev/null
     done
     # cobra CLIs need -s
     for tool in gh glab; do
-        (($+commands[$tool])) && [[ ! -f "$cdir/_$tool" ]] && "$tool" completion -s zsh > "$cdir/_$tool" 2> /dev/null
+        (($+commands[$tool])) && [[ ! -f "$cdir/_$tool" ]] && _zsh_cache_write "$cdir/_$tool" "$tool" completion -s zsh 2> /dev/null
     done
     # atuin has its own syntax
-    (($+commands[atuin])) && [[ ! -f "$cdir/_atuin" ]] && atuin gen-completions --shell zsh > "$cdir/_atuin" 2> /dev/null
+    (($+commands[atuin])) && [[ ! -f "$cdir/_atuin" ]] && _zsh_cache_write "$cdir/_atuin" atuin gen-completions --shell zsh 2> /dev/null
     # clap style
     for tool in uv uvx; do
-        (($+commands[$tool])) && [[ ! -f "$cdir/_$tool" ]] && "$tool" --generate-shell-completion zsh > "$cdir/_$tool" 2> /dev/null
+        (($+commands[$tool])) && [[ ! -f "$cdir/_$tool" ]] && _zsh_cache_write "$cdir/_$tool" "$tool" --generate-shell-completion zsh 2> /dev/null
     done
     local -a after=("$cdir"/_*(N))
     (( $#after != $#before )) && _comp_fresh=1
@@ -200,14 +200,20 @@ _compinit_run() {
     # without an operand — the condition is then false ALWAYS, including when
     # the left side of || is true.
     local -a stale=($dump(#qN.mh+24))
-    if [[ ! -f $dump ]] || (( $#stale )) || (( _comp_fresh )); then
-        compinit -d "$dump"     # missing / older than a day / a new file appeared
-    else
-        compinit -C -d "$dump"
-    fi
+    local mask=$(umask)
+    {
+        umask 077
+        if [[ ! -f $dump ]] || (( $#stale )) || (( _comp_fresh )); then
+            compinit -d "$dump"     # missing / older than a day / a new file appeared
+        else
+            compinit -C -d "$dump"
+        fi
+    } always {
+        umask "$mask"
+        unset _comp_fresh
+    }
 }
 defer _compinit_run
-unset _comp_fresh
 
 # Navigation
 
@@ -391,10 +397,9 @@ _init_cached() {
     local real=${commands[$tool]:A} stamp="$file.src" prev=
     [[ -r $stamp ]] && prev=$(<$stamp)
     if [[ ! -s $file || $prev != $real ]]; then
-        mkdir -p "${file:h}"
-        if "$@" > "$file.new" 2>/dev/null; then
+        if _zsh_cache_write "$file.new" "$@" 2>/dev/null; then
             mv -f "$file.new" "$file"
-            print -r -- $real > $stamp
+            _zsh_cache_write "$stamp" print -r -- "$real"
         else
             rm -f "$file.new"
             eval "$("$@")"      # cache unusable: fall back to the old way
@@ -463,8 +468,7 @@ if (($+commands[fzf])); then
         [[ $OSTYPE == darwin* ]] && {
             local bg=light
             [[ $(defaults read -g AppleInterfaceStyle 2>/dev/null) == Dark ]] && bg=dark
-            mkdir -p ${cache:h} 2>/dev/null
-            print -r -- $bg > $cache 2>/dev/null
+            _zsh_cache_write "$cache" print -r -- "$bg" 2>/dev/null
             [[ $bg == dark ]]
             return
         }
@@ -546,8 +550,7 @@ if (($+commands[fzf])); then
         # NOTE: the cache is updated too, or every shell started in the next
         # five minutes would still read the old answer off disk.
         local cache=${XDG_CACHE_HOME:-$HOME/.cache}/zsh/term-bg
-        mkdir -p ${cache:h} 2>/dev/null
-        print -r -- $DP_TERM_BG > $cache 2>/dev/null
+        _zsh_cache_write "$cache" print -r -- "$DP_TERM_BG" 2>/dev/null
         _fzf_theme_apply
         # Claude rereads its theme file on its own, so this repaints sessions that are
         # ALREADY running — the one tool here that does not need to be restarted.
@@ -587,10 +590,13 @@ _bashcomp_init() {
     if (($+commands[register-python-argcomplete])); then
         local af="${XDG_CACHE_HOME:-$HOME/.cache}/zsh/completions/ansible-argcomplete.zsh"
         if [[ ! -f "$af" ]]; then
-            local acmd
-            for acmd in ansible ansible-playbook ansible-vault ansible-galaxy ansible-config ansible-doc ansible-inventory; do
-                (($+commands[$acmd])) && register-python-argcomplete "$acmd"
-            done > "$af" 2> /dev/null
+            (
+                umask 077
+                local acmd
+                for acmd in ansible ansible-playbook ansible-vault ansible-galaxy ansible-config ansible-doc ansible-inventory; do
+                    (($+commands[$acmd])) && register-python-argcomplete "$acmd"
+                done > "$af" 2> /dev/null
+            )
         fi
         [[ -s "$af" ]] && source "$af"
     fi

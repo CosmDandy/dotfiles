@@ -66,6 +66,10 @@ in
   };
 
   home.activation = {
+    secureZshCache = lib.hm.dag.entryBetween [ "linkGeneration" ] [ "writeBoundary" ] ''
+      run ${pkgs.zsh}/bin/zsh -f ${../../tools/zsh/cache-permissions.zsh}
+    '';
+
     # Kube and Talos configs are brought in by hand.
     dotfilesDirs = lib.hm.dag.entryAfter [ "linkGeneration" ] ''
       run mkdir -p "$HOME/projects" "$HOME/work" "$HOME/.kube/configs" "$HOME/.talos"
