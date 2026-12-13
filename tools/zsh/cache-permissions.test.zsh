@@ -9,7 +9,7 @@ trap 'rm -rf -- "$tmp"' EXIT
 export HOME=$tmp/home XDG_CACHE_HOME=$tmp/home/.cache
 cache=$XDG_CACHE_HOME/zsh
 mkdir -p "$HOME" "$tmp/bin" "$HOME/.local/share/zinit/zinit.git"
-for cmd in mkdir chmod rm mv infocmp; do ln -s "$commands[$cmd]" "$tmp/bin/$cmd"; done
+for cmd in mkdir chmod rm mv infocmp grep; do ln -s "$commands[$cmd]" "$tmp/bin/$cmd"; done
 printf '%s\n' '#!/bin/sh' 'echo "#compdef gh"' > "$tmp/bin/gh"
 chmod +x "$tmp/bin/gh"
 
@@ -19,6 +19,8 @@ startup() {
     env -i HOME="$HOME" XDG_CACHE_HOME="$XDG_CACHE_HOME" TERM=dumb PATH="$tmp/bin" "$zsh" -fc '
         umask 000
         source "$1" || exit 1
+        [[ $fpath[1] == "$XDG_CACHE_HOME/zsh/completions" ]] || exit 1
+        fpath=( "$fpath[1]" ${^fpath}/compinit(N-.:h) )
         _compinit_run || exit 1
         [[ $(umask) == 000 && -n ${_comps[gh]} ]]
     ' zsh "$root/.zshrc"
