@@ -1,7 +1,7 @@
 {
   "mcpServers": {
     "knowledge": {
-      "url": "http://100.64.0.1:7234/mcp",
+      "url": "https://knowledge.ai.cosmdandy.dev/mcp",
       "headers": {
         "Authorization": "!token=$(tr -d '[:space:]' < \"${KNOWLEDGE_TOKEN_FILE:-$HOME/.config/knowledge-platform/token}\") && test -n \"$token\" && printf 'Bearer %s' \"$token\""
       },
