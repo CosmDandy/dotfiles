@@ -50,3 +50,24 @@ test('installs MCP defaults without replacing user configuration', t => {
     assert.equal(readFileSync(target, 'utf8'), invalid);
   }
 });
+
+test('migrates only the legacy token-file It’s a Plan URL', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'pi-itsaplan-install-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const target = join(dir, 'mcp.json');
+  const oldUrl = 'https://192.168.20.210:18443/api/mcp';
+  const newUrl = 'https://plan.cosmdandy.dev/api/mcp';
+  const legacy = { ...defaults.mcpServers.itsaplan, url: oldUrl };
+  const check = (entry, expectedUrl) => {
+    writeFileSync(target, JSON.stringify({ mcpServers: { itsaplan: entry } }));
+    const result = spawnSync('bash', [script, template, target], { encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(readFileSync(target)).mcpServers.itsaplan, { ...entry, url: expectedUrl });
+  };
+
+  check({ ...legacy, enabled: true, timeout: 15 }, newUrl);
+  check({ ...legacy, enabled: false }, newUrl);
+  check({ ...legacy, url: 'https://mcp.example.invalid' }, 'https://mcp.example.invalid');
+  check({ ...legacy, headers: { Authorization: 'Bearer fixture' } }, oldUrl);
+  check({ url: oldUrl, oauth: { clientId: 'fixture' } }, oldUrl);
+});
