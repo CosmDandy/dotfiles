@@ -1046,6 +1046,13 @@ _dp_put_gitlab() {
     return 1
   fi
 
+  if [[ $DPGL_ITEM == gitlab-token ]]; then
+    local root=${DOTFILES_DIR:-$HOME/.dotfiles} script
+    script=$(< "$root/tools/devpod/trust-gitlab.sh") || return 1
+    _dp_exec "$id" "sh -c ${(qq)script} gitlab $host" < "$root/private/devpod/gitlab_known_hosts" || return 1
+    print "gitlab: trusted SSH host key installed in $id"
+  fi
+
   # NOTE: Use stdin and an explicit Nix executable path for non-login SSH. Use config storage
   # rather than a keyring so the probe can see it. Use SSH for Git and the PAT for the API.
   local errfile rc
@@ -1414,6 +1421,10 @@ _dp_auto_check() {
     _dp_pi_program || return 1
     [[ $2 == new ]] || "$REPLY" "$1" --check || return $?
   fi
+  if (( ${reply[(Ie)gitlab]} )) && [[ $DPGL_ITEM == gitlab-token ]]; then
+    local pin=${DOTFILES_DIR:-$HOME/.dotfiles}/private/devpod/gitlab_known_hosts
+    ssh-keygen -lf "$pin" >/dev/null || { print -u2 "gitlab: missing or invalid $pin"; return 1; }
+  fi
   return 0
 }
 
@@ -1448,7 +1459,7 @@ _dp_put_workenv() {
 _dp_vault_token() {
   emulate -L zsh
   unsetopt xtrace allexport
-  local id=$1 item=$2 dest=$3 token
+  local id=$1 item=$2 deliver=$3 target=$4 token
   token=$(rbw get "$item" </dev/null 2>/dev/null) || {
     print -u2 "dp: cannot read $item from Bitwarden"
     return 1
@@ -1457,16 +1468,19 @@ _dp_vault_token() {
     print -u2 "dp: $item must be a non-empty token without whitespace"
     return 1
   fi
-  print -r -- "$token" | _dp_put_file "$id" "$dest" || return 1
+  print -r -- "$token" | "$deliver" "$id" "$target" || return 1
   print "dp: $item delivered to $id"
 }
 
 _dp_put_knowledge() {
-  _dp_vault_token "$1" knowledge-platform-token '$HOME/.config/knowledge-platform/token'
+  _dp_vault_token "$1" knowledge-platform-token _dp_put_file '$HOME/.config/knowledge-platform/token'
 }
 
 _dp_put_itsaplan() {
-  _dp_vault_token "$1" plan-token '$HOME/.config/itsaplan/token'
+  local script
+  script=$(< "${DOTFILES_DIR:-$HOME/.dotfiles}/tools/devpod/enable-itsaplan.sh") || return 1
+  _dp_vault_token "$1" plan-token _dp_exec "sh -c ${(qq)script}" || return 1
+  print "itsaplan: Pi MCP enabled in $1"
 }
 
 # NOTE: An optional pinned entry enables unattended key delivery.

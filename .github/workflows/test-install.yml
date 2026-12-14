@@ -32,6 +32,7 @@ jobs:
           zsh tools/devpod/auto-secrets.test.zsh
           zsh tools/devpod/recreate.test.zsh
           zsh tools/devpod/itsaplan-secret.test.zsh
+          zsh tools/devpod/gitlab-host.test.zsh
       - name: Check host selection and updates
         run: python3 tools/update/upd.test.py
       - name: Claude resource installation and migration

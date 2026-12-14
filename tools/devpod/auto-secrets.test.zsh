@@ -15,6 +15,9 @@ devpod() { [[ $1 == list ]] && print -r -- '[]'; }
 if output=$(dp new demo repo core local 2>&1); then exit 1; fi
 [[ $output == *'missing '*'private/devpod/pi-ws/provision'* && ! -e $tmp/up ]]
 _DP_AUTO_FILE=$tmp/policy
+print gitlab > "$tmp/policy"
+if output=$(dp new demo repo core local 2>&1); then exit 1; fi
+[[ $output == *'missing or invalid '*'private/devpod/gitlab_known_hosts'* && ! -e $tmp/up ]]
 printf '%s\n' knowledge '#pi-ws' itsaplan knowledge > "$tmp/policy"
 dp new demo repo core local >/dev/null
 [[ $(< "$tmp/deliveries") == 'demo knowledge itsaplan' ]]
