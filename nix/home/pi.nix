@@ -23,6 +23,12 @@ let
     pkgs.coreutils
     pkgs.jq
   ];
+  piLauncher = pkgs.writeShellScript "pi" ''
+    if [[ "''${TERM_PROGRAM:-}" == rex ]]; then
+      export PI_CLIPBOARD_OSC52=1
+    fi
+    exec ${piTools.agent}/bin/pi "$@"
+  '';
   gatewaySetup = pkgs.writeShellScriptBin "pi-gateway-setup" ''
     script="${dotfiles}/private/devpod/pi-ws/install-mac"
     if [ ! -f "$script" ]; then
@@ -53,7 +59,7 @@ in
 
   home.file = {
     # Replace the managed-installer shim, which otherwise shadows the Nix package.
-    ".local/bin/pi".source = "${piTools.agent}/bin/pi";
+    ".local/bin/pi".source = piLauncher;
     ".pi/agent/AGENTS.md".source = link "tools/pi/AGENTS.md";
     ".pi/agent/keybindings.json".source = link "tools/pi/keybindings.json";
     ".pi/agent/extensions/solarized-status.ts".source = link "tools/pi/extensions/solarized-status.ts";
