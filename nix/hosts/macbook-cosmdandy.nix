@@ -78,7 +78,7 @@ in
   };
 
   system.activationScripts.postActivation.text = lib.mkAfter ''
-    pmset -b sleep 1 displaysleep 2 lowpowermode 1
+    pmset -b sleep 0 displaysleep 2 lowpowermode 1
   '';
 
   # Reattach tmux sessions to Aqua so sudo can display its Touch ID prompt.
