@@ -51,7 +51,7 @@ function fixture(t, onSend) {
       queueMicrotask(() => this.dispatchEvent(new Event("open")));
     }
     send(data) {
-      sent.push({ connection: this.id, body: JSON.parse(data) });
+      sent.push({ connection: this.id, bytes: Buffer.byteLength(data), body: JSON.parse(data) });
       queueMicrotask(() => {
         for (const event of onSend(sent.length)) {
           this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(event) }));
@@ -105,6 +105,78 @@ for (const afterStart of [false, true]) {
     assert.deepEqual(sent[2].body.input.map(({ role }) => role), ["user", "assistant", "user"]);
   });
 }
+
+const MiB = 1024 * 1024;
+const gateway = { ...model, input: ["text", "image"], compat: { supportsCodexSse: false } };
+const image = (char, size) => ({ type: "image", mimeType: "image/png", data: char.repeat(size) });
+
+test("keeps cached image deltas intact and trims only the oldest images on reconnect", async (t) => {
+  const { sent } = fixture(t, (n) => completed(`resp_${n}`));
+  const sessionId = "image-reconnect";
+  const first = user([{ type: "text", text: "original" }, image("A", MiB)]);
+  const result = {
+    role: "toolResult", toolName: "codemode", toolCallId: "call_1", timestamp: 2, isError: false,
+    content: [{ type: "text", text: "screenshots" }, image("B", 2 * MiB), image("C", 3 * MiB)],
+  };
+  const prior = await response(gateway, [first, result], sessionId);
+  const messages = [first, result, prior, user([image("D", 3 * MiB)])];
+  await response(gateway, messages, sessionId);
+  assert.equal(sent[1].body.previous_response_id, "resp_1");
+  assert.equal(sent[1].body.input.length, 1);
+  assert.equal(sent[1].body.input[0].content[0].type, "input_image");
+
+  closeOpenAICodexWebSocketSessions(sessionId);
+  const resumed = await response(gateway, messages, sessionId);
+  assert.equal(resumed.stopReason, "stop");
+  assert.ok(sent[2].bytes <= 8 * MiB);
+  const [original, tool, , latest] = sent[2].body.input;
+  assert.equal(original.content[0].text, "original");
+  assert.match(original.content[1].text, /Image omitted/);
+  assert.equal(tool.call_id, "call_1");
+  assert.equal(tool.output[0].text, "screenshots");
+  assert.match(tool.output[1].text, /Image omitted/);
+  assert.equal(tool.output[2].image_url, `data:image/png;base64,${result.content[2].data}`);
+  assert.equal(latest.content[0].image_url, `data:image/png;base64,${messages.at(-1).content[0].data}`);
+  assert.equal(first.content[1].data.length, MiB);
+  assert.equal(result.content[1].data.length, 2 * MiB);
+  await response(gateway, [...messages, resumed, user("continue")], sessionId);
+  assert.equal(sent[3].body.previous_response_id, "resp_3");
+  assert.equal(sent[3].body.input.length, 1);
+});
+
+test("counts UTF-8 bytes including the frame envelope and leaves other providers alone", async (t) => {
+  const { sent } = fixture(t, () => completed("resp_utf8"));
+  const send = (endpoint, extra) => stream(endpoint, normalizeContext({ messages: [user("test")] }), {
+    apiKey, transport: "websocket", onPayload(body) {
+      const output = [{ type: "input_image", detail: "auto", image_url: "data:image/png;base64,AAAA" }];
+      body.input.unshift({ type: "custom_tool_call_output", call_id: "call_2", output });
+      body.input.at(-1).content[0].text = "Привет";
+      const size = Buffer.byteLength(JSON.stringify({ type: "response.create", ...body }));
+      body.input.at(-1).content[0].text += "x".repeat(8 * MiB - size + extra);
+    },
+  }).result();
+  const endpoint = { ...gateway, provider: "litellm" };
+  await send(endpoint, 0);
+  assert.equal(sent[0].bytes, 8 * MiB);
+  assert.equal(sent[0].body.input[0].output[0].type, "input_image");
+  await send(endpoint, 1);
+  assert.ok(sent[1].bytes <= 8 * MiB);
+  assert.equal(sent[1].body.input[0].output[0].type, "input_text");
+  await send({ ...gateway, provider: "openai-codex" }, 1);
+  await send({ ...gateway, compat: {} }, 1);
+  assert.deepEqual(sent.slice(2).map(({ bytes }) => bytes), [8 * MiB + 1, 8 * MiB + 1]);
+});
+
+test("rejects an oversized text request or newest image locally instead of losing the prompt", async (t) => {
+  const { sent, fetchMock } = fixture(t, () => completed("unexpected"));
+  for (const prompt of [user("x".repeat(8 * MiB)), user([image("A", MiB), image("B", 8 * MiB)])]) {
+    const result = await response(gateway, [prompt], "too-large");
+    assert.equal(result.stopReason, "error");
+    assert.match(result.errorMessage, /8 MiB.*\/compact/);
+  }
+  assert.equal(sent.length, 0);
+  assert.equal(fetchMock.mock.callCount(), 0);
+});
 
 test("sends compaction metadata on a standalone WebSocket upgrade, not in the provider payload", async (t) => {
   const { sent, upgrades, fetchMock } = fixture(t, () => completed("resp_compact"));
