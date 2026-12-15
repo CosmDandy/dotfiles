@@ -17,10 +17,11 @@ const longServer = "n".repeat(61);
 const offer = { [longServer]: ["read"], "fast-docs": ["read", longTool, "a-b", "a_b", "v2__read", "secret"], fast_docs__v2: ["read"], slow: ["read"], off: [] };
 const gates = new Map(Object.keys(offer).map(name => [name, Promise.withResolvers()]));
 const atList = new Map(Object.keys(offer).map(name => [name, Promise.withResolvers()]));
-const hooks = new Map(), defs = new Map();
+const hooks = new Map(), defs = new Map(), pending = new Map();
 let active = [];
 const api = { on: (name, h) => hooks.set(name, h), registerCommand() {}, registerToolRenderer() {},
   getMcpServers: () => [], registerTool: t => defs.set(t.name, t), getAllTools: () => [...defs.values()],
+  registerPendingNamespace: (namespace, ready) => pending.set(namespace.name, ready),
   getActiveTools: () => active, setActiveTools: tools => { active = tools; } };
 const ctx = { cwd: dir, ui: { notify() {} } };
 const search = createToolSearchToolDefinition({ tools: api });
@@ -66,6 +67,8 @@ try {
   assert.equal(key(longServer,"read").length,64);
   const overlap = wait("tool_search", { query: nested }), list = wait("codemode", { code: "return ALL_TOOLS" });
   await tick(); assert.equal(exact.done, false);
+  assert.equal(list.done, true, "codemode preflight must not wait for MCP connections");
+  assert.ok(pending.has("mcp__slow"));
   gates.get("fast-docs").resolve(); await tick();
   assert.equal(exact.done, true);
   assert.equal(long.done,true,"slow unrelated server cannot block even a hashed tool");
@@ -76,7 +79,7 @@ try {
   assert.deepEqual(await run(target), [target]);
   assert.deepEqual(await run(target), [], "already active");
   assert.equal(overlap.done, false);
-  assert.equal(list.done, false); assert.equal(fuzzy.done, false);
+  assert.equal(fuzzy.done, false);
   const invalid = key("fast-docs", "invalid");
   api.registerTool({ ...defs.get(target), name: invalid, parameters: { type: "object", properties: { "invalid name": { type: "string" } } } });
   assert.deepEqual(await run(invalid), [], "an exact name cannot activate an undeclarable schema");
@@ -87,11 +90,11 @@ try {
     assert.deepEqual(await run(assigned), [assigned]);
   }
   gates.get("fast_docs__v2").resolve(); await overlap.promise;
-  assert.equal(list.done, false);
-  gates.get("slow").resolve(); await Promise.all([list.promise, fuzzy.promise]);
+  assert.equal(fuzzy.done, false);
+  gates.get("slow").resolve(); await Promise.all([pending.get("mcp__slow"), fuzzy.promise]);
   active = [];
   assert.ok((await run("read")).includes(key("slow", "read")));
-  console.log("PASS: exact MCP discovery waits only for possible owners; full/fuzzy discovery waits for all");
+  console.log("PASS: exact MCP discovery waits for possible owners; fuzzy discovery waits for all; codemode preflight does not wait");
 } finally {
   for (const gate of gates.values()) gate.resolve();
   await hooks.get("session_shutdown")({}, ctx); clearTimeout(watchdog); rmSync(dir, { recursive: true, force: true });

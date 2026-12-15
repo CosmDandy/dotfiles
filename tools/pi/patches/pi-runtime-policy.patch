@@ -17,16 +17,17 @@ diff --git a/packages/coding-agent/src/extensions/mcp/index.ts b/packages/coding
 index d3ef248..a56e6e6 100644
 --- a/packages/coding-agent/src/extensions/mcp/index.ts
 +++ b/packages/coding-agent/src/extensions/mcp/index.ts
-@@ -1183,7 +1183,7 @@ export function createMcpExtension(options: McpExtensionOptions = {}): Extension
- 
+@@ -1284,7 +1284,7 @@ export function createMcpExtension(options: McpExtensionOptions = {}): Extension
  		// A tool that reaches other tools (`reachesTools`) waits for the servers it may reach, so their
- 		// tools are registered before it runs: a codemode script for the servers it names, or for every
--		// server when it searches or enumerates tools, and tool_search for every server. The resource
-+		// server when it searches or enumerates tools. Exact MCP searches need only possible owners. The resource
- 		// tools reach every server, so they wait for all of them. Direct MCP calls wait only for their
- 		// own server, including a reconnect still closing its old transport.
+-		// tools are registered before it runs: tool_search for every server. Codemode reaches none ahead:
+-		// a script's calls wait for connecting servers through pending namespaces. The resource tools reach
++		// tools are registered before it runs: tool_search waits for every server, or only possible owners
++		// for an exact MCP name. Codemode scripts wait through pending namespaces. The resource tools reach
+ 		// every server, so they wait for all of them. MCP tool calls, also those of scripts, wait only for
+ 		// their own server, including a reconnect still closing its old transport.
  		pi.on("tool_call", async (event, ctx) => {
-@@ -1195,7 +1195,20 @@ export function createMcpExtension(options: McpExtensionOptions = {}): Extension
+ 			const tool = pi.getAllTools().find((candidate) => candidate.name === event.toolName);
+@@ -1295,7 +1295,20 @@ export function createMcpExtension(options: McpExtensionOptions = {}): Extension
  			if (readyServers.length === 0) return;
  			let waiting: McpServer[] = [];
  			const reach = tool.reachesTools?.(event.input);
