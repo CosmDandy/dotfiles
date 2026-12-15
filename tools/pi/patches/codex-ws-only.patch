@@ -52,6 +52,51 @@ diff --git a/packages/ai/src/api/openai-codex-responses.ts b/packages/ai/src/api
  }
  
  type WebSocketConstructor = new (
+@@ -1506,3 +1510,36 @@
++function serializeWebSocketRequest(body: RequestBody, model: Model<"openai-codex-responses">): string {
++	const frame = { type: "response.create", ...body };
++	const json = JSON.stringify(frame);
++	if (model.compat?.supportsCodexSse !== false || (model.provider !== "litellm" && model.provider !== "devpod-ws")) {
++		return json;
++	}
++
++	let excess = Buffer.byteLength(json) - 8 * 1024 * 1024;
++	if (excess <= 0) return json;
++
++	const marker = { type: "input_text", text: "[Image omitted to fit the 8 MiB request limit]" };
++	const markerBytes = Buffer.byteLength(JSON.stringify(marker));
++	const input = body.input?.map((item, index, items) => {
++		if (excess <= 0) return item;
++		const tool = item.type === "function_call_output" || item.type === "custom_tool_call_output";
++		const blocks = tool ? item.output : "role" in item && item.role === "user" ? item.content : undefined;
++		if (!Array.isArray(blocks)) return item;
++		const keep = index === items.length - 1 ? blocks.findLastIndex((block) => block.type === "input_image") : -1;
++		const trimmed = blocks.map((block, i) => {
++			if (excess <= 0 || i === keep || block.type !== "input_image" || !block.image_url?.startsWith("data:")) {
++				return block;
++			}
++			excess -= Buffer.byteLength(JSON.stringify(block)) - markerBytes;
++			return marker;
++		});
++		return tool ? { ...item, output: trimmed } : { ...item, content: trimmed };
++	});
++	if (excess > 0) {
++		throw new CodexProtocolError("Request exceeds 8 MiB. Run /compact or send a smaller image.");
++	}
++	return JSON.stringify({ ...frame, input });
++}
++
+ async function* startWebSocketOutputOnFirstEvent(
+ 	events: AsyncIterable<ResponseStreamEvent>,
+ 	onStart: () => void,
+@@ -1567,6 +1604,6 @@
+ 	}
+ 	try {
+-		socket.send(JSON.stringify({ type: "response.create", ...requestBody }));
++		socket.send(serializeWebSocketRequest(requestBody, model));
+ 		await processResponsesStream(
+ 			startWebSocketOutputOnFirstEvent(
+ 				mapCodexEvents(
 diff --git a/packages/ai/src/api/openai-responses.ts b/packages/ai/src/api/openai-responses.ts
 --- a/packages/ai/src/api/openai-responses.ts
 +++ b/packages/ai/src/api/openai-responses.ts
