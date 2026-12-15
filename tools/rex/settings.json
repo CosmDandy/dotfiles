@@ -17,7 +17,7 @@
   "Workspace.shellIconTheme": "default",
   "Workspace.showsActivePaneBorder": true,
   "Workspace.showsPaneHeaders": false,
-  "Workspace.showsWindowOnLaunch": false,
+  "Workspace.showsWindowOnLaunch": true,
   "Workspace.sidebarCollapsed": false,
   "Workspace.sidebarPosition": "left",
   "Workspace.sidebarWidth": 210.0,
