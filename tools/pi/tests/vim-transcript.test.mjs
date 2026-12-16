@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -567,6 +567,83 @@ test('opening a tool at the end of the fullscreen transcript reveals the start o
     tmux('send-keys', '-t', pane, 'Enter');
     const keyed = await waitFor(showsStart);
     assert.doesNotMatch(keyed, /output-row-80/);
+  } finally {
+    try { tmux('kill-server'); } catch {}
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('folding the empty status editor gives two rows back to the fullscreen transcript', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'pi-frame-fold-'));
+  const socket = `pi-frame-fold-${process.pid}`;
+  const tmux = (...args) => execFileSync('tmux', ['-f', '/dev/null', '-L', socket, ...args], { encoding: 'utf8' });
+  const agent = join(directory, '.pi', 'agent');
+  let pane;
+  const send = (...keys) => tmux('send-keys', '-t', pane, ...keys);
+  async function waitFor(condition) {
+    const deadline = Date.now() + 8000;
+    let frame;
+    do {
+      frame = tmux('capture-pane', '-p', '-t', pane);
+      if (condition(frame)) return frame;
+      await delay(40);
+    } while (Date.now() < deadline);
+    assert.fail(`Unexpected editor frame:\n${frame}`);
+  }
+  const row = (frame, text) => frame.split('\n').findIndex(line => line.includes(text)) + 1;
+  const click = (frame, text) => {
+    const y = row(frame, text);
+    assert.ok(y > 0, `Cannot click ${text}:\n${frame}`);
+    send('-l', `\x1b[<0;6;${y}M\x1b[<0;6;${y}m`);
+  };
+  const open = frame => frame.includes('╭─') && frame.includes('╰─') && frame.includes('Ready');
+  const folded = frame => !frame.includes('╭─') && !frame.includes('╰─') && frame.includes('Ready');
+  try {
+    mkdirSync(join(agent, 'bin'), { recursive: true });
+    symlinkSync(process.env.PI_TEST_STATUSLINE ?? join(homedir(), '.pi', 'agent', 'bin', 'solarized-statusline'),
+      join(agent, 'bin', 'solarized-statusline'));
+    writeFileSync(join(agent, 'keybindings.json'), readFileSync(new URL('../keybindings.json', import.meta.url)));
+    const extension = fileURLToPath(new URL('../extensions/solarized-status.ts', import.meta.url));
+    pane = tmux('new-session', '-d', '-P', '-F', '#{pane_id}', '-c', directory, '-x', '36', '-y', '26',
+      '-e', `HOME=${directory}`, '-e', `PI_CODING_AGENT_DIR=${agent}`, process.env.PI_TEST_BIN,
+      '--offline', '--no-extensions', '-e', extension, '--no-skills', '--no-mcp', '--tui-mode', 'fullscreen', '--session', createSession(directory)).trim();
+    const initial = await waitFor(frame => open(frame) && frame.includes('Second paragraph.') && frame.includes('%'));
+    click(initial, 'Second paragraph.');
+    const narrow = await waitFor(folded);
+    assert.equal(row(narrow, 'Second paragraph.'), row(initial, 'Second paragraph.') + 2);
+    assert.equal(row(narrow, 'Ready'), row(initial, 'Ready') + 2);
+    send('-l', '\x1b[<64;5;4M');
+    const scrolled = await waitFor(frame => folded(frame) && row(frame, 'Answer:') > row(narrow, 'Answer:'));
+    click(scrolled, 'Ready');
+    const restored = await waitFor(open);
+    assert.equal(row(restored, 'Answer:'), row(scrolled, 'Answer:'));
+    send('C-End');
+    await waitFor(frame => open(frame) && row(frame, 'Answer:') === row(initial, 'Answer:') && !frame.includes('Jump to latest'));
+    send('Escape');
+    await waitFor(frame => folded(frame) && frame.includes('NORMAL'));
+    send('v');
+    await waitFor(frame => folded(frame) && frame.includes('VISUAL'));
+    send('i');
+    await waitFor(frame => open(frame) && frame.includes('Second paragraph.'));
+    send('Escape');
+    click(await waitFor(frame => folded(frame) && frame.includes('NORMAL')), 'Ready');
+    await waitFor(frame => open(frame) && !frame.includes('NORMAL') && frame.includes('Second paragraph.'));
+    tmux('resize-window', '-t', pane, '-x', '115');
+    const wide = await waitFor(frame => open(frame) && frame.split('\n').some(line => line.includes('Ready') && line.length > 100));
+    click(wide, 'Second paragraph.');
+    await waitFor(folded);
+    send('-l', 'draft');
+    const draft = await waitFor(frame => open(frame) && frame.includes('│ draft'));
+    click(draft, 'Second paragraph.');
+    send('Escape');
+    await waitFor(frame => open(frame) && frame.includes('NORMAL') && frame.includes('│ draft'));
+    send('i');
+    send('C-u');
+    send('-l', '/reload');
+    send('Enter');
+    const reloaded = await waitFor(frame => open(frame) && /[Rr]eloaded/.test(frame));
+    click(reloaded, 'Second paragraph.');
+    await waitFor(folded);
   } finally {
     try { tmux('kill-server'); } catch {}
     rmSync(directory, { recursive: true, force: true });

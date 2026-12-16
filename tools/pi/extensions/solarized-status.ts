@@ -1,5 +1,5 @@
 import { CustomEditor, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { Marked, mixColors, rgbColor, Text, truncateToWidth, visibleWidth, wrapTextWithAnsi, type TuiMouseEvent } from "@earendil-works/pi-tui";
+import { Marked, matchesKey, mixColors, rgbColor, Text, truncateToWidth, visibleWidth, wrapTextWithAnsi, type StackEntry, type TuiMouseEvent } from "@earendil-works/pi-tui";
 import { execFile, spawn } from "node:child_process";
 import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -416,12 +416,54 @@ export default function (pi: ExtensionAPI) {
         }
         queued = nextQueued;
       }, 100);
+      let disposeEditor: () => void;
       ctx.ui.setEditorComponent((editorTui, editorTheme, keybindings) => {
+        const viewport = editorTui as typeof editorTui & {
+          layoutRoot?: { children: [unknown, { entries: StackEntry[] }] };
+          getFocusedComponent(): { mode?: string; leave?(): void } | null;
+        };
+        const document = editorTui.children[0];
+        const mouse = document.handleMouse;
+        let tap: ReturnType<typeof setTimeout> | undefined;
+        let restoreHeight: (() => void) | undefined;
         class StatusEditor extends CustomEditor {
           private hiddenAbove = 0;
           private bottomBorder = "";
+          private folded?: "input" | "vim";
 
-          private renderStatus(columns: number, modeLabel: string, border: (text: string) => string): string {
+          fold() {
+            if (this.focused && !this.getText() && !this.isShowingAutocomplete()) this.folded = "input";
+          }
+
+          handleInput(data: string) {
+            clearTimeout(tap);
+            const escape = matchesKey(data, "escape") && !this.isShowingAutocomplete() && !this.getText();
+            const result = super.handleInput(data);
+            if (escape && !this.focused) this.folded = "vim";
+            else if (escape && !keybindings.matches(data, "app.interrupt")) this.fold();
+            return result;
+          }
+
+          private syncHeight() {
+            if (this.folded && (this.getText() || this.isShowingAutocomplete() || (this.folded === "vim" && this.focused))) {
+              this.folded = undefined;
+            }
+            if (!this.folded) {
+              restoreHeight?.();
+              restoreHeight = undefined;
+            } else if (!restoreHeight && viewport.layoutRoot) {
+              const dock = viewport.layoutRoot.children[1];
+              const slot = dock.entries.find(({ component }) =>
+                "children" in component && Array.isArray(component.children) && component.children.includes(this));
+              if (slot) {
+                const height = slot.minSize;
+                slot.minSize = 1;
+                restoreHeight = () => { slot.minSize = height; };
+              }
+            }
+          }
+
+          private renderStatus(columns: number, modes: string[], border: (text: string) => string): string {
             if (columns <= 2) return border("─".repeat(columns));
             const theme = ctx.ui.theme;
             const light = theme.appearance === "light";
@@ -432,15 +474,24 @@ export default function (pi: ExtensionAPI) {
             const badges = [error ? theme.style("error", { fg: "error", dim: !light }) : "", ctx.hasPendingMessages() ? theme.style("queued", { fg: "warning", dim: !light }) : "", this.hiddenAbove ? `↑ ${this.hiddenAbove} more` : ""].filter(Boolean);
             const statuses = data.getExtensionStatuses();
             const otherStatuses = [...statuses].filter(([key]) => key !== "work-mode").map(([, value]) => value);
-            const left = [modeLabel, ...badges, ...otherStatuses].filter(Boolean).join(theme.fg("dim", " · "));
-            const stateOnly = truncateToWidth(stateLabel, columns - 2, "");
-            const room = columns - 3 - (left ? visibleWidth(left) + 3 : 0);
-            const caption = generatingSince !== undefined && phase === "Thinking" && !activeTools.size && room >= 8
-              ? truncateToWidth(thinkingTitle, room, "…") : "";
+            const vim = !this.focused && editorTui.mode === "fullscreen" && viewport.getFocusedComponent()?.mode;
+            const gapMin = vim === "NORMAL" || vim === "VISUAL" ? visibleWidth(`─ ${vim} ─`) : 1;
+            const stateOnly = truncateToWidth(stateLabel, Math.max(0, columns - gapMin - 2), "");
+            const title = generatingSince !== undefined && phase === "Thinking" && !activeTools.size ? thinkingTitle : "";
+            const minTitle = Math.min(4, visibleWidth(title));
+            const reserve = title ? minTitle + 2 : stateOnly ? visibleWidth(stateOnly) + 2 : 0;
+            const separator = theme.fg("dim", " · ");
+            let left = [...modes, ...badges, ...otherStatuses].join(separator);
+            while (modes.length && visibleWidth(left) + 2 + gapMin + reserve > columns) {
+              modes.shift();
+              left = [...modes, ...badges, ...otherStatuses].join(separator);
+            }
+            const room = columns - gapMin - 2 - (left ? visibleWidth(left) + 2 : 0);
+            const caption = title && room >= minTitle ? truncateToWidth(title, room, "…") : "";
             const right = caption ? theme.fg(secondary, caption) : stateOnly;
             const suffix = right ? ` ${right} ` : "";
             const gap = columns - visibleWidth(suffix);
-            const label = truncateToWidth(left, Math.max(0, gap - 3), "");
+            const label = truncateToWidth(left, Math.max(0, gap - gapMin - 2), "");
             const prefix = visibleWidth(label) ? ` ${label} ` : "";
             return prefix + border("─".repeat(gap - visibleWidth(prefix))) + suffix;
           }
@@ -455,10 +506,12 @@ export default function (pi: ExtensionAPI) {
           }
 
           render(columns: number): string[] {
+            this.syncHeight();
             const margin = frameInset(columns);
             const inset = " ".repeat(margin);
             const innerWidth = columns - 2 * margin;
-            const lines = super.render(innerWidth);
+            const lines = this.folded ? [] : super.render(innerWidth);
+            if (this.folded) this.hiddenAbove = 0;
             const bottom = lines.indexOf(this.bottomBorder, 1);
             const theme = ctx.ui.theme;
             const labels = (data.getExtensionStatuses().get("work-mode") ?? "").split(" · ").filter(Boolean);
@@ -466,15 +519,16 @@ export default function (pi: ExtensionAPI) {
             const light = theme.appearance === "light";
             const blue = light ? rgbColor(43, 108, 150) : rgbColor(111, 172, 207);
             const modeColor = mode === "EXPLORE" ? blue : mode === "FOREMAN" ? theme.colors.accent : undefined;
-            const modeLabel = labels.map(label => label === mode && modeColor
+            const modes = labels.map(label => label === mode && modeColor
               ? theme.style(label, { fg: modeColor })
-              : theme.fg(/^A\d+$/.test(label) ? "accent" : "thinkingText", label)).join(theme.fg("dim", " · "));
+              : theme.fg(/^A\d+$/.test(label) ? "accent" : "thinkingText", label));
             const edge = light ? lightEdge : darkEdge;
             const intensity = motion ? (1 - Math.cos(2 * Math.PI * (performance.now() - breathStart) / breathPeriod)) / 2 : 0.45;
             const borderColor = working() ? mixColors(edge.resting, edge.live, intensity, "srgb")
               : modeColor ? mixColors(theme.colors.borderMuted, modeColor, 0.5, "srgb") : undefined;
             const border = (text: string) => borderColor ? theme.style(text, { fg: borderColor }) : theme.fg("borderMuted", text);
-            const status = this.renderStatus(innerWidth, modeLabel, border);
+            const status = this.renderStatus(innerWidth, modes, border);
+            if (this.folded) return [margin ? ` ${border("──")}${status}${border("──")} ` : status];
             return lines.map((line, i) => {
               if (i === 0) return margin ? ` ${border("╭─")}${status}${border("─╮")} ` : status;
               if (i === bottom) return margin ? ` ${border(`╰─${line}─╯`)} ` : border(line);
@@ -484,11 +538,35 @@ export default function (pi: ExtensionAPI) {
           }
 
           handleMouse(event: TuiMouseEvent) {
+            if (event.type === "click" && event.button === "left") {
+              clearTimeout(tap);
+              if (this.folded) {
+                if (this.folded === "vim") viewport.getFocusedComponent()?.leave?.();
+                this.folded = undefined;
+                return { handled: true, focus: true };
+              }
+              if (event.y === 0) this.fold();
+            }
             const margin = frameInset(event.width);
             return super.handleMouse({ ...event, x: event.x - margin, width: event.width - 2 * margin });
           }
         }
-        return new StatusEditor(editorTui, editorTheme, keybindings);
+        const editor = new StatusEditor(editorTui, editorTheme, keybindings);
+        const onMouse = (event: TuiMouseEvent) => {
+          const result = mouse?.call(document, event);
+          if (event.type === "press" || event.type === "drag" || event.type === "wheel") clearTimeout(tap);
+          if (!result && event.type === "click" && event.button === "left" && event.clickCount === 1 && editor.focused && !editor.getText()) {
+            tap = setTimeout(() => { editor.fold(); requestRender(); }, 500);
+          }
+          return result;
+        };
+        document.handleMouse = onMouse;
+        disposeEditor = () => {
+          clearTimeout(tap);
+          if (document.handleMouse === onMouse) document.handleMouse = mouse;
+          restoreHeight?.();
+        };
+        return editor;
       });
       update();
       let layout: { line: string; name: string; columns: number; lightColor?: string; rows: string[] } | undefined;
@@ -547,6 +625,7 @@ export default function (pi: ExtensionAPI) {
         },
         dispose() {
           disposed = true;
+          disposeEditor();
           unsubscribeFleet();
           clearInterval(clock);
           child?.kill();

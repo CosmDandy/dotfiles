@@ -78,10 +78,11 @@ const markdownScreen = stripVTControlCharacters(new Markdown(transform(false), 0
 assert.match(markdownScreen, /^A heading *$/m);
 assert.match(markdownScreen, /### a literal comment/);
 let footer, editor, sessionName, hiddenThinkingLabel, queued = false, workingVisible = true;
-const tui = { requestRender() {}, terminal: { rows: 42, columns: 151 } };
+const document = new Container();
+const tui = { requestRender() {}, children: [document], terminal: { rows: 42, columns: 151 } };
 const statuses = new Map();
 const widgets = new Map();
-const keybindings = new KeybindingsManager();
+const keybindings = KeybindingsManager.create(fileURLToPath(new URL("../", import.meta.url)));
 const ctx = {
   mode: "tui", model: { provider: "openai", id: "gpt-6.1-sol", name: "GPT-6.1 SOL", contextWindow: 272000 },
   sessionManager: { getSessionId: () => "frame-test", getSessionName: () => sessionName, getBranch: () => [] },
@@ -448,9 +449,44 @@ try {
   editor.handleInput("\x1b[13;2u");
   assert.equal(editor.getText(), "hello\n\n", "CSI-u Shift+Enter must insert a newline");
   editor.setText("");
+  editor.focused = true;
+  const tapBorder = () => editor.handleMouse({ type: "click", button: "left", x: 8, y: 0, width: 36, height: 1 });
+  editor.handleInput("\x1b");
   queued = true;
-  assert.match(top(), /queued/);
+  for (const width of [1, 3, 10, 12, 24, 32, 36, 115]) {
+    const rows = editor.render(width);
+    assert.equal(rows.length, 1);
+    assert.equal(visibleWidth(rows[0]), width);
+    assert.doesNotMatch(rows[0], /[╭╮╰╯│]|\x1b_pi:cursor/);
+  }
+  assert.match(top(36), /^ ─+ queued ─+ · Ready ─+ $/);
   queued = false;
+  editor.handleInput("я");
+  assert.equal(editor.getText(), "я");
+  assert.equal(editor.render(36).length, 3);
+  editor.handleInput("\x1b");
+  tapBorder();
+  assert.equal(editor.render(36).length, 3);
+  for (const draft of [" ", "\n", "restored draft"]) {
+    editor.setText("");
+    tapBorder();
+    assert.equal(editor.render(36).length, 1);
+    editor.setText(draft);
+    assert.ok(editor.render(36).length >= 3);
+    tapBorder();
+    assert.equal(editor.getText(), draft);
+    assert.ok(editor.render(36).length >= 3);
+  }
+  editor.setText("");
+  editor.handleInput("\x1b");
+  editor.handleInput("\x1b[200~pasted draft\x1b[201~");
+  assert.equal(editor.getText(), "pasted draft");
+  assert.equal(editor.render(36).length, 3);
+  editor.setText("");
+  editor.handleInput("\x1b");
+  assert.equal(editor.render(36).length, 1);
+  assert.equal(tapBorder().focus, true);
+  assert.equal(editor.render(36).length, 3);
 
   await start();
   assert.match(top(), activeEdge);
@@ -464,6 +500,23 @@ try {
   assert.doesNotMatch(top(), /Checking/);
   await summary("reasoning_summary_text.delta", "the \x1b[31meditor**\n\nbody");
   assert.match(top(), /─ Checking the editor ─╮ $/);
+  tapBorder();
+  assert.match(top(36), /^ ─+ Checking the editor ── $/);
+  tui.mode = "fullscreen";
+  tui.getFocusedComponent = () => ({ mode: "NORMAL" });
+  editor.focused = false;
+  statuses.set("work-mode", "AUTONOMOUS · A10");
+  queued = true;
+  assert.match(top(36), / A10 · queued ─{10,} Che… /);
+  queued = false;
+  statuses.delete("work-mode");
+  editor.setText("draft");
+  assert.match(top(36), /─{10,} Checking.*… /);
+  assert.equal(editor.render(36).length, 3);
+  editor.setText("");
+  editor.focused = true;
+  delete tui.getFocusedComponent;
+  delete tui.mode;
   assert.doesNotMatch(top(), /body|\*\*/);
   assert.equal(visibleWidth(top(24)), 24);
   assert.match(top(24), /─ Checking.*… ─╮ $/);
@@ -871,6 +924,7 @@ try {
   assert.match(top(), /↑ \d+ more/);
   await extension.commands.get("statusline").handler("", ctx);
   assert.equal(editor, undefined);
+  assert.equal(document.handleMouse, Container.prototype.handleMouse);
   assert.equal(footer, undefined);
   assert.equal(workingVisible, true);
   const stockSummary = "  2 active agents · ↓/← to inspect";
