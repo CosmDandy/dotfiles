@@ -51,6 +51,7 @@ function compactWarning(usage: ReturnType<ExtensionContext["getContextUsage"]>, 
   if (!enabled || usage?.tokens == null || usage.contextWindow <= 0) return;
   const threshold = Math.ceil(usage.contextWindow * 65 / 100);
   const left = Math.max(0, threshold - usage.tokens);
+  if (left > threshold / 5) return;
   const samples: number[] = [];
   let end = 0;
   for (let i = branch.length - 1; i >= 0 && samples.length < 6; i--) {
@@ -69,16 +70,11 @@ function compactWarning(usage: ReturnType<ExtensionContext["getContextUsage"]>, 
     }
   }
   const growth = samples.slice(1).map((value, i) => Math.max(0, value - samples[i]));
-  const sorted = growth.toSorted((a, b) => a - b);
-  const middle = Math.floor(sorted.length / 2);
-  const rate = sorted.length ? (sorted[middle] + sorted[Math.floor((sorted.length - 1) / 2)]) / 2 : 0;
-  if (left > threshold / 5 && left > 3 * rate) return;
-  const turns = rate ? Math.floor(left / rate) : 0;
+  const last = growth.at(-1);
   const peak = Math.max(1, ...growth);
   const bars = growth.map(value => value ? sparkLevels[Math.max(0, Math.round(sparkLevels.length * value / peak) - 1)] : "·").join("");
   const amount = (n: number) => n < 1000 ? String(Math.round(n)) : Number((n / 1000).toFixed(1)) + "k";
-  return { left: amount(left), risk: left <= rate, bars, pace: rate ? "+" + amount(rate) : "",
-    estimate: rate ? (turns === 0 ? "<1 turn" : "≈" + turns + (turns === 1 ? " turn" : " turns")) : "to compact" };
+  return { left: amount(left), risk: left <= threshold / 20, bars, delta: last === undefined ? "" : "+" + amount(last) };
 }
 
 function footerModelName(model: ExtensionContext["model"]): string {
@@ -575,14 +571,14 @@ export default function (pi: ExtensionAPI) {
               const fg = warning.risk ? palette.risk : palette.warn;
               const separator = theme.style(" · ", { fg: edge.resting });
               const reserve = theme.style(warning.left, { fg });
-              const estimate = theme.style(warning.estimate, { fg });
+              const labeled = theme.style(warning.left + " to compact", { fg });
               const bars = theme.style(warning.bars, { fg: mixColors(palette.paper, fg, 0.72, "srgb") });
-              const pace = theme.style(warning.pace, { fg: palette.pace });
-              const full = reserve + separator + estimate + (warning.pace ? separator + bars + " " + pace : "");
-              const short = reserve + " " + estimate + (warning.pace ? " " + pace : "");
+              const delta = theme.style(warning.delta, { fg: palette.pace });
+              const full = warning.delta ? labeled + separator + bars + " " + delta : labeled;
+              const short = warning.delta ? labeled + " " + delta : labeled;
               const scroll = !this.folded && this.hiddenBelow ? border(` ↓ ${this.hiddenBelow} more`) : "";
               const available = innerWidth - visibleWidth(scroll);
-              const label = [full, short, reserve + " " + estimate, reserve].find(label => visibleWidth(label) <= available);
+              const label = [full, short, labeled, reserve].find(label => visibleWidth(label) <= available);
               if (label) notice = label + scroll;
             }
             if (this.folded) {

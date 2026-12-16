@@ -344,44 +344,55 @@ try {
     assert.match(bottom(), pattern);
     for (const width of [10, 16, 24, 32, 36, 115]) assert.equal(visibleWidth(editor.render(width).at(-1)), width);
   };
-  await checkNotice(152800, /24k · ≈3 turns · 𜺣▖🬏🬓▖ \+8k/);
+  await checkNotice(152800, /24k to compact · 𜺣▖🬏🬓▖ \+8k/);
   for (const [appearance, paper, warn, risk] of [
     ["dark", rgbColor(0, 43, 54), rgbColor(229, 179, 76), rgbColor(255, 133, 119)],
     ["light", rgbColor(253, 246, 227), rgbColor(148, 101, 9), rgbColor(182, 47, 34)],
   ]) {
     themes.setThemeInstance(themes.loadThemeFromPath(join(themesPath, `solarized-${appearance}.json`)));
     for (const [tokens, label, fg] of [[152800, "24k", warn], [168800, "8k", risk]]) {
-      await checkNotice(tokens, new RegExp(`╰ ${label} ·`));
+      await checkNotice(tokens, new RegExp(`╰ ${label} to compact ·`));
       const row = editor.render(36).at(-1);
-      assert.ok(row.includes(themes.theme.style(label, { fg })));
+      assert.ok(row.includes(themes.theme.style(label + " to compact", { fg })));
       assert.ok(row.includes(themes.theme.style("𜺣▖🬏🬓▖", { fg: mixColors(paper, fg, 0.72, "srgb") })));
     }
   }
   themes.initTheme("dark", false);
-  await checkNotice(152800, /24k · ≈3 turns/);
+  await checkNotice(152800, /24k to compact/);
   editor.focused = true;
   editor.handleMouse({ type: "click", button: "left", x: 4, y: 0, width: 36, height: 3 });
   assert.equal(editor.render(36).length, 2);
-  assert.match(plain(editor.render(36)[1]), /24k · ≈3 turns/);
+  assert.match(plain(editor.render(36)[1]), /24k to compact/);
   editor.handleInput("a");
   assert.equal(editor.render(36).length, 3);
   editor.setText("");
-  await checkNotice(168800, /8k · ≈1 turn ·/);
-  await checkNotice(171800, /5k · <1 turn/);
+  await checkNotice(168800, /8k to compact ·/);
+  await checkNotice(171800, /5k to compact/);
   editor.setText(Array.from({ length: 40 }, (_, i) => String(i)).join("\n"));
   for (let i = 0; i < 30; i++) editor.handleInput("\x1b[A");
   assert.match(plain(editor.render(36).at(-1)), /5k .*↓ \d+ more/);
   editor.setText("");
-  await checkNotice(176800, / 0 · <1 turn/);
+  await checkNotice(176800, / 0 to compact/);
   await checkNotice(152800, /^ ╰─+╯ $/, 500000);
-  await checkNotice(301000, /24k · ≈3 turns/, 500000);
+  await checkNotice(301000, /24k to compact/, 500000);
   autoCompact = false;
   await checkNotice(301000, /^ ╰─+╯ $/, 500000);
   autoCompact = true;
   history.push(...history.slice(-3));
-  await checkNotice(152800, /24k · ≈3 turns · ▖🬏🬓▖· \+8k/);
+  await checkNotice(152800, /24k to compact · ▖🬏🬓▖· \+0/);
+  history.push({ type: "message", message: { role: "user" } },
+    { type: "message", message: assistant({ usage: { totalTokens: 176800 } }) });
+  await checkNotice(176800, /18.2k to compact · .* \+24k/, 300000);
+  history.push({ type: "message", message: { role: "user" } },
+    { type: "message", message: assistant({ usage: { totalTokens: 177150 } }) });
+  await checkNotice(177150, /17.9k to compact · .* \+350/, 300000);
+  assert.doesNotMatch(plain(editor.render(36).at(-1)), /turn|≈/);
+  history.push({ type: "message", message: { role: "user" } },
+    { type: "message", message: assistant({ usage: { totalTokens: 208000 } }) });
+  await checkNotice(208000, /52k to compact/, 400000);
+  await checkNotice(208000, /^ ╰─+╯ $/, 400001);
   history.push({ type: "compaction" });
-  await checkNotice(152800, /24k · to compact/);
+  await checkNotice(152800, /24k to compact/);
   await checkNotice(null, /^ ╰─+╯ $/);
   ctx.getContextUsage = originalUsage;
   ctx.sessionManager.getBranch = emptyBranch;
