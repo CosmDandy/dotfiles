@@ -57,10 +57,8 @@ const (
 	trendMinSec = 300  // smaller shifts are noise
 	weekSeconds = 7 * 24 * 3600
 	weekWarnSec = 16 * 3600 // One day minus eight hours of sleep.
-	// NOTE: Delay the weekly exhaustion forecast until early bursts have less influence.
-	weekMinElapsed = 43200
-	limitWindow    = 900 // rate averaging window, sec
-	idleWindow     = 300 // silence longer than this means spending stopped
+	limitWindow = 900       // rate averaging window, sec
+	idleWindow  = 300       // silence longer than this means spending stopped
 	// Reject five-hour resets more than one window plus a tolerance ahead.
 	fiveHourMaxAhead = 5*3600 + 600
 	// Provider reset timestamps can drift by a few seconds inside the same window.
@@ -282,13 +280,6 @@ func usageColor(pct, yellowAt, redAt int64) string {
 	default:
 		return green
 	}
-}
-
-func fmtHoursRemaining(seconds int64) string {
-	if seconds < 3600 {
-		return "<1ч"
-	}
-	return fmt.Sprintf("%dч", seconds/3600)
 }
 
 type fiveHourResult struct {
@@ -559,7 +550,7 @@ func computeLimits(g glyphSet, now int64, wantETA bool, fields statuslineFields,
 	weekSeg := ""
 	if fields.weekPct != nil {
 		used := *fields.weekPct
-		color, forecast := dim, ""
+		color, deficit := dim, ""
 		if fields.weekReset != nil {
 			untilReset := *fields.weekReset - now
 			elapsed := weekSeconds - untilReset
@@ -571,18 +562,11 @@ func computeLimits(g glyphSet, now int64, wantETA bool, fields statuslineFields,
 					if over > weekWarnSec {
 						color = danger
 					}
-					forecast = " " + fmtDev(-int64(over))
-					if elapsed >= weekMinElapsed && used < 100 {
-						untilEmpty := float64(elapsed) * (100 - used) / used
-						// Show the countdown only as the projected early exhaustion approaches.
-						if 2*untilEmpty <= float64(untilReset) {
-							forecast += " " + g.arrow + " " + fmtHoursRemaining(int64(untilEmpty))
-						}
-					}
+					deficit = " " + fmtDev(-int64(over))
 				}
 			}
 		}
-		weekSeg = color + g.week + " " + strconv.FormatInt(int64(used), 10) + "%" + forecast + reset
+		weekSeg = color + g.week + " " + strconv.FormatInt(int64(used), 10) + "%" + deficit + reset
 	}
 
 	segs := fiveSeg

@@ -121,7 +121,7 @@ func TestFiveHourContrastDoesNotReplaceForecastColor(t *testing.T) {
 	}
 }
 
-func TestWeeklyBudgetAndCountdown(t *testing.T) {
+func TestWeeklyBudget(t *testing.T) {
 	const now = 1000000
 	for _, tc := range []struct {
 		name       string
@@ -134,12 +134,10 @@ func TestWeeklyBudgetAndCountdown(t *testing.T) {
 		{"exactly 16h over", 50, 68 * 3600, warn, " -16ч00м"},
 		{"fractional percent crosses threshold", 50.1, 68 * 3600, danger, " -16ч10м"},
 		{"fractional overspend", 1.13, 6800, warn, " 0м"},
-		{"forecast held back", 75, 101 * 3600, danger, " -25ч00м"},
-		{"fractional second still before countdown", 70, 325662, danger, " -27ч08м"},
-		{"first visible forecast", 75, 100*3600 + 48*60, danger, " -25ч12м -> 33ч"},
-		{"imminent exhaustion", 99, 120 * 3600, danger, " -46ч19м -> 1ч"},
-		{"less than an hour", 99.9, 120 * 3600, danger, " -47ч49м -> <1ч"},
-		{"too early to forecast", 75, 3600, danger, " -125ч00м"},
+		{"deficit without countdown", 32, 31*3600 + 41*60, danger, " -22ч04м"},
+		{"large deficit", 75, 100*3600 + 48*60, danger, " -25ч12м"},
+		{"nearly exhausted", 99.9, 120 * 3600, danger, " -47ч49м"},
+		{"first hour", 75, 3600, danger, " -125ч00м"},
 		{"already exhausted", 100, 120 * 3600, danger, " -48ч00м"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
