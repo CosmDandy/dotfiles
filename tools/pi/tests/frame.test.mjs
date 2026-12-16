@@ -121,6 +121,7 @@ const assistant = (overrides = {}) => ({
 const sessionFile = join(agentDir, "cache", "statusline", "sessions", `${process.pid}.json`);
 const ownSession = () => JSON.parse(readFileSync(sessionFile, "utf8"));
 const wave = /^ ╭─+ [⠂⠒⠲⠴⠤⠠] ─╮ $/;
+const running = /^ ╭─+ [⠁⠂⠄⡀⢀⠠⠐⠈] ─╮ $/;
 async function start() {
   now = 10_000;
   await emit("agent_start");
@@ -505,13 +506,10 @@ try {
   await emit("tool_execution_start", { toolCallId: "a", toolName: "bash" });
   now = 11_400;
   await emit("tool_execution_start", { toolCallId: "b", toolName: "read", args: { path: "/private/AGENTS.md" } });
-  assert.match(top(), /^ ╭─ bash, read ─+ [⠁⠂⠄⡀⢀⠠⠐⠈] ─╮ $/);
-  assert.doesNotMatch(top(), /private|Comparing results/);
+  assert.match(top(), running);
   now = 11_600;
   await emit("tool_execution_end", { toolCallId: "a", isError: true });
-  assert.match(top(), /^ ╭─ read ─+ [⠁⠂⠄⡀⢀⠠⠐⠈] ─╮ $/);
-  assert.doesNotMatch(top(), /error/);
-  assert.doesNotMatch(top(), /bash/);
+  assert.match(top(), running);
   now = 11_800;
   await emit("tool_execution_end", { toolCallId: "b", isError: false });
   assert.match(top(), wave);
@@ -653,15 +651,16 @@ try {
     await emit("tool_execution_start", { toolCallId: "three", toolName: "read", args: { path: "/private/other" } });
     const rotations = "⠁⠂⠄⡀⢀⠠⠐⠈";
     for (let i = 0; i < rotations.length; i++, now += 150) {
-      assert.equal(top().replace(/^ ╭─ | ─╮ $/g, "").replace(/ ─+ /, " "), `bash, read ${rotations[Math.floor(now / 150) % rotations.length]}`);
+      assert.equal(top().replace(/^ ╭─+ | ─╮ $/g, ""), rotations[Math.floor(now / 150) % rotations.length]);
     }
-    assert.ok(editor.render(151)[0].includes(themes.theme.fg(light ? "thinkingText" : "dim", "bash, read")));
+    statuses.set("work-mode", "A10");
     assert.equal(visibleWidth(top(32)), 32);
-    assert.match(top(32), / [⠁⠂⠄⡀⢀⠠⠐⠈] ─╮ $/);
+    assert.match(top(32), /^ ╭─ A10 ─+ [⠁⠂⠄⡀⢀⠠⠐⠈] ─╮ $/);
+    statuses.delete("work-mode");
     await emit("tool_execution_end", { toolCallId: "three" });
-    assert.match(top(), /^ ╭─ bash, read /);
+    assert.match(top(), running);
     await emit("tool_execution_end", { toolCallId: "one" });
-    assert.match(top(), /^ ╭─ read /);
+    assert.match(top(), running);
     await emit("tool_execution_end", { toolCallId: "two" });
     await emit("agent_settled", { aborted: false });
     assert.match(top(), /^ ╭─+ · Ready ─╮ $/);

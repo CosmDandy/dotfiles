@@ -272,7 +272,7 @@ export default function (pi: ExtensionAPI) {
   } | undefined;
   let error = false;
   let interrupted = false;
-  const activeTools = new Map<string, string>();
+  const activeTools = new Set<string>();
   const stars = ["·", "✢", "*", "✶", "✻", "✽"];
   const thinkingFrames = [...stars, ...stars.toReversed()];
   let turnTiming: TurnTiming | undefined;
@@ -437,11 +437,10 @@ export default function (pi: ExtensionAPI) {
               fg: light && state !== "Ready" && state !== "Thinking" ? mixColors(phaseColor, lightBackground, 0.23, "srgb") : phaseColor,
               dim: !light,
             });
-            const tools = activeTools.size ? theme.fg(secondary, [...new Set(activeTools.values())].join(", ")) : "";
             const badges = [error ? theme.style("error", { fg: "error", dim: !light }) : "", ctx.hasPendingMessages() ? theme.style("queued", { fg: "warning", dim: !light }) : "", this.hiddenAbove ? `↑ ${this.hiddenAbove} more` : ""].filter(Boolean);
             const statuses = data.getExtensionStatuses();
             const otherStatuses = [...statuses].filter(([key]) => key !== "work-mode").map(([, value]) => value);
-            const left = [[modeLabel, tools].filter(Boolean).join(" "), ...badges, ...otherStatuses].filter(Boolean).join(theme.fg("dim", " · "));
+            const left = [modeLabel, ...badges, ...otherStatuses].filter(Boolean).join(theme.fg("dim", " · "));
             const stateOnly = truncateToWidth(stateLabel, columns - 2, "");
             const room = columns - visibleWidth(stateOnly) - 3 - (left ? visibleWidth(left) + 3 : 0);
             const caption = state === "Thinking" && room >= 8 ? truncateToWidth(thinkingTitle, room, "…") : "";
@@ -686,7 +685,7 @@ export default function (pi: ExtensionAPI) {
     if (turnTiming && !event.parentToolCallId) {
       toolStarts.set(event.toolCallId, { from: performance.now(), phase: event.toolName === "bash" ? "bash" : "tools" });
     }
-    activeTools.set(event.toolCallId, captionText(event.toolName));
+    activeTools.add(event.toolCallId);
     redraw?.();
   });
   pi.on("tool_execution_end", event => {
