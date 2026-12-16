@@ -189,7 +189,7 @@ export default async function (pi: ExtensionAPI) {
     if (ctx.mode !== "tui") return;
     if (mode === "explore") ctx.ui.setStatus("work-mode", "EXPLORE");
     else if (mode === "foreman") ctx.ui.setStatus("work-mode", `FOREMAN${profile.name === "Autonomous" ? " · AUTONOMOUS" : ""}`);
-    else ctx.ui.setStatus("work-mode", [profile.name === "Autonomous" ? "AUTONOMOUS" : "", agentLimit ? `AGENTS ${agentLimit}` : ""].filter(Boolean).join(" · ") || undefined);
+    else ctx.ui.setStatus("work-mode", [profile.name === "Autonomous" ? "AUTONOMOUS" : "", agentLimit ? `A${agentLimit}` : ""].filter(Boolean).join(" · ") || undefined);
   }
 
   async function cycleAgents(ctx: ExtensionContext) {
@@ -285,9 +285,10 @@ export default async function (pi: ExtensionAPI) {
     else await switchMode(mode === "execute" ? "explore" : "execute", ctx);
   }
 
-  const workMode = { description: "Switch between Explore and Execute", handler: toggleWorkMode };
-  pi.registerShortcut("shift+tab", workMode);
-  pi.registerCommand("work-mode", { description: workMode.description, handler: (_args, ctx) => toggleWorkMode(ctx) });
+  pi.registerCommand("work-mode", {
+    description: "Switch between Explore and Execute",
+    handler: (_args, ctx) => toggleWorkMode(ctx),
+  });
   pi.registerCommand("foreman", {
     description: "Toggle read-only Foreman mode with background implementation workers",
     handler: async (_args, ctx) => switchMode(mode === "foreman" ? "execute" : "foreman", ctx),
