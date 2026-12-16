@@ -148,7 +148,7 @@ new file mode 100644
 index 0000000..58124d7
 --- /dev/null
 +++ b/packages/coding-agent/src/modes/interactive/which-key.ts
-@@ -0,0 +1,130 @@
+@@ -0,0 +1,127 @@
 +import {
 +	type Component,
 +	isKeyRelease,
@@ -183,10 +183,7 @@ index 0000000..58124d7
 +	},
 +	{
 +		key: "w", label: "Work", actions: [
-+			{ key: "e", label: "Toggle Explore / Execute", command: "work-mode" },
-+			{ key: "p", label: "Select Execute profile", command: "execute", leaveTranscript: true },
-+			{ key: "a", label: "Toggle Agents", command: "toggle-agents" },
-+			{ key: "f", label: "Toggle Foreman", command: "foreman" },
++			{ key: "a", label: "Cycle agent limit", command: "toggle-agents" },
 +		],
 +	},
 +	{

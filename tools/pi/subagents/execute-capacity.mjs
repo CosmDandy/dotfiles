@@ -24,7 +24,7 @@ export async function acquireExecuteCapacity({ sessionId, poolId, signal, queued
   for (;;) {
     signal?.throwIfAborted();
     const limit = getExecuteLimit(sessionId);
-    if (!limit) throw new Error("Enable Agents in Execute before launching a subagent.");
+    if (!limit) throw new Error("Enable Agents with Option+G before launching a subagent.");
     const running = foreground.get(poolId) ?? 0;
     if (running < limit) {
       if (startAsync) {

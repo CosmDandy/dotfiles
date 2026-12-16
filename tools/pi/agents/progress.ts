@@ -1,17 +1,15 @@
 import { createHash, randomUUID } from "node:crypto";
-import { closeSync, mkdirSync, openSync, readSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, readdirSync, readSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { getAgentDir, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type, type Static, type TProperties } from "typebox";
 import { Value } from "typebox/value";
 
-export const workerName = "foreman-worker";
-export const progressTool = "report_progress";
-export const progressBindingEvent = "pi-subagents:foreman-child:v1";
-export const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+const binding = "pi.progress/1";
+const entryType = "agent-progress";
+const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const noProgress = "no progress reported";
-const decisionConstraint = "Decision recorded for parent status. No decision wake was sent: Foreman does not expose the native supervisor reply tool.";
 const maxBytes = 16_384;
 const text = (maxLength: number) => Type.String({ minLength: 1, maxLength });
 const object = <T extends TProperties>(properties: T) =>
@@ -34,9 +32,9 @@ const snapshot = object({ version: Type.Literal(1), plan, updatedAt: time, start
 type Progress = Static<typeof snapshot>;
 type Plan = Static<typeof plan>;
 
-function statePath(sessionId: string, key: string, kind: "workers" | "attempts") {
-  if (!uuid.test(key)) throw new Error("Invalid Foreman identity.");
-  return join(getAgentDir(), "foreman-progress", createHash("sha256").update(sessionId).digest("hex"), kind, `${key}.json`);
+function directory(group: string) {
+  if (!uuid.test(group)) throw new Error("Invalid progress group.");
+  return join(getAgentDir(), "agent-progress", group);
 }
 
 function readJson(path: string): unknown {
@@ -49,7 +47,7 @@ function readJson(path: string): unknown {
   try {
     const buffer = Buffer.alloc(maxBytes + 1);
     const bytes = readSync(fd, buffer);
-    if (bytes > maxBytes) throw new Error("Foreman state exceeds its size limit.");
+    if (bytes > maxBytes) throw new Error("Progress state exceeds its size limit.");
     return JSON.parse(buffer.toString("utf8", 0, bytes));
   } finally { closeSync(fd); }
 }
@@ -63,20 +61,10 @@ function writeJson(path: string, value: unknown) {
   } finally { rmSync(temporary, { force: true }); }
 }
 
-export function bindProgressAttempt(sessionId: string, runId: string, workerId: string) {
-  writeJson(statePath(sessionId, runId, "attempts"), workerId);
-}
-
-export function forgetProgressAttempt(sessionId: string, runId: string) {
-  // A stale receipt cannot bind a new run. Cleanup must not affect native controls.
-  try { rmSync(statePath(sessionId, runId, "attempts"), { force: true }); }
-  catch { /* best effort */ }
-}
-
-export function readProgress(sessionId: string, workerId: string): Progress | undefined {
-  const value = readJson(statePath(sessionId, workerId, "workers"));
+function readProgress(path: string): Progress | undefined {
+  const value = readJson(path);
   if (value === undefined) return;
-  if (!Value.Check(snapshot, value)) throw new Error("Invalid stored Foreman progress.");
+  if (!Value.Check(snapshot, value)) throw new Error("Invalid stored progress.");
   return { ...value, plan: normalize(value.plan) };
 }
 
@@ -103,7 +91,7 @@ function normalize(plan: Plan): Plan {
     ...(plan.decision ? { decision: { question: clean(plan.decision.question), alternative: clean(plan.decision.alternative) } } : {}) };
 }
 
-export function progressSummary(progress?: Progress) {
+function progressSummary(progress?: Progress) {
   if (!progress) return noProgress;
   const { items, blocker, decision } = progress.plan;
   const remaining = items.filter(i => i.state !== "done").length;
@@ -113,7 +101,7 @@ export function progressSummary(progress?: Progress) {
   return `${remaining} left · ${state}`;
 }
 
-export function progressDetail(progress?: Progress) {
+function progressDetail(progress?: Progress) {
   if (!progress) return noProgress;
   const { plan, starts, updatedAt } = progress;
   return [`Worker checklist (self-report; not acceptance) · updated ${updatedAt}`,
@@ -125,46 +113,70 @@ export function progressDetail(progress?: Progress) {
   ].join("\n");
 }
 
-export function registerForemanProgress(pi: ExtensionAPI) {
-  let childSessionId: string | undefined;
-  const off = pi.events.on(progressBindingEvent, payload => {
-    const { parentSessionId, runId, sessionId } = payload as { parentSessionId: string; runId: string; sessionId: string };
-    if (childSessionId || !parentSessionId || !uuid.test(runId)) return;
-    const binding = statePath(parentSessionId, runId, "attempts");
-    const workerId = readJson(binding);
-    if (typeof workerId !== "string" || !uuid.test(workerId)) return;
-    childSessionId = sessionId;
-    pi.registerTool({
-      name: progressTool,
-      label: "Report progress",
-      description: "Read your Foreman checklist with {}. Set the full current checklist with {plan}; omit blocker and decision to clear them. Reuse item IDs. Single-line text only; no logs.",
-      exposure: "model-only",
-      promptGuidelines: [
-        "Call report_progress({}) first, including on resume, to read the persisted plan. Then report only meaningful milestones or changes, not every command.",
-        "Use one checkable outcome for a simple fix, usually 3–6 for ordinary work. Refine pending outcomes as needed, keep at most one active with its concrete next check, and give brief observed evidence when marking an item done. Self-report is not acceptance. No percentage, ETA, heartbeat or pretend work.",
-        "In Foreman, use report_progress rather than contact_supervisor for blockers and decisions. Include the decision the parent must make and an alternative. If blocked, stop and return the blocker in your final result; clear the blocker and decision when work resumes. Routine progress does not message the parent.",
-      ],
-      parameters: params,
-      async execute(_id, args, signal, _onUpdate, ctx) {
-        if (ctx.sessionManager.getSessionId() !== childSessionId || readJson(binding) !== workerId)
-          throw new Error("Foreman progress is unavailable for this attempt.");
-        if (!Value.Check(params, args)) throw new Error("Invalid Foreman progress fields or size.");
-        signal?.throwIfAborted();
-        const previous = readProgress(parentSessionId, workerId);
-        if (!args.plan) return { content: [{ type: "text", text: progressDetail(previous) }], details: {} };
-        const next = normalize(args.plan);
-        if (JSON.stringify(previous?.plan) !== JSON.stringify(next)) {
-          const updatedAt = new Date().toISOString();
-          const starts = Object.fromEntries(next.items.flatMap(i => {
-            const startedAt = previous && Object.hasOwn(previous.starts, i.id) ? previous.starts[i.id] :
-              i.state === "active" ? updatedAt : undefined;
-            return startedAt ? [[i.id, startedAt]] : [];
-          }));
-          writeJson(statePath(parentSessionId, workerId, "workers"), { version: 1, plan: next, updatedAt, starts });
+export function bindProgress(pi: ExtensionAPI, input: Record<string, any>) {
+  const group = randomUUID();
+  const options = input.options ??= {};
+  options.extensionBindings = { ...options.extensionBindings, [binding]: group };
+  pi.appendEntry(entryType, { group, label: input.label ?? input.agent ?? "batch" });
+}
+
+export function registerProgressReader(pi: ExtensionAPI) {
+  pi.registerTool({
+    name: "agent_progress",
+    label: "Agent progress",
+    description: "Read reported checklists for this session. Omit group for summaries; pass a listed group ID for evidence, blockers and next checks. Use subagent status for actual lifecycle.",
+    parameters: object({ group: Type.Optional(Type.String()) }),
+    async execute(_id, { group }, _signal, _update, ctx) {
+      const lines: string[] = [];
+      for (const entry of ctx.sessionManager.getBranch()) {
+        if (entry.type !== "custom" || entry.customType !== entryType) continue;
+        const task = entry.data as { group: string; label: string };
+        if (group && group !== task.group) continue;
+        const dir = directory(task.group);
+        let files: string[];
+        try { files = readdirSync(dir); }
+        catch (error) {
+          if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+          throw error;
         }
-        return { content: [{ type: "text", text: next.decision ? decisionConstraint : `Saved: ${progressSummary(readProgress(parentSessionId, workerId))}` }], details: {} };
-      },
-    });
+        for (const file of files.filter(name => name.endsWith(".json"))) {
+          const progress = readProgress(join(dir, file));
+          lines.push(`${task.label} [${task.group}] · ${group ? progressDetail(progress) : progressSummary(progress)}`);
+        }
+      }
+      return { content: [{ type: "text", text: lines.join("\n") || noProgress }], details: {} };
+    },
   });
-  pi.on("session_shutdown", () => { childSessionId = undefined; off(); });
+}
+
+export default function (pi: ExtensionAPI) {
+  const group = JSON.parse(process.env.PI_SUBAGENT_EXTENSION_BINDINGS || "{}")[binding];
+  pi.registerTool({
+    name: "report_progress",
+    label: "Report progress",
+    description: "Read your checklist with {}. Set the current checklist with {plan}. Keep item IDs stable. Single-line text only.",
+    promptGuidelines: [
+      "On multi-step work, read report_progress({}) on resume. Report milestones, not every command. Include a nextCheck on the active item and observed evidence for done items.",
+      "For a blocking decision, record the blocker and alternative and use contact_supervisor to request a reply.",
+    ],
+    parameters: params,
+    async execute(_id, args, signal, _onUpdate, ctx) {
+      signal?.throwIfAborted();
+      const session = ctx.sessionManager.getSessionId();
+      const key = createHash("sha256").update(session).digest("hex");
+      const path = join(directory(group ?? session), key + ".json");
+      const previous = readProgress(path);
+      if (!args.plan) return { content: [{ type: "text", text: progressDetail(previous) }], details: {} };
+      const next = normalize(args.plan);
+      if (JSON.stringify(previous?.plan) !== JSON.stringify(next)) {
+        const updatedAt = new Date().toISOString();
+        const starts = Object.fromEntries(next.items.flatMap(i => {
+          const startedAt = previous?.starts[i.id] ?? (i.state === "active" ? updatedAt : undefined);
+          return startedAt ? [[i.id, startedAt]] : [];
+        }));
+        writeJson(path, { version: 1, plan: next, updatedAt, starts });
+      }
+      return { content: [{ type: "text", text: "Saved: " + progressSummary(readProgress(path)) }], details: {} };
+    },
+  });
 }

@@ -5,11 +5,10 @@
  import {
    formatChildToolDiagnostic,
    projectRuntimeAcknowledgedExtensions,
-@@ -11259,10 +11260,27 @@
-     return resolveNestedResumeTarget(resolved, trustedSessionRoots(parentSessionFile, deps), resolveSource);
+@@ -11260,9 +11261,26 @@
    }
    return resolveResumeTarget(params, deps.state, { asyncRequireSessionFile: false });
-+}
+ }
 +function reserveExecuteChild(ctx, deps, signal, queued, runId) {
 +  const poolId = resolveCurrentSessionId(ctx.sessionManager);
 +  const options = {
@@ -24,11 +23,11 @@
 +      sessionId: poolId, limit, runId, kind: "runner", asyncDir: path18.join(DIRS.async, runId),
 +    }, options),
 +  });
- }
++}
  async function resumeAsyncRun(input) {
    const followUp = (input.params.message ?? input.params.task ?? "").trim();
    const attachChain = (input.params.chain?.length ?? 0) > 0 ? input.params.chain : void 0;
-+  const executeManaged = !input.deps.foremanRunId && getExecuteLimit(input.ctx.sessionManager.getSessionId()) !== undefined;
++  const executeManaged = getExecuteLimit(input.ctx.sessionManager.getSessionId()) !== undefined;
 +  if (executeManaged && attachChain) return { content: [{ type: "text", text: "Start a separately limited chain instead of attaching one to an existing agent." }], isError: true, details: { mode: "management", results: [] } };
    if (!followUp && !attachChain) {
      return {
@@ -63,6 +62,15 @@
        lane: params.lane,
        workflowAwaitAsync: params.workflowAwaitAsync
      }));
+@@ -13030,7 +13053,7 @@
+       };
+       try {
+         writeParallelHandoffGroup(handoff);
+-        const cleanup = cleanupWorktrees(input.worktreeSetup, { kind: "preserve", capturedDiffs: diffs, handoffManifestPath: manifestPath });
++        const cleanup = cleanupWorktrees(input.worktreeSetup, { kind: "preserve", capturedDiffs: diffs, handoffManifestPath: manifestPath, cleanupBlocker: input.agent === "basic" && input.result.sessionFile && !input.result.stopped ? "retained child resume requires managed worktree cwd" : undefined });
+         const reference = writeParallelHandoffGroup({ ...handoff, cleanup });
+         return {
+           suffix: [diffSummary, formatParallelHandoffReference(reference)].filter(Boolean).join("\n\n"),
 @@ -13377,7 +13400,7 @@
        runFanoutBudget: params.runFanoutAdmitted ? data.runFanoutBudget : { ...data.runFanoutBudget, parentPath: `${data.runFanoutBudget.parentPath ? `${data.runFanoutBudget.parentPath}/` : ""}single` },
        cwd: singleCwd,
@@ -72,23 +80,39 @@
        signal,
        abortedAsStopped: params.workflowParentRunId !== void 0,
        interruptSignal: interruptController.signal,
-@@ -14242,7 +14265,9 @@
-             && !params.action && !params.tasks && !params.chain && !params.workflow && !params.workflowScript : params.action === "resume")
-         ? foremanRequest[2] : undefined;
-     const sessionDeps = withSessionProjectTrust(executorDeps, ctx);
--    const deps2 = foremanRunId ? { ...sessionDeps, foremanRunId, config: { ...sessionDeps.config, maxActiveAsyncRunsPerSession: 10 } } : sessionDeps;
+@@ -13428,6 +13451,7 @@
+         detachForeground = detach;
+       },
+       onDetachedExit: async (result2) => {
++        data.releaseCapacity?.();
+         if (foregroundControl) foregroundControl.stopForRuntimeReplacement = void 0;
+         if (resolveDetachedWorkflowChild) {
+           resolveDetachedWorkflowChild(result2);
+@@ -13496,6 +13520,7 @@
+     await cleanupSingleWorktree();
+     throw error;
+   } finally {
++    data.detached = r?.detached;
+     if (!r?.detached) {
+       if (!artifactConfig.enabled) cleanupStructuredOutputRuntime(structuredRuntime);
+       finishTrackedForegroundChild();
+@@ -14233,7 +14258,9 @@
+   const executeRequest = async (_id, params, signal, onUpdate, ctx, preserveActiveSession = false, parentModelOverride) => {
+     const projectScopeError = projectScopeTrustError(params, ctx);
+     if (projectScopeError) return projectScopeError;
+-    const deps2 = withSessionProjectTrust(executorDeps, ctx);
++    const sessionDeps = withSessionProjectTrust(executorDeps, ctx);
 +    const executeLimit = getExecuteLimit(ctx.sessionManager.getSessionId());
-+    const deps2 = foremanRunId ? { ...sessionDeps, foremanRunId, config: { ...sessionDeps.config, maxActiveAsyncRunsPerSession: 10 } }
-+      : executeLimit ? { ...sessionDeps, config: { ...sessionDeps.config, globalConcurrencyLimit: executeLimit } } : sessionDeps;
++    const deps2 = executeLimit ? { ...sessionDeps, config: { ...sessionDeps.config, globalConcurrencyLimit: executeLimit } } : sessionDeps;
      const workflowLaunchObserver = workflowLaunchObservers.get(params);
      const inheritedUsageBudget = workflowOwnedUsageBudgets.get(params);
      const retainedRequiredExtensions = workflowRetainedRequiredExtensions.get(params);
-@@ -16460,7 +16485,14 @@
+@@ -16451,7 +16478,14 @@
      const topLevelAsyncCapacityEligible = depth === 0 && !inheritedNestedRouteValue && !effectiveParams.workflowParentRunId;
      const topLevelAsync = effectiveAsync && topLevelAsyncCapacityEligible;
      let activeAsyncCapacity;
 -    if (topLevelAsync) {
-+    const executeManaged = executeLimit !== undefined && !deps2.foremanRunId && hasSingle && depth === 0;
++    const executeManaged = executeLimit !== undefined && hasSingle && depth === 0;
 +    if (executeManaged && effectiveAsync) {
 +      try {
 +        activeAsyncCapacity = await reserveExecuteChild(ctx, deps2, signal, Boolean(effectiveParams.workflowParentRunId), asyncRunId);
@@ -99,13 +123,13 @@
        try {
          const activeLimit = resolveMaxActiveAsyncRunsPerSession(deps2.config.maxActiveAsyncRunsPerSession);
          activeAsyncCapacity = acquireActiveAsyncCapacity({
-@@ -16801,7 +16833,8 @@
+@@ -16792,7 +16826,8 @@
        }
        const runFanoutAnnotateContent = !delegatedExecution;
        if (hasSingle) {
 -        const result2 = await runSinglePath(execData, deps2);
-+        const release = executeManaged ? await reserveExecuteChild(ctx, deps2, signal, Boolean(effectiveParams.workflowParentRunId)) : undefined;
-+        const result2 = await runSinglePath(execData, deps2).finally(() => release?.());
++        execData.releaseCapacity = executeManaged ? await reserveExecuteChild(ctx, deps2, signal, Boolean(effectiveParams.workflowParentRunId)) : undefined;
++        const result2 = await runSinglePath(execData, deps2).finally(() => { if (!execData.detached) execData.releaseCapacity?.(); });
          writeNestedForegroundEvent("subagent.nested.completed", result2);
          return attachMission(withRunFanoutBudget(withResolvedContext(result2, contextPolicy.contextSummary), runFanoutBudget, { annotateContent: runFanoutAnnotateContent }));
        }
@@ -195,7 +219,7 @@
  async function resumeAsyncRun(input) {
      const followUp = (input.params.message ?? input.params.task ?? "").trim();
      const attachChain = (input.params.chain?.length ?? 0) > 0 ? input.params.chain : undefined;
-+    const executeManaged = !input.deps.foremanRunId && getExecuteLimit(input.ctx.sessionManager.getSessionId()) !== undefined;
++    const executeManaged = getExecuteLimit(input.ctx.sessionManager.getSessionId()) !== undefined;
 +    if (executeManaged && attachChain) 
 +        return { content: [{ type: "text", text: "Start a separately limited chain instead of attaching one to an existing agent." }], isError: true, details: { mode: "management", results: [] } };
      if (!followUp && !attachChain) {
@@ -212,16 +236,16 @@
              ? transferActiveAsyncCapacity({
                  sessionId: input.deps.state.currentSessionId,
                  limit: resolveMaxActiveAsyncRunsPerSession(input.deps.config.maxActiveAsyncRunsPerSession),
-@@ -3173,6 +3194,9 @@
+@@ -3172,6 +3193,9 @@
+ /** Callers outside the tool schema can pass any value; only a non-blank string names a run. */
  function launchLabel(label) {
      return typeof label === "string" && label.trim() ? label.trim() : undefined;
- }
++}
 +function taskLaunchLabel(label, task) {
 +    return launchLabel(label) ?? launchLabel(task?.trimStart().split("\n", 1)[0].slice(0, 60));
-+}
+ }
  async function runAsyncPath(data, deps) {
      const { params, effectiveCwd, agents, ctx, shareEnabled, sessionRoot, sessionFileForTask, thinkingOverrideForTask, artifactConfig, artifactsDir, effectiveAsync, controlConfig, intercomBridge, nestedRoute, contextPolicy, unknownAgentDiagnosticContext, } = data;
-     const hasChain = (params.chain?.length ?? 0) > 0;
 @@ -3317,7 +3341,7 @@
              runFanoutBudget: data.runFanoutBudget,
              parentWorkflowRunId: params.workflowParentRunId,
@@ -231,6 +255,15 @@
              lane: params.lane,
              workflowAwaitAsync: params.workflowAwaitAsync,
          }));
+@@ -3622,7 +3646,7 @@
+             };
+             try {
+                 writeParallelHandoffGroup(handoff);
+-                const cleanup = cleanupWorktrees(input.worktreeSetup, { kind: "preserve", capturedDiffs: diffs, handoffManifestPath: manifestPath });
++                const cleanup = cleanupWorktrees(input.worktreeSetup, { kind: "preserve", capturedDiffs: diffs, handoffManifestPath: manifestPath, cleanupBlocker: input.agent === "basic" && input.result.sessionFile && !input.result.stopped ? "retained child resume requires managed worktree cwd" : undefined });
+                 const reference = writeParallelHandoffGroup({ ...handoff, cleanup });
+                 return {
+                     suffix: [diffSummary, formatParallelHandoffReference(reference)].filter(Boolean).join("\n\n"),
 @@ -3927,7 +3951,7 @@
              runFanoutBudget: params.runFanoutAdmitted ? data.runFanoutBudget : { ...data.runFanoutBudget, parentPath: `${data.runFanoutBudget.parentPath ? `${data.runFanoutBudget.parentPath}/` : ""}single` },
              cwd: singleCwd,
@@ -240,41 +273,56 @@
              signal,
              abortedAsStopped: params.workflowParentRunId !== undefined,
              interruptSignal: interruptController.signal,
-@@ -4970,7 +4994,9 @@
-                 && !params.action && !params.tasks && !params.chain && !params.workflow && !params.workflowScript : params.action === "resume")
-             ? foremanRequest[2] : undefined;
-         const sessionDeps = withSessionProjectTrust(executorDeps, ctx);
--        const deps = foremanRunId ? { ...sessionDeps, foremanRunId, config: { ...sessionDeps.config, maxActiveAsyncRunsPerSession: 10 } } : sessionDeps;
+@@ -3978,6 +4002,7 @@
+                 detachForeground = detach;
+             },
+             onDetachedExit: async (result) => {
++              data.releaseCapacity?.();
+                 if (foregroundControl)
+                     foregroundControl.stopForRuntimeReplacement = undefined;
+                 if (resolveDetachedWorkflowChild) {
+@@ -4066,6 +4091,7 @@
+         // An attached runSync rejection still owns its child and structured runtime.
+         // A successful detached receipt transfers both to onDetachedExit while the
+         // authoritative completion remains live.
++        data.detached = r?.detached;
+         if (!r?.detached) {
+             if (!artifactConfig.enabled)
+                 cleanupStructuredOutputRuntime(structuredRuntime);
+@@ -4961,7 +4987,9 @@
+         const projectScopeError = projectScopeTrustError(params, ctx);
+         if (projectScopeError)
+             return projectScopeError;
+-        const deps = withSessionProjectTrust(executorDeps, ctx);
++        const sessionDeps = withSessionProjectTrust(executorDeps, ctx);
 +        const executeLimit = getExecuteLimit(ctx.sessionManager.getSessionId());
-+        const deps = foremanRunId ? { ...sessionDeps, foremanRunId, config: { ...sessionDeps.config, maxActiveAsyncRunsPerSession: 10 } }
-+            : executeLimit ? { ...sessionDeps, config: { ...sessionDeps.config, globalConcurrencyLimit: executeLimit } } : sessionDeps;
++        const deps = executeLimit ? { ...sessionDeps, config: { ...sessionDeps.config, globalConcurrencyLimit: executeLimit } } : sessionDeps;
          const workflowLaunchObserver = workflowLaunchObservers.get(params);
          const inheritedUsageBudget = workflowOwnedUsageBudgets.get(params);
          const retainedRequiredExtensions = workflowRetainedRequiredExtensions.get(params);
-@@ -7519,8 +7545,15 @@
+@@ -7510,7 +7538,14 @@
          const topLevelAsyncCapacityEligible = depth === 0 && !inheritedNestedRouteValue && !effectiveParams.workflowParentRunId;
          const topLevelAsync = effectiveAsync && topLevelAsyncCapacityEligible;
          let activeAsyncCapacity;
 -        if (topLevelAsync) {
-+        const executeManaged = executeLimit !== undefined && !deps.foremanRunId && hasSingle && depth === 0;
++        const executeManaged = executeLimit !== undefined && hasSingle && depth === 0;
 +        if (executeManaged && effectiveAsync) {
-             try {
++            try {
 +                activeAsyncCapacity = await reserveExecuteChild(ctx, deps, signal, Boolean(effectiveParams.workflowParentRunId), asyncRunId);
 +            } catch (error) {
 +                return toExecutionErrorResult(effectiveParams, error, contextPolicy.contextSummary);
 +            }
 +        } else if (topLevelAsync) {
-+            try {
+             try {
                  const activeLimit = resolveMaxActiveAsyncRunsPerSession(deps.config.maxActiveAsyncRunsPerSession);
                  activeAsyncCapacity = acquireActiveAsyncCapacity({
-                     sessionId: requestSessionId,
-@@ -7911,7 +7944,8 @@
+@@ -7902,7 +7937,8 @@
              }
              const runFanoutAnnotateContent = !delegatedExecution;
              if (hasSingle) {
 -                const result = await runSinglePath(execData, deps);
-+                const release = executeManaged ? await reserveExecuteChild(ctx, deps, signal, Boolean(effectiveParams.workflowParentRunId)) : undefined;
-+                const result = await runSinglePath(execData, deps).finally(() => release?.());
++                execData.releaseCapacity = executeManaged ? await reserveExecuteChild(ctx, deps, signal, Boolean(effectiveParams.workflowParentRunId)) : undefined;
++                const result = await runSinglePath(execData, deps).finally(() => { if (!execData.detached) execData.releaseCapacity?.(); });
                  writeNestedForegroundEvent("subagent.nested.completed", result);
                  return attachMission(withRunFanoutBudget(withResolvedContext(result, contextPolicy.contextSummary), runFanoutBudget, { annotateContent: runFanoutAnnotateContent }));
              }
@@ -341,3 +389,14 @@
  const StructuredWorkflowProperties = {
      action: Type.Optional(Type.String({ minLength: 1, description: "Management/control only; omit for execution. Discover actions with {action:\"guide\",options:{topic:\"tool-reference\"}}." })),
      task: Type.Optional(Type.String({ description: "One-child task with agent, or the original request ({task}) with chain/tasks." })),
+--- a/src/runs/background/subagent-runner.js
++++ b/src/runs/background/subagent-runner.js
+@@ -4529,7 +4529,7 @@
+                             kind: "preserve",
+                             capturedDiffs: diffs,
+                             handoffManifestPath: manifestPath,
+-                            ...(config.parentWorkflowRunId && singleResult.sessionFile && fs.existsSync(singleResult.sessionFile) && !singleResult.stopped
++                            ...((config.parentWorkflowRunId || seqStep.agent === "basic") && singleResult.sessionFile && fs.existsSync(singleResult.sessionFile) && !singleResult.stopped
+                                 ? { cleanupBlocker: "retained child resume requires managed worktree cwd" }
+                                 : {}),
+                         });

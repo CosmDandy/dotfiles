@@ -7,7 +7,9 @@
   "asyncWidget": false,
   "missions": { "enabled": false },
   "scheduledRuns": { "enabled": false },
-  "maxActiveAsyncRunsPerSession": 4,
+  "maxSubagentDepth": 1,
+  "maxActiveAsyncRunsPerSession": 0,
+  "worktreeProvider": "native",
   "maxSubagentSpawnsPerRun": 250,
   "disabledFeatures": ["workflow-scripts", "session-sharing", "external-machines", "gates"]
 }

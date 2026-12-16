@@ -16,6 +16,7 @@ jq -e --slurpfile defaults "$defaults" '
      # Migrate only the old managed tool lists.
      | reduce ("scout", "reviewer", "oracle") as $role (.;
          if .agentOverrides[$role].tools == ["read", "grep", "find", "ls"]
+            or .agentOverrides[$role].tools == ["read", "grep", "find", "ls", "bash"]
          then .agentOverrides[$role].tools = $managed.agentOverrides[$role].tools
          else .
          end)) as $subagents

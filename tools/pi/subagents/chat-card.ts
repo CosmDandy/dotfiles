@@ -28,7 +28,7 @@ type Source = Activity & {
   progress?: Source; activity?: Activity; usage?: { input: number; output: number };
 };
 type Details = {
-  mode?: string; context?: string; asyncId?: string; foremanLabel?: string; progress?: Source[]; results?: Source[];
+  mode?: string; context?: string; asyncId?: string; progress?: Source[]; results?: Source[];
   workflowChildren?: { children: Source[] }; workflow?: { trace?: { key: string; error?: string }[] };
 };
 type Result = { details?: Details; content?: { type: string; text?: string }[]; isError?: boolean };
@@ -37,7 +37,7 @@ type Completion = { runId?: string; workflowRunId?: string; status?: string; sta
 type DiskRun = { runId: string; sessionId?: string; state: string; startedAt?: number; endedAt?: number; error?: string; steps?: Source[] };
 type Row = { key: number | string; name: string; title?: string; state: State; model?: string; effort?: string; context?: string;
   tokens?: number; duration?: number; started?: number; file?: string; runId?: string; error?: string; tool?: string; args?: string; target?: string; toolStarted?: number };
-type Card = { planned: Row[]; rows: Row[]; active: boolean; state?: State; error?: string; duration?: number; asyncId?: string; started?: number; historical?: boolean; workflow?: boolean; label?: string };
+type Card = { planned: Row[]; rows: Row[]; active: boolean; state?: State; error?: string; duration?: number; asyncId?: string; started?: number; historical?: boolean; workflow?: boolean };
 type PreviewTool = (tool: string, args: string | undefined, target: string | undefined, theme: Theme, width: number) => string;
 type TimedLine = (left: string, time: string, width: number, theme: Theme) => string;
 type QuietMetadata = (theme: Theme, text: string) => string;
@@ -136,8 +136,7 @@ function setRows(card: Card, sources: Source[], context?: string) {
     const key = rowKey(source, i);
     const old = previous.get(key);
     if (card.active && source.runId && old?.runId === source.runId && !isActive(old.state) && isActive(stateOf(source, true))) return old;
-    const row = projectRow(source, key, old, card.planned[source.index ?? i], context, card.active);
-    return card.label ? { ...row, name: card.label, title: undefined } : row;
+    return projectRow(source, key, old, card.planned[source.index ?? i], context, card.active);
   });
 }
 
@@ -310,7 +309,7 @@ export function registerSubagentChat(pi: ExtensionAPI, preview: PreviewTool, tim
       if (!row && !card.rows.some(existing => existing.key === key)) {
         // A sparse receipt can settle a hidden card before its first presentation read.
         const restored = projectRow(step, key, undefined, card.planned[step.index ?? i]);
-        card.rows.splice(i, 0, card.label ? { ...restored, name: card.label, title: undefined } : restored);
+        card.rows.splice(i, 0, restored);
         changed = true;
       } else if (row && count !== undefined && row.tokens !== count) {
         row.tokens = count;
@@ -401,8 +400,6 @@ export function registerSubagentChat(pi: ExtensionAPI, preview: PreviewTool, tim
   }
   function update(card: Card, result: Result, partial: boolean, duration?: number) {
     const d = result.details;
-    card.label = d?.foremanLabel ?? card.label;
-    if (card.label && card.planned[0]) card.planned[0].name = card.label;
     const resultRows = d?.results ?? [];
     const progress = d?.progress ?? [];
     card.active = partial;
@@ -463,7 +460,7 @@ export function registerSubagentChat(pi: ExtensionAPI, preview: PreviewTool, tim
     const historySlash = new Map<string, Result>();
     for (const entry of ctx.sessionManager.getBranch()) {
       if (entry.type === "message" && entry.message.role === "toolResult" &&
-          (entry.message.toolName === "subagent" || entry.message.toolName === "foreman_worker"))
+          entry.message.toolName === "subagent")
         historyCalls.add(entry.message.toolCallId);
       if (entry.type !== "custom_message") continue;
       if (entry.customType === "subagent-notify") {
@@ -557,18 +554,14 @@ export function registerSubagentChat(pi: ExtensionAPI, preview: PreviewTool, tim
     }
     return component(card, theme, options.outputPad);
   });
-  return (native: ToolRenderers | undefined, foreman = false): ToolRenderers => {
-    const isLaunch = (args?: { action?: string }) => foreman
-      ? args?.action === "start" || args?.action === "resume" : !args?.action;
+  return (native: ToolRenderers | undefined): ToolRenderers => {
+    const isLaunch = (args?: { action?: string }) => !args?.action;
     return {
       renderShell: "self",
       renderCall(args, theme, ctx) {
         if (!isLaunch(args)) return native?.renderCall?.(args, theme, ctx);
         const card = (ctx.state.subagentChat ??= { rows: [], planned: [], active: false }) as Card;
-        card.planned = foreman
-          ? [{ key: 0, name: card.label ?? args?.label ?? args?.worker ?? "Foreman", state: "queued",
-            context: args?.action === "start" ? "fresh" : undefined }]
-          : plannedRows(args ?? {});
+        card.planned = plannedRows(args ?? {});
         if (ctx.executionStarted && ctx.isPartial && !card.state) {
           card.active = true;
           card.started ??= Date.now();

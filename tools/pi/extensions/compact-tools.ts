@@ -1634,6 +1634,6 @@ export default function compactTools(pi: ExtensionAPI) {
           [theme.colors, result.content, result.structuredContent, showDiff, deltaOutput, details?.scopeLabels, language, padding, tailRows, context.isError], render);
       },
     };
-    return toolName === "foreman_worker" ? subagentChat(renderers, true) : renderers;
+    return renderers;
   });
 }

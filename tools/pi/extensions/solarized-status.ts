@@ -509,20 +509,13 @@ export default function (pi: ExtensionAPI) {
             if (this.folded) this.hiddenAbove = 0;
             const bottom = lines.indexOf(this.bottomBorder, 1);
             const theme = ctx.ui.theme;
-            const labels = (data.getExtensionStatuses().get("work-mode") ?? "").split(" · ").filter(Boolean);
-            const mode = labels[0];
+            const limit = data.getExtensionStatuses().get("work-mode");
             const light = theme.appearance === "light";
-            const blue = light ? rgbColor(43, 108, 150) : rgbColor(111, 172, 207);
-            const tint = mode === "EXPLORE" ? blue : mode === "FOREMAN" ? theme.colors.accent : undefined;
-            const modeColor = tint ? mixColors(theme.colors.borderMuted, tint, 0.5, "srgb") : undefined;
-            const modes = labels.map(label => {
-              const fg = label === mode && modeColor ? modeColor : agentColors[label]?.[light ? 1 : 0];
-              return fg ? theme.style(label, { fg }) : theme.fg("thinkingText", label);
-            });
+            const modes = limit ? [theme.style(limit, { fg: agentColors[limit][light ? 1 : 0] })] : [];
             const edge = light ? lightEdge : darkEdge;
             const intensity = motion ? (1 - Math.cos(2 * Math.PI * (performance.now() - breathStart) / breathPeriod)) / 2 : 0.45;
             const borderColor = working() ? mixColors(edge.resting, edge.live, intensity, "srgb")
-              : modeColor;
+              : undefined;
             const border = (text: string) => borderColor ? theme.style(text, { fg: borderColor }) : theme.fg("borderMuted", text);
             const status = this.renderStatus(innerWidth, modes, border);
             if (this.folded) return [margin ? ` ${border("──")}${status}${border("──")} ` : status];

@@ -33,7 +33,7 @@ test("upgrades the old managed agent tool lists, preserving other settings", t =
     compaction: { enabled: false, modelOverrides: { "openai-codex/gpt-6.2-sol": { reserveTokens: 200000 }, custom: { reserveTokens: 400, keepRecentTokens: 600 } } },
     subagents: {
       agentOverrides: {
-        scout: { tools: legacyTools, thinking: "low" },
+        scout: { tools: [...legacyTools, "bash"], thinking: "low" },
         reviewer: { tools: legacyTools },
         oracle: { tools: customTools },
         custom: { tools: legacyTools },
@@ -49,8 +49,8 @@ test("upgrades the old managed agent tool lists, preserving other settings", t =
       ...defaults,
       agentOverrides: {
         ...defaults.agentOverrides,
-        scout: { ...defaults.agentOverrides.scout, tools: [...legacyTools, "bash"], thinking: "low" },
-        reviewer: { ...defaults.agentOverrides.reviewer, tools: [...legacyTools, "bash"] },
+        scout: { ...defaults.agentOverrides.scout, thinking: "low" },
+        reviewer: defaults.agentOverrides.reviewer,
         oracle: { ...defaults.agentOverrides.oracle, tools: customTools },
         custom: { tools: legacyTools },
       },
