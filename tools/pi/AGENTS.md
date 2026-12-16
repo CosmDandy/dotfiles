@@ -36,9 +36,11 @@ exception — the connective that carries the logic is not a spare word.
   even in a one-block report. Never use a bare symbol.
 - Overflowing the shape means the question has a fork in it: answer the top level,
   name the fork, ask which way to dig.
-- One line before the first tool call — what you are about to do — then silence until
-  the report. Mid-run text is only a labeled `?` fork; status, hypotheses and nudges
-  that I "have not heard from you" are not. (INTERACTIVE; a delegated run narrates
+- One line before the first tool call — what you are about to do. During longer work,
+  briefly report meaningful discoveries, changes of direction and transitions between
+  major steps. Say what you found and what you are doing next. No timers, filler,
+  tool-by-tool narration or repeated plans. Short tasks need no intermediate updates.
+  Keep decision points as labeled `?` forks. (INTERACTIVE; a delegated run narrates
   for the job list, not for me.)
 - Code in chat only when the shape is new to this repo. What you wrote to a file is
   named by path, never pasted back — that holds even when it would illustrate. When
