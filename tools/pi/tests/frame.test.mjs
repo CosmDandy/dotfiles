@@ -344,7 +344,21 @@ try {
     assert.match(bottom(), pattern);
     for (const width of [10, 16, 24, 32, 36, 115]) assert.equal(visibleWidth(editor.render(width).at(-1)), width);
   };
-  await checkNotice(152800, /24k · ≈3 turns · ▁▃▂▄▃ \+8k/);
+  await checkNotice(152800, /24k · ≈3 turns · 𜺣▖🬏🬓▖ \+8k/);
+  for (const [appearance, paper, warn, risk] of [
+    ["dark", rgbColor(0, 43, 54), rgbColor(229, 179, 76), rgbColor(255, 133, 119)],
+    ["light", rgbColor(253, 246, 227), rgbColor(148, 101, 9), rgbColor(182, 47, 34)],
+  ]) {
+    themes.setThemeInstance(themes.loadThemeFromPath(join(themesPath, `solarized-${appearance}.json`)));
+    for (const [tokens, label, fg] of [[152800, "24k", warn], [168800, "8k", risk]]) {
+      await checkNotice(tokens, new RegExp(`╰ ${label} ·`));
+      const row = editor.render(36).at(-1);
+      assert.ok(row.includes(themes.theme.style(label, { fg })));
+      assert.ok(row.includes(themes.theme.style("𜺣▖🬏🬓▖", { fg: mixColors(paper, fg, 0.72, "srgb") })));
+    }
+  }
+  themes.initTheme("dark", false);
+  await checkNotice(152800, /24k · ≈3 turns/);
   editor.focused = true;
   editor.handleMouse({ type: "click", button: "left", x: 4, y: 0, width: 36, height: 3 });
   assert.equal(editor.render(36).length, 2);
@@ -353,7 +367,6 @@ try {
   assert.equal(editor.render(36).length, 3);
   editor.setText("");
   await checkNotice(168800, /8k · ≈1 turn ·/);
-  assert.ok(editor.render(36).at(-1).includes(themes.theme.fg("error", "8k")));
   await checkNotice(171800, /5k · <1 turn/);
   editor.setText(Array.from({ length: 40 }, (_, i) => String(i)).join("\n"));
   for (let i = 0; i < 30; i++) editor.handleInput("\x1b[A");
@@ -366,7 +379,7 @@ try {
   await checkNotice(301000, /^ ╰─+╯ $/, 500000);
   autoCompact = true;
   history.push(...history.slice(-3));
-  await checkNotice(152800, /24k · ≈3 turns · ▃▂▄▃· \+8k/);
+  await checkNotice(152800, /24k · ≈3 turns · ▖🬏🬓▖· \+8k/);
   history.push({ type: "compaction" });
   await checkNotice(152800, /24k · to compact/);
   await checkNotice(null, /^ ╰─+╯ $/);

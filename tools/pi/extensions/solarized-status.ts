@@ -10,6 +10,9 @@ import { subagentLivenessEvent } from "../subagents/session-liveness.ts";
 
 const lightReady = rgbColor(152, 161, 106);
 const breathPeriod = 5800;
+const sparkLevels = ["𜺣", "🬏", "▖", "🬓"];
+const darkNotice = { paper: rgbColor(0, 43, 54), warn: rgbColor(229, 179, 76), risk: rgbColor(255, 133, 119), pace: rgbColor(138, 160, 163) };
+const lightNotice = { paper: rgbColor(253, 246, 227), warn: rgbColor(148, 101, 9), risk: rgbColor(182, 47, 34), pace: rgbColor(88, 110, 117) };
 const darkEdge = { resting: rgbColor(113, 121, 121), live: rgbColor(92, 182, 170) };
 const lightEdge = { resting: rgbColor(146, 146, 140), live: rgbColor(51, 140, 131) };
 const ribbonGray = "\x1b[2;38;5;11m";
@@ -72,7 +75,7 @@ function compactWarning(usage: ReturnType<ExtensionContext["getContextUsage"]>, 
   if (left > threshold / 5 && left > 3 * rate) return;
   const turns = rate ? Math.floor(left / rate) : 0;
   const peak = Math.max(1, ...growth);
-  const bars = growth.map(value => value ? "▁▂▃▄"[Math.max(0, Math.round(4 * value / peak) - 1)] : "·").join("");
+  const bars = growth.map(value => value ? sparkLevels[Math.max(0, Math.round(sparkLevels.length * value / peak) - 1)] : "·").join("");
   const amount = (n: number) => n < 1000 ? String(Math.round(n)) : Number((n / 1000).toFixed(1)) + "k";
   return { left: amount(left), risk: left <= rate, bars, pace: rate ? "+" + amount(rate) : "",
     estimate: rate ? (turns === 0 ? "<1 turn" : "≈" + turns + (turns === 1 ? " turn" : " turns")) : "to compact" };
@@ -568,12 +571,13 @@ export default function (pi: ExtensionAPI) {
             const status = this.renderStatus(innerWidth, modes, border);
             let notice = "";
             if (warning) {
-              const color = warning.risk ? "error" : "warning";
-              const separator = theme.fg("dim", " · ");
-              const reserve = theme.fg(color, warning.left);
-              const estimate = theme.fg(color, warning.estimate);
-              const bars = theme.style(warning.bars, { fg: warning.risk ? theme.colors.error : edge.live });
-              const pace = theme.fg("muted", warning.pace);
+              const palette = light ? lightNotice : darkNotice;
+              const fg = warning.risk ? palette.risk : palette.warn;
+              const separator = theme.style(" · ", { fg: edge.resting });
+              const reserve = theme.style(warning.left, { fg });
+              const estimate = theme.style(warning.estimate, { fg });
+              const bars = theme.style(warning.bars, { fg: mixColors(palette.paper, fg, 0.72, "srgb") });
+              const pace = theme.style(warning.pace, { fg: palette.pace });
               const full = reserve + separator + estimate + (warning.pace ? separator + bars + " " + pace : "");
               const short = reserve + " " + estimate + (warning.pace ? " " + pace : "");
               const scroll = !this.folded && this.hiddenBelow ? border(` ↓ ${this.hiddenBelow} more`) : "";
