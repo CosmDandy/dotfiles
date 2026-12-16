@@ -16,8 +16,8 @@ const agentColors: Record<string, ReturnType<typeof rgbColor>[]> = {
   A250: [rgbColor(207, 112, 102), rgbColor(181, 71, 65)],
 };
 const breathPeriod = 5800;
-const darkNotice = { warn: rgbColor(229, 179, 76), risk: rgbColor(255, 133, 119) };
-const lightNotice = { warn: rgbColor(148, 101, 9), risk: rgbColor(182, 47, 34) };
+const darkNotice = { warn: rgbColor(161, 137, 83), risk: rgbColor(255, 133, 119) };
+const lightNotice = { warn: rgbColor(153, 127, 69), risk: rgbColor(182, 47, 34) };
 const darkEdge = { resting: rgbColor(113, 121, 121), live: rgbColor(92, 182, 170) };
 const lightEdge = { resting: rgbColor(146, 146, 140), live: rgbColor(51, 140, 131) };
 const ribbonGray = "\x1b[2;38;5;11m";

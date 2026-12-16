@@ -274,13 +274,17 @@ try {
     }
   };
   for (const [appearance, warn, risk] of [
-    ["dark", rgbColor(229, 179, 76), rgbColor(255, 133, 119)],
-    ["light", rgbColor(148, 101, 9), rgbColor(182, 47, 34)],
+    ["dark", rgbColor(161, 137, 83), rgbColor(255, 133, 119)],
+    ["light", rgbColor(153, 127, 69), rgbColor(182, 47, 34)],
   ]) {
     themes.setThemeInstance(themes.loadThemeFromPath(join(themesPath, `solarized-${appearance}.json`)));
     for (const [tokens, label, fg] of [[152800, "24k", warn], [168800, "8k", risk]]) {
       await checkNotice(tokens, new RegExp(`╭─ ${label} to compact ─`));
-      assert.ok(editor.render(36)[0].includes(themes.theme.style(label + " to compact", { fg })));
+      for (const [width, text] of [[36, label + " to compact"], [16, label]]) {
+        const row = editor.render(width)[0];
+        assert.ok(row.includes(themes.theme.style(text, { fg })));
+        assert.doesNotMatch(row, /\x1b\[(?:\d+;)*1(?:;|m)/);
+      }
       assert.doesNotMatch(plain(editor.render(36).at(-1)), /compact/);
     }
   }
