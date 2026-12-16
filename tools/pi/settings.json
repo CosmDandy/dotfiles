@@ -2,7 +2,7 @@
   "$schema": "https://pi.dev/schemas/settings.schema.json",
   "theme": "solarized-light/solarized-dark",
   "transport": "websocket-cached",
-  "httpIdleTimeoutMs": 30000,
+  "httpIdleTimeoutMs": 90000,
   "hideThinkingBlock": true,
   "defaultProvider": "openai-codex",
   "defaultModel": "gpt-6.2-sol",
