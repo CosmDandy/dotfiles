@@ -752,7 +752,7 @@ try {
     const modelColor = light ? themes.theme.getFgAnsi("thinkingText") : "\x1b[2;38;5;11m";
     assert.ok(footer.render(151)[0].includes(modelColor + "GPT-6.1 SOL"));
     sessionName = "Shell timeout display";
-    assert.ok(editor.render(151)[0].includes(themes.theme.fg(light ? "thinkingText" : "dim", sessionName)));
+    assert.ok(editor.render(151)[0].includes(themes.theme.fg("borderMuted", sessionName)));
     assert.doesNotMatch(plain(footer.render(151)[0]), /Shell timeout display/);
     events.emit("dotfiles:fleet-footer", { label: "2 agents ↓" });
     assert.ok(footer.render(151)[0].includes(modelColor + "2 agents ↓"), `${appearance}: agent count matches the model color`);
@@ -765,6 +765,12 @@ try {
     const checkEdge = color => {
       const rows = editor.render(151);
       assert.match(plain(rows[0]), activeEdge);
+      sessionName = "Shell timeout display";
+      assert.ok(editor.render(151)[0].includes(themes.theme.style(sessionName, { fg: color })));
+      const narrow = editor.render(24)[0];
+      const caption = plain(narrow).match(/Shell.*…/)[0];
+      assert.ok(narrow.includes(themes.theme.style(caption, { fg: color })));
+      sessionName = undefined;
       for (const [index, cell] of ["╭─", "│", `╰${"─".repeat(147)}╯`].entries()) {
         assert.ok(rows[index].startsWith(` ${themes.theme.style(cell, { fg: color })}`), `${appearance}: border row ${index}`);
       }

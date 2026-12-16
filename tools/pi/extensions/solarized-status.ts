@@ -460,7 +460,6 @@ export default function (pi: ExtensionAPI) {
             if (columns <= 2) return border("─".repeat(columns));
             const theme = ctx.ui.theme;
             const light = theme.appearance === "light";
-            const secondary = light ? "thinkingText" : "dim";
             const badges = [error ? theme.style("error", { fg: "error", dim: !light }) : "", ctx.hasPendingMessages() ? theme.style("queued", { fg: "warning", dim: !light }) : "", this.hiddenAbove ? theme.fg("thinkingText", `↑ ${this.hiddenAbove} more`) : ""].filter(Boolean);
             const statuses = data.getExtensionStatuses();
             const otherStatuses = [...statuses].filter(([key]) => key !== "work-mode").map(([, value]) => value);
@@ -483,7 +482,7 @@ export default function (pi: ExtensionAPI) {
               }
             }
             const room = available - (left ? visibleWidth(left) + 2 : 0);
-            const right = title && room >= Math.min(4, visibleWidth(title)) ? theme.fg(secondary, truncateToWidth(title, room, "…")) : "";
+            const right = title && room >= Math.min(4, visibleWidth(title)) ? border(stripVTControlCharacters(truncateToWidth(title, room, "…"))) : "";
             const suffix = right ? ` ${right} ` : "";
             const gap = columns - visibleWidth(suffix);
             const label = truncateToWidth(left, Math.max(0, gap - gapMin - 2), "");
