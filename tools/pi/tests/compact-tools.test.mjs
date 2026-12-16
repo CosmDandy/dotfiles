@@ -79,6 +79,57 @@ function finish(component, text, isError = false, details, durationMs) {
 try {
   await emit("session_start");
   await emit("agent_start");
+  const { VimTranscript } = await load("@earendil-works/pi-coding-agent/dist/modes/interactive/vim-transcript.js");
+  const transcript = new VimTranscript(() => undefined, () => 0, () => {}, () => {}, assert.fail);
+  const readGroup = ["one", "two", "three"].map(path => {
+    const c = tool("read", { path }, path);
+    finish(c, "result-" + path);
+    transcript.addChild(c);
+    return c;
+  });
+  assert.deepEqual(rows(transcript), [" ▸ read ×3"]);
+  const clickGroup = () => transcript.handleMouse({ type: "click", button: "left", x: 2, y: 1, screenX: 2, screenY: 1, width: 100, height: 2 });
+  assert.equal(clickGroup().handled, true);
+  assert.match(body(transcript), /▾ read ×3.*one.*two.*three/s);
+  clickGroup();
+  assert.deepEqual(rows(transcript), [" ▸ read ×3"]);
+  for (const c of readGroup) c.setExpanded(true);
+  assert.match(body(transcript), /result-one.*result-two.*result-three/s);
+  for (const c of readGroup) c.setExpanded(false);
+  finish(readGroup[1], "denied", true);
+  assert.match(body(transcript), /one.*denied.*three/s);
+  finish(readGroup[1], "output", false, undefined, 10_000);
+  assert.match(body(transcript), /one.*10\.0 s.*three/s);
+  const scripts = ["first", "second"].map(id => {
+    const c = tool("codemode", { code: id }, id);
+    finish(c, "result", false, { calls: [] });
+    transcript.addChild(c);
+    return c;
+  });
+  assert.match(body(transcript), /▸ codemode ×2/);
+  finish(scripts[1], "result", false, { calls: [{ name: "read", status: "error", args: "{}" }] });
+  assert.doesNotMatch(body(transcript), /codemode ×2/);
+  const progress = tool("agent_progress", { group: "hidden-group" });
+  const doneItem = { state: "done", outcome: "Run tests", evidence: "29 passed" };
+  const activeItem = { state: "active", outcome: "Inspect changes", nextCheck: "Review patch" };
+  const reports = [
+    { label: "Check delegation", plan: { items: [doneItem] } },
+    { label: "Review", plan: { items: [doneItem, activeItem] } },
+    { label: "Publish", plan: { items: [activeItem], blocker: "Need approval", decision: { question: "Push?", alternative: "Keep local" } } },
+  ];
+  finish(progress, "raw [hidden-group]", false, { reports });
+  assert.deepEqual(rows(progress), [" agent progress", "   ? 0/1 Publish · Push?", "   ● 1/2 Review · Inspect changes", "   ✓ 1/1 Check delegation"]);
+  progress.setExpanded(true);
+  assert.match(body(progress), /Blocked: Need approval.*Alternative: Keep local.*Evidence: 29 passed.*Next: Review patch/s);
+  assert.doesNotMatch(body(progress), /hidden-group|raw|agent_progress/);
+  assert.ok(rows(progress, 22).every(row => visibleWidth(row) <= 22));
+  const crowdedProgress = tool("agent_progress", {}, "progress-many");
+  finish(crowdedProgress, "raw", false, { reports: [...Array(9).fill(reports[0]), reports[2]] });
+  assert.match(rows(crowdedProgress)[1], /Push/);
+  assert.match(rows(crowdedProgress).at(-1), /2 more/);
+  const emptyProgress = tool("agent_progress", {});
+  finish(emptyProgress, "empty", false, { reports: [] });
+  assert.match(body(emptyProgress), /No progress reported/);
   const agents = tool("subagent", { tasks: [
     { agent: "scout", model: "openai-codex/gpt-6.2-sol:medium" },
     { agent: "reviewer", model: "openai-codex/gpt-6.2-astra:xhigh" },
@@ -99,9 +150,8 @@ try {
   }] } }, true);
   const liveAgentRows = rows(agents);
   assert.equal(liveAgentRows[0], " subagents · scout, reviewer");
-  assert.match(liveAgentRows[1], /^ {5}scout {4}· Sol medium · fresh · 6\.2k tok +2 s {3}$/);
-  assert.match(liveAgentRows[2], /^ {3}● reviewer · Astra xhigh · fork · 8\.4k tok +1 s {3}$/);
-  assert.equal(visibleWidth(liveAgentRows[2]), 100);
+  assert.match(liveAgentRows[1], /^ {5}scout {4}· Sol medium · fresh · 6\.2k tok$/);
+  assert.match(liveAgentRows[2], /^ {3}● reviewer · Astra xhigh · fork · 8\.4k tok$/);
   assert.match(liveAgentRows[3], /^ {5}└ shell · rg -n needle tools\/pi/);
   assert.doesNotMatch(body(agents), /RAW STDOUT|✓|✗|to expand/);
   const livePainted = agents.render(100).filter(line => plain(line));
@@ -129,7 +179,7 @@ try {
     assert.ok(command.includes(theme.style("shell", previewStyle("toolTitle"))
       + theme.style(" · rg -n needle tools/pi ; pwd", previewStyle("toolOutput"))), `${appearance}: command preview uses the full Bash chain`);
     assert.ok(command.endsWith(theme.style(" · +1 step", metadata)), `${appearance}: the hidden step count stays subdued and last`);
-    assert.ok(reviewer.includes(theme.style("1 s", metadata)), `${appearance}: elapsed time stays subdued`);
+    assert.doesNotMatch(plain(reviewer), /\d+ s$/);
     const dot = theme.style(" · ", metadata);
     const medium = theme.style("medium", { fg: mixColors(theme.colors.muted, theme.colors.thinkingLow, .35, "srgb") });
     const xhigh = theme.style("xhigh", { fg: mixColors(theme.colors.muted, theme.colors.error, .35, "srgb") });
@@ -182,7 +232,7 @@ try {
     const [summary] = rows(agents);
     assert.equal(rows(agents).length, 1);
     assert.match(summary, /^ subagents · scout 6\.2k tok, reviewer 8\.7k tok — verification failed +15 s {3}$/);
-    assert.match(rows(completed)[0], /^ subagents · scout 6\.2k tok +2 s {3}$/);
+    assert.match(rows(completed)[0], /^ subagents · scout 6\.2k tok$/);
     assert.equal(visibleWidth(summary), visibleWidth(rows(timingReference)[0]));
     assert.equal(visibleWidth(summary), 100);
     for (const width of [1, 8, 16, 20, 40, 100]) {
@@ -211,7 +261,7 @@ try {
   events.emit("subagent:async-complete", { runId: earlyRun, state: "failed", durationMs: 2000, error: "synthetic failure",
     results: [{ agent: "basic", tokens: 22, status: "failed" }] });
   finish(early, "detached message", false, { asyncId: earlyRun, mode: "single" });
-  assert.match(body(early), /^ subagents · Verify output · basic 22 tok — synthetic failure +2 s/m);
+  assert.match(body(early), /^ subagents · Verify output · basic 22 tok — synthetic failure$/m);
   assert.doesNotMatch(body(early), /detached message/);
   assert.ok(rows(early, 20).every(row => visibleWidth(row) <= 20));
   assert.equal(timers.size, 0, "completion before receipt settles rather than restarting animation");
@@ -917,6 +967,18 @@ try {
   finish(onlyRead, "done", false, { calls: [nestedRead] });
   assert.deepEqual(rows(onlyRead), [" codemode · 1 read"]);
   onlyRead.setExpanded(true);
+  for (const name of ["codemode", "read", "mcp__knowledge__read"]) {
+    const failure = tool(name, {}, "long-" + name);
+    finish(failure, Array.from({ length: 13 }, (_, i) => "error-" + i).join("\n"), true);
+    assert.deepEqual(rows(failure).slice(1).map(line => line.trim()), ["error-0", "error-1", "error-2", "… +10 lines"]);
+    failure.setExpanded(true);
+    assert.match(body(failure), /error-12/);
+    assert.doesNotMatch(body(failure), /… \+/);
+    const wrapped = tool(name, {}, "wrapped-" + name);
+    finish(wrapped, "界".repeat(500), true);
+    assert.equal(rows(wrapped, 38).length, 5);
+    assert.match(rows(wrapped, 38).at(-1), /… \+\d+ lines/);
+  }
   assert.doesNotMatch(body(onlyRead), /more call/);
   const codeError = tool("codemode", { code: 'text("test");' }, "code-error");
   finish(codeError, "\x1b[38:2::255:0:0mscript failed\x1b[0m", true);

@@ -469,18 +469,9 @@ export default function (pi: ExtensionAPI) {
             const separator = theme.fg("dim", " · ");
             if (interrupted && !working()) badges.unshift(theme.style("■ Interrupted", { fg: "warning", dim: !light }));
             const available = columns - gapMin - 2;
-            const palette = light ? lightNotice : darkNotice;
-            const fg = warning?.risk ? palette.risk : palette.warn;
-            const labels = (amount: string) => [...modes, amount, ...badges, ...otherStatuses].filter(Boolean).join(separator);
-            let left = labels(warning ? theme.style(warning.left + " to compact", { fg }) : "");
-            if (visibleWidth(left) > available) {
-              const short = warning && warning.left.length <= available ? theme.style(warning.left, { fg }) : "";
-              left = labels(short);
-              while (modes.length && visibleWidth(left) > available) {
-                modes.shift();
-                left = labels(short);
-              }
-            }
+            const labels = () => [...modes, ...badges, ...otherStatuses].join(separator);
+            while (modes.length && visibleWidth(labels()) > available) modes.shift();
+            const left = labels();
             const room = available - (left ? visibleWidth(left) + 2 : 0);
             const right = title && room >= Math.min(4, visibleWidth(title)) ? border(stripVTControlCharacters(truncateToWidth(title, room, "…"))) : "";
             const suffix = right ? ` ${right} ` : "";
@@ -545,7 +536,7 @@ export default function (pi: ExtensionAPI) {
         return new StatusEditor(editorTui, editorTheme, keybindings);
       });
       update();
-      let layout: { line: string; columns: number; lightColor?: string; rows: string[] } | undefined;
+      let layout: { line: string; columns: number; lightColor?: string; notice?: string; rows: string[] } | undefined;
       let fleetLabel: string | undefined;
       const unsubscribeFleet = pi.events.on(fleetFooterEvent, data => {
         const update = data as FleetFooterUpdate;
@@ -566,17 +557,25 @@ export default function (pi: ExtensionAPI) {
           // On light backgrounds the ribbon's ANSI gray plus faint loses too much contrast.
           const lightColor = theme.appearance === "light" ? theme.getFgAnsi("thinkingText") : undefined;
           const hasSegments = line.startsWith("[");
-          if (layout && layout.line === line && layout.columns === columns && layout.lightColor === lightColor) return layout.rows;
-          const withFleet = (left: string) => {
-            if (!fleetLabel) return left;
-            const label = `${ribbonGray}${fleetLabel}\x1b[0m`;
-            const room = innerWidth - visibleWidth(label) - visibleWidth(ribbonSeparator);
-            return left && room > 0 ? truncateToWidth(left, room) + ribbonSeparator + label : label;
+          const palette = lightColor === undefined ? darkNotice : lightNotice;
+          const notice = warning && theme.style(warning.left, { fg: warning.risk ? palette.risk : palette.warn });
+          if (layout && layout.line === line && layout.columns === columns && layout.lightColor === lightColor && layout.notice === notice) return layout.rows;
+          const withIndicators = (left: string) => {
+            if (!warning && !fleetLabel) return left;
+            const fleet = fleetLabel?.includes("?") ? theme.fg("warning", fleetLabel) : fleetLabel ? `${ribbonGray}${fleetLabel}\x1b[0m` : "";
+            const join = (...parts: string[]) => parts.filter(Boolean).join(ribbonSeparator);
+            const full = warning ? theme.style(warning.left + " to compact", { fg: warning.risk ? palette.risk : palette.warn }) : "";
+            const all = join(left, full, fleet);
+            if (visibleWidth(all) <= innerWidth) return all;
+            let tail = join(notice ?? "", fleet);
+            if (visibleWidth(tail) > innerWidth) tail = notice ?? fleet;
+            const room = innerWidth - visibleWidth(tail) - visibleWidth(ribbonSeparator);
+            return room >= 4 ? join(truncateToWidth(left, room), tail) : tail;
           };
           let rows: string[];
           if (hasSegments) {
             const [left, activity, limits] = JSON.parse(line);
-            rows = ribbonRows([withFleet(left), activity, limits], innerWidth);
+            rows = ribbonRows([withIndicators(left), activity, limits], innerWidth);
           } else {
             rows = line.split("\n");
             const row = rows[0];
@@ -585,17 +584,17 @@ export default function (pi: ExtensionAPI) {
               ? [...row.matchAll(/ {2,}/g)].reduce<RegExpMatchArray | undefined>((longest, match) =>
                 !longest || match[0].length > longest[0].length ? match : longest, undefined) : undefined;
             if (gap?.index !== undefined) {
-              const left = withFleet(row.slice(0, gap.index));
+              const left = withIndicators(row.slice(0, gap.index));
               const right = row.slice(gap.index + gap[0].length);
               const size = innerWidth - visibleWidth(left) - visibleWidth(right);
               if (size > 0) rows[0] = left + " ".repeat(size) + right;
-              else if (fleetLabel) rows = right ? [left, right] : [left];
-            } else rows[0] = withFleet(row);
+              else if (fleetLabel || warning) rows = right ? [left, right] : [left];
+            } else rows[0] = withIndicators(row);
           }
           const rendered = rows.flatMap(row => wrapTextWithAnsi(lightColor !== undefined
             ? row.replaceAll(ribbonGray, lightColor).replaceAll("\x1b[2;", "\x1b[") : row, innerWidth))
             .map(row => inset + truncateToWidth(row, innerWidth, "", true) + inset);
-          layout = { line, columns, lightColor, rows: rendered };
+          layout = { line, columns, lightColor, notice, rows: rendered };
           return rendered;
         },
         dispose() {

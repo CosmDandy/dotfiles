@@ -265,12 +265,11 @@ try {
   const checkNotice = async (tokens, pattern, contextWindow = 272000) => {
     ctx.getContextUsage = () => ({ tokens, contextWindow });
     await emit("turn_end");
-    const deadline = new Date().getTime() + 2000;
-    while (!pattern.test(top(36)) && new Date().getTime() < deadline) await delay(20);
-    assert.match(top(36), pattern);
+    await waitForRibbon(pattern);
     for (const width of [10, 16, 24, 32, 36, 115]) {
       assert.equal(visibleWidth(top(width)), width);
-      assert.doesNotMatch(top(width), /[𜺣▖🬏🬓]|\+\d/);
+      assert.doesNotMatch(top(width), /compact|[𜺣▖🬏🬓]|\+\d/);
+      assert.ok(footer.render(width).every(row => visibleWidth(row) <= width));
     }
   };
   for (const [appearance, warn, risk] of [
@@ -279,9 +278,9 @@ try {
   ]) {
     themes.setThemeInstance(themes.loadThemeFromPath(join(themesPath, `solarized-${appearance}.json`)));
     for (const [tokens, label, fg] of [[152800, "24k", warn], [168800, "8k", risk]]) {
-      await checkNotice(tokens, new RegExp(`╭─ ${label} to compact ─`));
-      for (const [width, text] of [[36, label + " to compact"], [16, label]]) {
-        const row = editor.render(width)[0];
+      await checkNotice(tokens, new RegExp(`medium · ${label} to compact`));
+      for (const [width, text] of [[115, label + " to compact"], [16, label]]) {
+        const row = footer.render(width)[0];
         assert.ok(row.includes(themes.theme.style(text, { fg })));
         assert.doesNotMatch(row, /\x1b\[(?:\d+;)*1(?:;|m)/);
       }
@@ -293,30 +292,34 @@ try {
   editor.setText("");
   statuses.set("work-mode", "A10");
   sessionName = "Pi redesign";
-  await checkNotice(170900, /^ ── A10 · 5\.9k to compact ─/);
+  await checkNotice(170900, /medium · 5\.9k to compact/);
   assert.equal(editor.render(36).length, 1);
-  assert.match(top(115), /^ ── A10 · 5\.9k to compact ─+ Pi redesign ── $/);
-  assert.match(top(24), /A10 · 5\.9k/);
+  assert.match(top(115), /^ ── A10 ─+ Pi redesign ── $/);
+  assert.doesNotMatch(top(24), /5\.9k/);
+  events.emit("dotfiles:fleet-footer", { label: "2 agents ↓" });
+  await waitForRibbon(/medium · 5\.9k to compact · 2 agents ↓/);
+  await waitForRibbon(/5\.9k · 2 agents ↓/, 30);
+  events.emit("dotfiles:fleet-footer", {});
   editor.handleInput("a");
   assert.equal(editor.render(36).length, 3);
-  assert.match(top(115), /^ ╭─ A10 · 5\.9k to compact ─+ Pi redesign ─╮ $/);
+  assert.match(top(115), /^ ╭─ A10 ─+ Pi redesign ─╮ $/);
   sessionName = undefined;
   statuses.clear();
   editor.setText(Array.from({ length: 40 }, (_, i) => String(i)).join("\n"));
   for (let i = 0; i < 30; i++) editor.handleInput("\x1b[A");
-  assert.match(top(36), /5\.9k/);
+  assert.doesNotMatch(top(36), /5\.9k/);
   assert.match(plain(editor.render(36).at(-1)), /↓ \d+ more/);
   editor.setText("draft");
   await checkNotice(176800, / 0 to compact/);
-  await checkNotice(152800, activeEdge, 500000);
+  await checkNotice(152800, /medium +$/, 500000);
   await checkNotice(301000, /24k to compact/, 500000);
   autoCompact = false;
-  await checkNotice(301000, activeEdge, 500000);
+  await checkNotice(301000, /medium +$/, 500000);
   autoCompact = true;
   await checkNotice(208000, /52k to compact/, 400000);
-  await checkNotice(208000, activeEdge, 400001);
+  await checkNotice(208000, /medium +$/, 400001);
   await checkNotice(176450, /350 to compact/);
-  await checkNotice(null, activeEdge);
+  await checkNotice(null, /medium +$/);
   ctx.getContextUsage = originalUsage;
   const originalModel = ctx.model;
   for (const [provider, id, name, label] of [
@@ -402,6 +405,8 @@ try {
     roster.refresh();
     assert.deepEqual(fleetFrame(), idleFrame, "the workflow's usage-only summary is also hidden");
 
+    mountFleetSummary(["  2 active agents · 1 waiting · ↓/← to inspect"]);
+    assert.match(fleetFrame()[0], /2 agents · \? 1 ↓/);
     mountFleetSummary([themes.theme.fg("muted", "  0 active agents · ↓/← to inspect")]);
     assert.deepEqual({ retainedCapacity, narrowCapacity, explicitZero: fleetFrame() },
       { retainedCapacity: idleFrame, narrowCapacity: narrowIdleFrame, explicitZero: idleFrame });

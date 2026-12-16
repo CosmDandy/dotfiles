@@ -68,6 +68,28 @@ function fixture(t, state, options) {
     advance(ms) { now += ms; }, redraws: () => redraws };
 }
 
+test("FleetView highlights only blocking requests until reply", t => {
+  const job = linked(1, "basic", 500, 300);
+  job.steps[0].startedAt = 91_000;
+  const state = stateWith(workflowWith(job.steps), [job]);
+  const request = { runId: job.asyncId, agent: "basic", childIndex: 0, expectsReply: true };
+  state.fleetRequests = new Map([["req", request]]);
+  const f = fixture(t, state);
+  assert.match(plain(f.frame(120))[0], /1 active agent · 1 waiting/);
+  f.key("\x1b[B");
+  const frame = () => plain(f.frame(120)).join("\n");
+  assert.match(frame(), /\? basic/);
+  assert.doesNotMatch(frame(), /9s/);
+  state.fleetRequests.clear();
+  f.roster.refresh();
+  assert.match(frame(), /● basic/);
+  assert.doesNotMatch(frame(), /\? basic/);
+  state.fleetRequests.set("update", { ...request, expectsReply: false });
+  f.advance(1000);
+  f.roster.refresh();
+  assert.match(frame(), /● basic.*10s/);
+});
+
 test("FleetView groups completed workflow steps and lays out actual child tokens on wide and narrow terminals", t => {
   const children = [linked(1, "skeptic", 28_700, 25_700), linked(2, "performance-audit", 19_600, 13_900), linked(3, "skeptic", 40_800, 38_100)];
   const workflow = workflowWith([...children.map(child => child.steps[0]), ...Array.from({ length: 3 }, (_, i) => step(`done-${i}`, `old-${i}`, "complete"))]);

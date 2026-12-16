@@ -31,6 +31,7 @@ const time = Type.String({ pattern: "^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\
 const snapshot = object({ version: Type.Literal(1), plan, updatedAt: time, starts: Type.Record(item.properties.id, time) });
 type Progress = Static<typeof snapshot>;
 type Plan = Static<typeof plan>;
+export type ProgressReport = { label: string; plan: Plan };
 
 function directory(group: string) {
   if (!uuid.test(group)) throw new Error("Invalid progress group.");
@@ -128,6 +129,7 @@ export function registerProgressReader(pi: ExtensionAPI) {
     parameters: object({ group: Type.Optional(Type.String()) }),
     async execute(_id, { group }, _signal, _update, ctx) {
       const lines: string[] = [];
+      const reports: ProgressReport[] = [];
       for (const entry of ctx.sessionManager.getBranch()) {
         if (entry.type !== "custom" || entry.customType !== entryType) continue;
         const task = entry.data as { group: string; label: string };
@@ -141,10 +143,11 @@ export function registerProgressReader(pi: ExtensionAPI) {
         }
         for (const file of files.filter(name => name.endsWith(".json"))) {
           const progress = readProgress(join(dir, file));
+          if (progress) reports.push({ label: task.label, plan: progress.plan });
           lines.push(`${task.label} [${task.group}] · ${group ? progressDetail(progress) : progressSummary(progress)}`);
         }
       }
-      return { content: [{ type: "text", text: lines.join("\n") || noProgress }], details: {} };
+      return { content: [{ type: "text", text: lines.join("\n") || noProgress }], details: { reports } };
     },
   });
 }

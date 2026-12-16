@@ -7,6 +7,7 @@ import { stripVTControlCharacters } from "node:util";
 import { formatReadLineRange, getLanguageFromPath, getMarkdownTheme, highlightCode, isEditToolResult, isToolCallEventType } from "@earendil-works/pi-coding-agent";
 import type { CodemodeToolDetails, ExtensionAPI, Theme, ToolRenderers } from "@earendil-works/pi-coding-agent";
 import { colorToRgb, mixColors, parseColor, rgbColor, Markdown, Text, sliceByColumn, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import type { ProgressReport } from "../agents/progress.ts";
 import { registerSubagentChat } from "../subagents/chat-card.ts";
 import { editScopeLanguage, readEditSnapshot, resolveEditScopes } from "./edit-scopes.ts";
 import type { DiffScopeLabels } from "./edit-scopes.ts";
@@ -27,6 +28,43 @@ const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 // Keep contrast subtle: lighter than the Solarized dark canvas, darker than the light canvas.
 const expandedBackgrounds = { dark: rgbColor(10, 51, 62), light: rgbColor(241, 234, 215) };
 const lightTimingBackground = rgbColor(255, 249, 234);
+
+function progressRows(reports: ProgressReport[], theme: Theme, expanded: boolean, padding: string, width: number) {
+  const lines: string[] = [];
+  const add = (text: string, indent = "") => {
+    if (expanded) lines.push(...indentedLines(text, padding + " " + indent, width));
+    else lines.push(truncateToWidth(padding + "  " + text, width));
+  };
+  const priority = ({ plan }: ProgressReport) => plan.decision ? 0 : plan.blocker ? 1
+    : plan.items.some(item => item.state === "active") ? 2 : plan.items.some(item => item.state === "pending") ? 3 : 4;
+  const ordered = reports.toSorted((a, b) => priority(a) - priority(b));
+  for (const { label, plan } of expanded ? ordered : ordered.slice(0, 8)) {
+    const { items, blocker, decision } = plan;
+    const current = items.find(item => item.state === "active") ?? items.find(item => item.state === "pending");
+    const done = items.filter(item => item.state === "done").length;
+    const title = clean(label).replace(/\s+/g, " ");
+    const mark = decision ? theme.fg("warning", "?") : blocker ? theme.fg("warning", "!")
+      : !current ? theme.style("✓", toolStatusStyle(theme, "success")) : theme.fg("muted", current.state === "active" ? "●" : "◌");
+    const summary = decision?.question ?? blocker ?? current?.outcome;
+    add(mark + " " + theme.fg("muted", done + "/" + items.length) + " " + theme.fg("toolOutput", title) +
+      (!expanded && summary ? theme.fg(blocker ? "warning" : "muted", " · " + clean(summary)) : ""));
+    if (!expanded) continue;
+    for (const item of items) {
+      const icon = item.state === "done" ? "✓" : item.state === "active" ? "●" : "◌";
+      add(theme.fg("toolOutput", icon + " " + clean(item.outcome)), "  ");
+      if (item.evidence) add(theme.fg("muted", "Evidence: " + clean(item.evidence)), "    ");
+      if (item.nextCheck) add(theme.fg("muted", "Next: " + clean(item.nextCheck)), "    ");
+    }
+    if (blocker) add(theme.fg("warning", "Blocked: " + clean(blocker)), "  ");
+    if (decision) {
+      add(theme.fg("warning", "Decision: " + clean(decision.question)), "  ");
+      add(theme.fg("muted", "Alternative: " + clean(decision.alternative)), "  ");
+    }
+  }
+  if (!expanded && reports.length > 8) add(theme.fg("muted", "… " + (reports.length - 8) + " more"));
+  if (!reports.length) add(theme.fg("muted", "No progress reported"));
+  return expandedRows(lines, expanded, width, theme);
+}
 
 function compactToolWidth(width: number): number {
   return Math.max(1, Math.floor(width * 0.7));
@@ -788,6 +826,14 @@ function indentedLines(text: string, padding: string, width: number): string[] {
     .map(row => truncateToWidth(indent + row, width));
 }
 
+function errorPreview(log: string, padding: string, width: number, theme: Theme): string[] {
+  const lines = indentedLines(log, padding, Math.min(width, 88));
+  if (lines.length <= 4) return lines;
+  const hidden = lines.length - 3;
+  const more = quietMetadata(theme, `… +${hidden} lines`);
+  return [...lines.slice(0, 3), truncateToWidth(padding + " " + more, width)];
+}
+
 type CodemodeCall = CodemodeToolDetails["calls"][number];
 type BashInput = { command: string; summary?: BashPreview | null; argsHead?: string };
 
@@ -1183,6 +1229,7 @@ export default function compactTools(pi: ExtensionAPI) {
   pi.registerToolRenderer((toolName, next) => {
     if (toolName === "subagent") return subagentChat(next());
 
+    const progress = toolName === "agent_progress";
     const mcp = toolName.startsWith("mcp__");
     const [server, action] = mcp ? toolName.slice(5).split(/__(.*)/, 2) : [];
     const list = listTools.has(toolName);
@@ -1226,12 +1273,12 @@ export default function compactTools(pi: ExtensionAPI) {
           removed: compactStats.removed + compactStats.modified,
           modified: 0,
         } : compactStats;
-        const label = service ? service : exa ? `${searchMcp ? "search" : "fetch"} · exa`
+        const label = progress ? "agent progress" : service ? service : exa ? `${searchMcp ? "search" : "fetch"} · exa`
           : clean(action ? `${action.replaceAll("_", " ")} · ${server}` : toolName);
         const target = action === "propose_note" && proposal ? args?.title
           : cardTool ? args?.object_name ?? args?.path : knowledge ? searchMcp ? args?.text : args?.path : args?.query;
         const urls = exa && !searchMcp && Array.isArray(args?.urls) ? args.urls : [];
-        const argsPreview = service ? clean([args?.query, args?.server, args?.uri].filter(x => typeof x === "string").join(" · ") || (toolName.startsWith("list_") ? "all servers" : "")).replace(/\s+/g, " ") : friendlyMcp
+        const argsPreview = progress ? "" : service ? clean([args?.query, args?.server, args?.uri].filter(x => typeof x === "string").join(" · ") || (toolName.startsWith("list_") ? "all servers" : "")).replace(/\s+/g, " ") : friendlyMcp
           ? searchMcp && typeof target === "string" ? preview({ query: JSON.stringify(target) })
             : cardTool && typeof target === "string" ? clean(proposal && action === "propose_note" ? target : basename(target, ".md")).replace(/\s+/g, " ")
             : knowledge && typeof target === "string"
@@ -1267,7 +1314,7 @@ export default function compactTools(pi: ExtensionAPI) {
         const showLimit = limit !== undefined && elapsedMs !== undefined &&
           elapsedMs >= (context.isPartial ? minToolTimingMs : limit * 1000 * 0.8);
         const timeout = expanded && limit !== undefined ? ` (timeout ${limit} s)` : "";
-        const argumentsText = expanded && !codemode && !list && !friendlyMcp && !["bash", "edit", "read"].includes(toolName)
+        const argumentsText = expanded && !progress && !codemode && !list && !friendlyMcp && !["bash", "edit", "read"].includes(toolName)
           ? clean(JSON.stringify(args ?? {}, null, 2)) : "";
         const render = (width: number) => {
           const timedOut = failed && context.state.bashTimedOut;
@@ -1393,9 +1440,16 @@ export default function compactTools(pi: ExtensionAPI) {
       },
       renderResult(result, { expanded, isPartial }, theme, context) {
         const startedAt = context.state.pulseStartedAt;
+        context.state.foldConsecutive = !isPartial && !context.isError && (context.durationMs ?? 0) < minToolTimingMs &&
+          (bash || list || mcp || service || toolName === "read" || toolName === "write" || toolName === "tool_search" || codemode);
+        if (progress && !context.isError && !isPartial) {
+          const reports = (result.details as { reports?: ProgressReport[] } | undefined)?.reports;
+          if (reports) return cacheLines(width => progressRows(reports, theme, expanded, " ".repeat(context.outputPad), width));
+        }
         if (codemode) {
           const calls = (result.details as CodemodeToolDetails | undefined)?.calls ?? [];
           context.state.codemodeCalls = calls;
+          if (calls.some(call => call.status !== "ok" || (call.durationMs ?? 0) >= minToolTimingMs)) context.state.foldConsecutive = false;
           const inputs = nestedBashInputs(calls, context.toolCallId, codemodeBash.get(context.toolCallId));
           const source = expanded && typeof context.args?.code === "string" ? clean(context.args.code) : "";
           const padding = " ".repeat(context.outputPad);
@@ -1427,7 +1481,7 @@ export default function compactTools(pi: ExtensionAPI) {
               const log = (context.isError ? theme.style(output, toolStatusStyle(theme, "error")) : theme.fg("toolOutput", output))
                 + (output.includes("\x1b[") ? "\x1b[0m" : "");
               if (expanded) section("Output", indentedLines(log, padding + " ", width));
-              else lines.push(...indentedLines(log, padding, width));
+              else lines.push(...errorPreview(log, padding, width, theme));
             }
             const hidden = calls.length - shown.length;
             if (hidden && shown.length > 0) {
@@ -1564,6 +1618,7 @@ export default function compactTools(pi: ExtensionAPI) {
             return tail.rows.map(row => truncateToWidth(indent + quietMetadata(theme, row), width));
           }
           const output = readOutput();
+          if (!expanded && context.isError) return errorPreview(theme.style(output, toolStatusStyle(theme, "error")), padding, compactToolWidth(width), theme);
           if (cardTool && !isPartial && !context.isError) {
             const card = knowledgeCard(action, knowledgeResponse(output, result.structuredContent));
             if (card) {

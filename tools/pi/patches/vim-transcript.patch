@@ -1435,3 +1435,74 @@ index 3e2a786..ca49ba5 100644
  	}
  
  	private notifyChanged(): void {
+--- a/packages/coding-agent/src/modes/interactive/components/tool-execution.ts
++++ b/packages/coding-agent/src/modes/interactive/components/tool-execution.ts
+@@ -8,4 +8,5 @@
+ 	Spacer,
+ 	Text,
++	truncateToWidth,
+ 	type TUI,
+ 	type TuiMouseEvent,
+@@ -247,7 +248,25 @@
+ 		super.invalidate();
+ 		this.updateDisplay();
++	}
++
++	groupSize = 1;
++	groupOpen = false;
++
++	get groupKey(): string | undefined {
++		if (this.isPartial || !this.result || this.result.isError || this.hideComponent || this.expanded) return;
++		if (!this.rendererState.foldConsecutive || this.imageComponents.length) return;
++		return this.toolName;
+ 	}
+ 
+ 	override render(width: number): readonly string[] {
++		if (!this.groupSize) return [];
++		if (this.groupSize === 1) return this.renderTool(width);
++		const label = this.toolName.replace(/^mcp__/, "").replaceAll("__", " · ");
++		const header = theme.fg("muted", this.groupOpen ? "▾ " : "▸ ") + theme.fg("toolTitle", label) + theme.fg("muted", " ×" + this.groupSize);
++		const lines = ["", truncateToWidth(" ".repeat(this.outputPad) + header, width)];
++		return this.groupOpen ? lines.concat(this.renderTool(width)) : lines;
++	}
++
++	private renderTool(width: number): readonly string[] {
+ 		if (this.argsPending) this.updateDisplay();
+ 		if (this.hideComponent) {
+@@ -285,4 +304,13 @@
+ 
+ 	override handleMouse(event: TuiMouseEvent): ReturnType<Container["handleMouse"]> {
++		if (this.groupSize > 1) {
++			if (event.y === 1 && event.type === "click" && event.button === "left") {
++				this.groupOpen = !this.groupOpen;
++				this.ui.requestRender();
++				return { handled: true, target: { component: this, originX: event.screenX - event.x, originY: event.screenY - event.y, width: event.width, height: event.height } };
++			}
++			if (!this.groupOpen || event.y < 2) return undefined;
++			event = { ...event, y: event.y - 2, height: event.height - 2 };
++		}
+ 		if (!this.hasRendererDefinition() || this.getRenderShell() !== "self") return super.handleMouse(event);
+ 		if (event.y <= 0 || event.y > this.selfRenderHeight) return undefined;
+--- a/packages/coding-agent/src/modes/interactive/vim-transcript.ts
++++ b/packages/coding-agent/src/modes/interactive/vim-transcript.ts
+@@ -438,5 +438,19 @@
+ 	override render(width: number): readonly string[] {
+ 		const selected = this.focused ? this.selected : undefined;
+-		for (const tool of this.children.filter(isTool)) tool.setResultHidden(selected !== undefined && tool !== this.detail?.block);
++		let leader: ToolExecutionComponent | undefined;
++		for (const child of this.children) {
++			if (isTool(child)) child.setResultHidden(selected !== undefined && child !== this.detail?.block);
++			if (!(child instanceof ToolExecutionComponent)) {
++				if (leader && child instanceof AssistantMessageComponent && !child.render(width).length) continue;
++				leader = undefined;
++				continue;
++			}
++			child.groupSize = 1;
++			const key = selected ? undefined : child.groupKey;
++			if (leader && key && leader.groupKey === key) {
++				leader.groupSize++;
++				if (!leader.groupOpen) child.groupSize = 0;
++			} else leader = key ? child : undefined;
++		}
+ 		const source = super.render(width);
+ 		const opening = this.opening;

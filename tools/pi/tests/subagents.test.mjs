@@ -200,7 +200,7 @@ export default pi => {
   send("M-g");
   await waitFor(() => /\bA10\b/.test(frame()), "Agents status");
   prompt("basic_delegate_probe");
-  await waitFor(() => frame().includes("DONE basic_delegate_probe") && /^ subagents · Verify shell access · basic 40 tok +\d+ s *$/m.test(frame()), "single basic launch with title");
+  await waitFor(() => frame().includes("DONE basic_delegate_probe") && /^ subagents · Verify shell access · basic 40 tok *$/m.test(frame()), "single basic launch with title");
   const basicParent = requests().find(r => r.key === "basic_delegate_probe" && r.phase === "start");
   assert.match(basicParent.systemPrompt, /10 concurrent subagents/);
   assert.match(basicParent.systemPrompt, /Only the parent delegates/);
@@ -217,18 +217,18 @@ export default pi => {
   assert.equal(basicChild.reasoning, "medium");
   prompt("/run scout child_fresh_sentinel");
   await waitFor(() => /^ subagents · scout *$/m.test(frame()) && /^ {5}└ shell · sleep 3\s*;/m.test(frame()), "aligned inline slash shell preview");
-  await waitFor(() => requests().some(r => r.key === "child_fresh_sentinel" && r.result) && /^ subagents · child_fresh_sentinel · scout 40 tok +\d+ s *$/m.test(frame()), "fresh run with default virtual model");
+  await waitFor(() => requests().some(r => r.key === "child_fresh_sentinel" && r.result) && /^ subagents · child_fresh_sentinel · scout 40 tok *$/m.test(frame()), "fresh run with default virtual model");
   prompt("/run code-reviewer[model=probe/main] child_specialist_sentinel");
-  await waitFor(() => requests().some(r => r.key === "child_specialist_sentinel" && r.result) && /^ subagents · child_specialist_sentinel · code-reviewer 40 tok +\d+ s *$/m.test(frame()), "specialist with no tool allowlist");
+  await waitFor(() => requests().some(r => r.key === "child_specialist_sentinel" && r.result) && /^ subagents · child_specialist_sentinel · code-reviewer 40 tok *$/m.test(frame()), "specialist with no tool allowlist");
   prompt("/run reviewer[model=probe/main:xhigh] child_fork_sentinel --fork");
-  await waitFor(() => requests().some(r => r.key === "child_fork_sentinel" && r.phase === "end") && /^ subagents · child_fork_sentinel · reviewer 20 tok +\d+ s *$/m.test(frame()), "fork run with a per-run override");
+  await waitFor(() => requests().some(r => r.key === "child_fork_sentinel" && r.phase === "end") && /^ subagents · child_fork_sentinel · reviewer 20 tok *$/m.test(frame()), "fork run with a per-run override");
   prompt("/run scout[model=probe/outside] child_outside_sentinel");
   await waitFor(() => frame().includes("outside the configured subagent model scope"), "model-scope rejection");
   prompt("parallel_probe");
   await waitFor(() => /^ subagents · scout, reviewer *$/m.test(frame()) && /└ shell · .*foreground_ stdout/.test(frame()), "parallel live card and command preview");
   await waitFor(() => /^ {5}Review second batch\b/m.test(frame()) && /^ {3}● Scan first batch\b/m.test(frame())
     && /└ shell · .*foreground_ stdout/.test(frame()), "only the running child has a dot");
-  await waitFor(() => frame().includes("DONE parallel_probe") && /^ subagents · Scan first batch · scout 40 tok, Review second batch · reviewer 20 tok +\d+ s *$/m.test(frame()), "parallel result with final token counts and titles");
+  await waitFor(() => frame().includes("DONE parallel_probe") && /^ subagents · Scan first batch · scout 40 tok, Review second batch · reviewer 20 tok *$/m.test(frame()), "parallel result with final token counts and titles");
   prompt("background_card_probe");
   const liveCard = () => /^ {5}└ shell · sleep 12\s*;.*$/m.test(frame());
   await waitFor(liveCard, "background shell preview after the parent returned");
@@ -263,7 +263,7 @@ export default pi => {
   await waitFor(() => liveCard() && footerAgents(1), "footer updates as the first child finishes");
   await checkLiveDot(1);
   await waitFor(() => requests().some(r => r.key === "child_card_first_sentinel" && r.result?.some(x => x.text === "private_stdout")), "background shell completed");
-  const settledCard = () => !liveCard() && /^ subagents · child_card_first_sentinel · scout 80 tok, child_card_second_sentinel · reviewer 30 tok +\d+ s *$/m.test(frame());
+  const settledCard = () => !liveCard() && /^ subagents · child_card_first_sentinel · scout 80 tok, child_card_second_sentinel · reviewer 30 tok(?: +[1-9]\d+ s)? *$/m.test(frame());
   await waitFor(settledCard, "background compact history");
   const fleetIdle = () => !/agents? ↓|\b\d+ active agents?\b|\bAsync runs \d+\//.test(frame());
   await waitFor(fleetIdle, "last background child clears the footer without a native capacity row");

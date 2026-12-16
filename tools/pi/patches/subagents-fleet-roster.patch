@@ -427,3 +427,32 @@
      this.prepaint = void 0;
      this.clearWorkflowCoverage();
      if (this.timer) clearInterval(this.timer);
+--- a/bundle/chunk-4DA22WRU.js
++++ b/bundle/chunk-4DA22WRU.js
+@@ -8869,4 +8869,5 @@
+     parentWake
+   });
++  state.fleetRequests = supervisorChannel.pending;
+   const waitSubscriptionManager = createWaitSubscriptionManager(wakingPi, state);
+   const mainWatchdog = registerMainWatchdog(pi, { slashCommand: slashCommandsEnabled });
+--- a/bundle/chunk-ZWGOHOGI.js
++++ b/bundle/chunk-ZWGOHOGI.js
+@@ -3734,4 +3734,10 @@
+     }
+     this.entries = collectFleetStatusEntries(this.state);
++    for (const request of this.state.fleetRequests?.values() ?? []) {
++      if (!request.expectsReply) continue;
++      const id = request.runId + ":" + request.childIndex;
++      const entry = this.entries.find(row => row.agent === request.agent && (row.key === "async:" + id || row.key === "foreground-active:" + id));
++      if (entry?.state === "running") entry.state = "waiting";
++    }
+     this.workflowSnapshots.clear();
+     if (this.active && !this.inspectorOpen && !this.state.fleetInspectorOpen && this.onWorkflowCoverageChange) {
+@@ -3918,5 +3924,6 @@
+       const paneAttention = projectEntries.filter((entry) => entry.projectPane && projectPaneNeedsAttention(entry.projectPane)).length;
+       const panes = projectEntries.length > 0 ? `${projectEntries.length} pane${projectEntries.length === 1 ? "" : "s"}${paneAttention ? ` (${paneAttention} \u26A0)` : ""}` : "";
+-      const label = [agents, asyncRuns, panes].filter(Boolean).join(" \xB7 ");
++      const waiting = workEntries2.filter(entry => entry.state === "waiting").length;
++      const label = [agents, waiting ? waiting + " waiting" : "", asyncRuns, panes].filter(Boolean).join(" \xB7 ");
+       const nativeUsage = formatFleetTokens(tokens, window, nativeEntries.length);
+       const usage = hasWorkflow ? nativeEntries.length > 0 ? `standalone: ${nativeUsage} \xB7 workflow usage on child rows` : "usage on child rows" : nativeUsage;

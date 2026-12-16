@@ -13,7 +13,7 @@ function compactModel(modelThinking = "") {
 }
 
 function elapsed(ms) {
-  if (ms === undefined) return "";
+  if (ms === undefined || ms < 10_000) return "";
   const seconds = Math.max(0, Math.round(ms / 1000));
   return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
 }
@@ -72,6 +72,7 @@ export function createFleetRosterPaint(tree, available, theme, now, checklistSum
       return theme.style("●", { fg: mixColors(base, theme.colors.error, phase, "srgb") });
     }
     if (state === "pending" || state === "queued" || state === "planned") return quiet("◌");
+    if (state === "waiting") return theme.fg("warning", "?");
     if (state === "blocked") return error("!");
     if (state === "failed" || state === "error") return error("✗");
     if (state === "complete" || state === "completed") return success("✓");
@@ -139,7 +140,7 @@ export function createFleetRosterPaint(tree, available, theme, now, checklistSum
     const labelRoom = Math.max(0, Math.min(showModel ? nameEdge : leftWidth, info.prefix + maxNameWidth) - info.prefix);
     const name = labelRoom > ordinal.length ? truncateToWidth(label, labelRoom - ordinal.length) + ordinal : truncateToWidth(label, labelRoom);
     const colored = state === "blocked" || state === "failed" || state === "error" ? error(name)
-      : completed(row) ? success(name) : theme.fg("toolTitle", name);
+      : state === "waiting" ? theme.fg("warning", name) : completed(row) ? success(name) : theme.fg("toolTitle", name);
     let left = prefix + colored;
     if (showModel && (model.label || model.effort)) {
       const tone = Object.hasOwn(effortTones, model.effort) ? effortTones[model.effort] : undefined;

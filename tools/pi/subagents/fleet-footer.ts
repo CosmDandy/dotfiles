@@ -35,7 +35,8 @@ export function fleetFooterContext(pi: ExtensionAPI) {
                 summary = stripVTControlCharacters(widget.render(120)[0] ?? "").trim();
               }
               const count = Number(/^(\d+) active agents?\b/.exec(summary)?.[1]);
-              const label = count > 0 ? `${count} agent${count === 1 ? "" : "s"} ↓` : undefined;
+              const waiting = /· (\d+) waiting\b/.exec(summary)?.[1];
+              const label = count > 0 ? `${count} agent${count === 1 ? "" : "s"}${waiting ? ` · ? ${waiting}` : ""} ↓` : undefined;
               const capacityOnly = /^Async runs \d+\/(?:\d+|∞)(?: · (?:↓ 0 tokens|usage on child rows) · ↓\/← to inspect)?$/.test(summary);
               const workflowOnly = summary === "usage on child rows · ↓/← to inspect";
               return publish(label) && (label || count === 0 || capacityOnly || workflowOnly) ? [] : lines;

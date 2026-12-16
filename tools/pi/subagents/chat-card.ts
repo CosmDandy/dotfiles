@@ -44,7 +44,7 @@ type QuietMetadata = (theme: Theme, text: string) => string;
 
 const clean = (s: string | undefined) => typeof s === "string" ? stripToolControls(s.slice(0, 1024)).replace(/[\p{Cc}\p{Cf}]+/gu, " ").trim() : "";
 const firstLine = (s: string | undefined) => clean(s?.trimStart().split("\n", 1)[0]);
-const elapsed = (ms: number) => ms < 60_000 ? `${Math.floor(ms / 1000)} s` : `${Math.floor(ms / 60_000)} m ${Math.floor(ms / 1000) % 60} s`;
+const elapsed = (ms: number) => ms < 10_000 ? "" : ms < 60_000 ? `${Math.floor(ms / 1000)} s` : `${Math.floor(ms / 60_000)} m ${Math.floor(ms / 1000) % 60} s`;
 const tokenText = (n: number) => n < 1000 ? `${n} tok` : `${(n / 1000).toFixed(1).replace(/\.0$/, "")}k tok`;
 const durationOf = (v: { startedAt?: number; endedAt?: number }) => v.startedAt !== undefined && v.endedAt !== undefined ? Math.max(0, v.endedAt - v.startedAt) : undefined;
 const textOf = (result: Result) => firstLine(result.content?.find(c => c.type === "text")?.text
