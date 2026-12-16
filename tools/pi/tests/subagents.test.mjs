@@ -262,7 +262,7 @@ export default pi => {
   assert.doesNotMatch(frame(), /Run fan-out:|for full output/);
   const footerAgents = count => new RegExp(`^ {3}main · xhigh · [\\d.]+% · ${count} agents? ↓`, "mi").test(frame());
   await waitFor(() => footerAgents(2), "two agents in the footer's left group");
-  assert.match(frame(), /^ {3}A10\b/m);
+  assert.match(frame(), /^ ╭─ A10\b/m);
   assert.doesNotMatch(frame(), /↓\/← to inspect/);
   send("Down");
   const roster = () => frame().includes("↑↓/jk select · enter inspect · esc back");
@@ -297,13 +297,13 @@ export default pi => {
       if (!line.includes('"customType":"subagent-notify"')) return false;
       return JSON.parse(line).details?.runs?.some(run => run.childOutputs?.some(child => child.agent === "scout"));
     })), "background completion receipt persisted");
-  await waitFor(() => /^ {3}A10 +· Ready *$/m.test(frame()) &&
+  await waitFor(() => /^ ╭─ A10 ─+ · Ready ─╮ *$/m.test(frame()) &&
     requests().some(r => r.key === "child_card_second_sentinel" && r.model === "main" && r.phase === "end"), "parent idle after the completion notice");
   prompt("/reload");
   await waitFor(() => /reloaded/i.test(frame()) && settledCard(), "compact history survives reload");
-  if (!/^ {3}A10\b/m.test(frame())) {
+  if (!/^ ╭─ A10\b/m.test(frame())) {
     send("M-g");
-    await waitFor(() => /^ {3}A10\b/m.test(frame()), "restore Agents after reload");
+    await waitFor(() => /^ ╭─ A10\b/m.test(frame()), "restore Agents after reload");
   }
   prompt("/run scout child_bg_sentinel --bg");
   await waitFor(() => requests().some(r => r.key === "child_bg_sentinel" && r.model === "other" && r.result?.some(item => item.text.trim() === "pi_shell_ok")), "background child Bash result");
@@ -335,7 +335,7 @@ export default pi => {
   writeFileSync(join(directory, ".release-execute-1"), "");
   await waitFor(() => executeStarted(executeFleet[10]), "queued Execute child starts after a slot is freed");
   for (const [i] of executeFleet.entries()) writeFileSync(join(directory, `.release-execute-${i + 1}`), "");
-  await waitFor(() => fleetIdle() && /^ {3}A10 +· Ready *$/m.test(frame()), "Execute fleet drains before Foreman");
+  await waitFor(() => fleetIdle() && /^ ╭─ A10 ─+ · Ready ─╮ *$/m.test(frame()), "Execute fleet drains before Foreman");
   prompt("/foreman");
   await waitFor(() => /\bFOREMAN\b/.test(frame()), "Foreman mode");
   prompt("foreman_direct_write");
@@ -413,9 +413,9 @@ export default pi => {
   const settledFleet = () => /^ subagents · replacement \d+ tok +\d+ s\s*$/m.test(frame()) &&
     /^ subagents · fleet-10 .*acceptance rejected/m.test(tmux("capture-pane", "-p", "-S", "-", "-t", pane));
   await waitFor(settledFleet, "same compact success and failure cards");
-  await waitFor(() => /^ {3}FOREMAN +· Ready *$/m.test(frame()) && fleetIdle(), "last Foreman worker clears the footer without a native capacity row");
+  await waitFor(() => /^ ╭─ FOREMAN ─+ · Ready ─╮ *$/m.test(frame()) && fleetIdle(), "last Foreman worker clears the footer without a native capacity row");
   await waitFor(() => requests().some(r => /^child_fleet_(?:\d+|replacement)_sentinel$/.test(r.key ?? "") && r.model === "main" && r.phase === "end") &&
-    /^ {3}FOREMAN +· Ready *$/m.test(frame()), "coalesced fleet completion reply settles before reload");
+    /^ ╭─ FOREMAN ─+ · Ready ─╮ *$/m.test(frame()), "coalesced fleet completion reply settles before reload");
   prompt("/reload");
   await waitFor(() => /reloaded/i.test(frame()) && settledFleet(), "Foreman compact terminal cards replay");
   await waitFor(() => !/agents? ↓/.test(frame()), "all foreground footer jobs released");

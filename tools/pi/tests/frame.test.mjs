@@ -120,7 +120,7 @@ const assistant = (overrides = {}) => ({
 });
 const sessionFile = join(agentDir, "cache", "statusline", "sessions", `${process.pid}.json`);
 const ownSession = () => JSON.parse(readFileSync(sessionFile, "utf8"));
-const wave = /^\s*[⠂⠒⠲⠴⠤⠠]\s*$/;
+const wave = /^ ╭─+ [⠂⠒⠲⠴⠤⠠] ─╮ $/;
 async function start() {
   now = 10_000;
   await emit("agent_start");
@@ -199,9 +199,9 @@ try {
   activeTools = [...buildTools, "subagent"];
   await modeEvent("session_start");
   assert.deepEqual(activeTools, buildTools, "resumed tools cannot enable Agents by default");
-  assert.match(top(), /^ +· Ready {3}$/);
-  const neutralFrame = editor.render(151)[1];
-  assert.ok(neutralFrame.includes(`${themes.theme.getFgAnsi("borderMuted")}╭`));
+  assert.match(top(), /^ ╭─+ · Ready ─╮ $/);
+  const neutralFrame = editor.render(151).at(-1);
+  assert.ok(editor.render(151)[0].includes(`${themes.theme.getFgAnsi("borderMuted")}╭`));
   const sections = {};
   await modeEvent("before_agent_start", { systemPromptOptions: { sections } });
   assert.match(sections.work_mode, /Pair.*wait for the user/);
@@ -215,24 +215,24 @@ try {
   menu = undefined;
   await profileShortcut.handler(modeContext);
   assert.equal(menu, undefined, "cycling does not open the selector");
-  assert.match(top(), /^ {3}AUTONOMOUS +· Ready {3}$/);
+  assert.match(top(), /^ ╭─ AUTONOMOUS ─+ · Ready ─╮ $/);
   await modeEvent("before_agent_start", { systemPromptOptions: { sections } });
   assert.match(sections.work_mode, /Autonomous.*verification/);
   assert.match(sections.work_mode, /Ask only when stuck: the same failure twice with no new hypothesis/);
   assert.ok(editor.render(151)[0].includes(themes.theme.fg("thinkingText", "AUTONOMOUS")));
-  assert.equal(editor.render(151)[1], neutralFrame);
-  assert.doesNotMatch(plain(editor.render(151)[2]), /EXECUTE/);
-  assert.doesNotMatch(editor.render(151)[2], /\x1b\[48;/);
+  assert.equal(editor.render(151).at(-1), neutralFrame);
+  assert.doesNotMatch(plain(editor.render(151)[1]), /EXECUTE/);
+  assert.doesNotMatch(editor.render(151)[1], /\x1b\[48;/);
   await toggleMode();
-  assert.notEqual(editor.render(151)[1], neutralFrame);
-  assert.match(top(), /^ {3}EXPLORE +· Ready {3}$/);
+  assert.notEqual(editor.render(151).at(-1), neutralFrame);
+  assert.match(top(), /^ ╭─ EXPLORE ─+ · Ready ─╮ $/);
   const exploreColor = rgbColor(111, 172, 207);
   assert.ok(editor.render(151)[0].includes(themes.theme.style("EXPLORE", { fg: exploreColor })));
   assert.doesNotMatch(editor.render(151).join(""), /\x1b\[48;/);
   editor.setText("x".repeat(145));
-  assert.doesNotMatch(plain(editor.render(151)[2]), /EXPLORE/);
-  assert.match(top(), /^ {3}EXPLORE/);
-  assert.equal(plain(editor.render(151).slice(2).join("")).match(/x/g)?.length, 145);
+  assert.doesNotMatch(plain(editor.render(151)[1]), /EXPLORE/);
+  assert.match(top(), /^ ╭─ EXPLORE/);
+  assert.equal(plain(editor.render(151).slice(1).join("")).match(/x/g)?.length, 145);
   editor.setText("");
   assert.deepEqual(activeTools, ["read", "grep", "mcp__knowledge__read", "mcp__context7__resolve_library_id", "mcp__context7__query_docs"]);
   for (const toolName of ["write", "edit", "bash", "codemode", "mcp__knowledge__propose_edit", "subagent"]) {
@@ -252,17 +252,17 @@ try {
   assert.deepEqual(globalThis.testCeiling.allowedAgents, []);
   await runSubagent();
   assert.match(notifications.pop(), /Switch to Execute before launching a subagent/);
-  assert.match(top(), /^ {3}EXPLORE/);
+  assert.match(top(), /^ ╭─ EXPLORE/);
   await modeEvent("before_agent_start", { systemPromptOptions: { sections } });
   assert.match(sections.work_mode, /switch to Execute/);
   assert.doesNotMatch(sections.work_mode, /subagent/);
   idle = false;
   await toggleMode();
   assert.equal(notifications.length, 1);
-  assert.match(top(), /^ {3}EXPLORE/);
+  assert.match(top(), /^ ╭─ EXPLORE/);
   idle = true;
   await toggleMode();
-  assert.match(top(), /^ {3}A10 +· Ready/);
+  assert.match(top(), /^ ╭─ A10 ─+ · Ready/);
   assert.ok(editor.render(151)[0].includes(themes.theme.fg("accent", "A10")));
   await modeEvent("before_agent_start", { systemPromptOptions: { sections } });
   assert.match(sections.work_mode, /Pair.*10 concurrent subagents.*Use the subagent tool/);
@@ -275,18 +275,18 @@ try {
   assert.equal(notifications.pop(), "Agent launched");
   idle = false;
   await agentsShortcut.handler(modeContext);
-  assert.match(top(), /^ {3}A10 +· Ready/);
+  assert.match(top(), /^ ╭─ A10 ─+ · Ready/);
   assert.equal(notifications.length, 2);
   idle = true;
   await profileShortcut.handler(modeContext);
-  assert.match(top(), /^ {3}AUTONOMOUS · A10/);
+  assert.match(top(), /^ ╭─ AUTONOMOUS · A10/);
   for (const limit of [50, 100]) {
     await agentsShortcut.handler(modeContext);
-    assert.match(top(), new RegExp(`^ {3}AUTONOMOUS · A${limit} `));
+    assert.match(top(), new RegExp(`^ ╭─ AUTONOMOUS · A${limit} `));
     assert.deepEqual(activeTools, [...buildTools, "subagent"]);
   }
   await agentsShortcut.handler(modeContext);
-  assert.match(top(), /^ {3}AUTONOMOUS +· Ready/);
+  assert.match(top(), /^ ╭─ AUTONOMOUS ─+ · Ready/);
   assert.deepEqual(activeTools, buildTools);
   activeTools = [...buildTools, "subagent"];
   await modeEvent("session_tree");
@@ -297,16 +297,16 @@ try {
   await modeEvent("before_agent_start", { systemPromptOptions: { sections } });
   assert.doesNotMatch(sections.work_mode, /subagent/);
   await profileShortcut.handler(modeContext);
-  assert.match(top(), /^ +· Ready {3}$/);
+  assert.match(top(), /^ ╭─+ · Ready ─╮ $/);
   await agentsShortcut.handler(modeContext);
-  assert.match(top(), /^ {3}A10 +· Ready/);
+  assert.match(top(), /^ ╭─ A10 ─+ · Ready/);
   await toggleMode();
   await modeEvent("session_shutdown", { reason: "reload" });
   assert.deepEqual(activeTools, buildTools);
   assert.equal(globalThis.testCeiling, undefined);
   statuses.set("work-mode", "FOREMAN · AUTONOMOUS");
-  assert.match(top(), /^ {3}FOREMAN · AUTONOMOUS +· Ready {3}$/);
-  assert.notEqual(editor.render(151)[1], neutralFrame);
+  assert.match(top(), /^ ╭─ FOREMAN · AUTONOMOUS ─+ · Ready ─╮ $/);
+  assert.notEqual(editor.render(151).at(-1), neutralFrame);
   statuses.clear();
   await delay(150);
   assert.equal(workingVisible, false);
@@ -323,7 +323,7 @@ try {
   assert.notStrictEqual(footer.render(151), cachedRibbon);
   assert.deepEqual(footer.render(151), cachedRibbon);
   assert.equal(widgets.size, 0, "no panel edges or padding widgets");
-  assert.match(top().trim(), /Ready$/);
+  assert.match(top(), /Ready ─╮ $/);
   const originalModel = ctx.model;
   for (const [provider, id, name, label] of [
     ["litellm", "gpt-6.3-astra", "gpt-6.3-astra", /^ {3}6\.3 Astra · medium · 24% +$/],
@@ -345,9 +345,9 @@ try {
   assert.doesNotMatch(plain(footer.render(151)[0]), /\$|[░█]|ctrl\+l|shift\+tab/);
   assert.doesNotMatch(plain(footer.render(151)[0]), /[◉○] \d+/, "one live session must not show session counters");
   assert.match(footer.render(151)[0], /\x1b\[2;32m24%/);
-  assert.equal(plain(editor.render(151)[1]), ` ╭${"─".repeat(147)}╮ `);
+  assert.equal(top(), ` ╭${"─".repeat(137)} · Ready ─╮ `);
   sessionName = "Shell timeout display";
-  assert.equal(plain(editor.render(151)[1]), ` ╭${"─".repeat(147)}╮ `);
+  assert.equal(top(), ` ╭${"─".repeat(137)} · Ready ─╮ `);
   assert.match(plain(footer.render(151)[0]), /Shell timeout display {3}$/);
   assert.equal(visibleWidth(footer.render(151)[0]), 151);
   assert.ok(fleetCtx, "managed pi-subagents received a session context");
@@ -432,16 +432,16 @@ try {
   assert.deepEqual(namedNarrowRows, narrowWidths.map(width => footer.render(width)), "a title that does not fit is hidden, not truncated");
   assert.match(plain(footer.render(151)[0]), /^ {3}GPT-6\.1 SOL · medium · 24% +$/);
   assert.equal(plain(editor.render(151).at(-1)), ` ╰${"─".repeat(147)}╯ `);
-  assert.ok(top().endsWith("· Ready   "));
-  assert.doesNotMatch(top(), /[─╭╮]/);
+  assert.equal(editor.render(151).length, 3);
+  assert.match(top(), /^ ╭─+ · Ready ─╮ $/);
   assert.equal(visibleWidth(top()), 151);
   assert.ok(!editor.render(151)[0].includes(themes.theme.getBgAnsi("customMessageBg")), "stock editor has no card background");
   assert.doesNotMatch(editor.render(151).join(""), /[┃╻╹▄▀]/);
   editor.setText("hello");
-  assert.match(plain(editor.render(151)[2]), /^ │ hello *│ $/);
-  assert.equal(editor.handleMouse({ type: "click", button: "left", x: 4, y: 2, width: 151, height: 4 })?.handled, true);
+  assert.match(plain(editor.render(151)[1]), /^ │ hello *│ $/);
+  assert.equal(editor.handleMouse({ type: "click", button: "left", x: 4, y: 1, width: 151, height: 3 })?.handled, true);
   editor.handleInput("!");
-  assert.equal(editor.getText(), "h!ello", "the frame and status row do not offset the mouse cursor");
+  assert.equal(editor.getText(), "h!ello", "the frame does not offset the mouse cursor");
   editor.setText("hello");
   editor.handleInput("\n");
   assert.equal(editor.getText(), "hello\n", "Ctrl+J must insert a newline");
@@ -458,22 +458,22 @@ try {
   const summary = (type, delta) => emit("provider_stream_event", { data: { type: `response.${type}`, delta } });
   await summary("reasoning_text.delta", "**Private reasoning**");
   await delta("thinking_delta", 10_100, "**Private reasoning**");
-  assert.match(top().trim(), /^[·✢*✶✻✽]$/);
+  assert.match(top(), /^ ╭─+ [·✢*✶✻✽] ─╮ $/);
   await summary("reasoning_summary_part.added");
   await summary("reasoning_summary_text.delta", "**Checking ");
   assert.doesNotMatch(top(), /Checking/);
   await summary("reasoning_summary_text.delta", "the \x1b[31meditor**\n\nbody");
-  assert.match(top(), /[·✢*✶✻✽] Checking the editor {3}$/);
+  assert.match(top(), /[·✢*✶✻✽] Checking the editor ─╮ $/);
   assert.doesNotMatch(top(), /body|\*\*/);
   assert.equal(visibleWidth(top(24)), 24);
-  assert.match(top(24), /[·✢*✶✻✽] Checking.*… {3}$/);
-  assert.match(top(12).trim(), /^[·✢*✶✻✽]$/);
+  assert.match(top(24), /[·✢*✶✻✽] Checking.*… ─╮ $/);
+  assert.match(top(12), /^ ╭─+ [·✢*✶✻✽] ─╮ $/);
   await summary("reasoning_summary_part.added");
   assert.doesNotMatch(top(), /Checking the editor/);
   await summary("reasoning_summary_text.delta", "**Comparing results**");
   assert.match(top(), /Comparing results/);
   const thinking = editor.render(151)[0];
-  assert.match(plain(thinking), /[·✢*✶✻✽] Comparing results {3}$/);
+  assert.match(plain(thinking), /[·✢*✶✻✽] Comparing results ─╮ $/);
   await emit("message_update", { assistantMessageEvent: { type: "thinking_end" } });
   assert.match(top(), wave);
   await delta("text_delta", 10_200);
@@ -483,8 +483,7 @@ try {
   assert.notEqual(waiting, thinking);
   assert.notEqual(thinking, generating);
   for (const phaseRow of [waiting, thinking, generating]) {
-    assert.ok(plain(phaseRow).startsWith("   "));
-    assert.doesNotMatch(plain(phaseRow), /[─╭╮]/);
+    assert.match(plain(phaseRow), /^ ╭─+ .+ ─╮ $/);
     assert.equal(visibleWidth(phaseRow), 151);
   }
   const frame = top();
@@ -506,11 +505,11 @@ try {
   await emit("tool_execution_start", { toolCallId: "a", toolName: "bash" });
   now = 11_400;
   await emit("tool_execution_start", { toolCallId: "b", toolName: "read", args: { path: "/private/AGENTS.md" } });
-  assert.match(top(), /^ {3}bash, read {2,}[⠁⠂⠄⡀⢀⠠⠐⠈] {3}$/);
+  assert.match(top(), /^ ╭─ bash, read ─+ [⠁⠂⠄⡀⢀⠠⠐⠈] ─╮ $/);
   assert.doesNotMatch(top(), /private|Comparing results/);
   now = 11_600;
   await emit("tool_execution_end", { toolCallId: "a", isError: true });
-  assert.match(top(), /^ {3}read {2,}[⠁⠂⠄⡀⢀⠠⠐⠈] {3}$/);
+  assert.match(top(), /^ ╭─ read ─+ [⠁⠂⠄⡀⢀⠠⠐⠈] ─╮ $/);
   assert.doesNotMatch(top(), /error/);
   assert.doesNotMatch(top(), /bash/);
   now = 11_800;
@@ -522,7 +521,7 @@ try {
   await emit("message_end", { message: assistant() });
   now = 40_000;
   await emit("agent_settled", { aborted: false });
-  assert.match(top().trim(), /Ready$/);
+  assert.match(top(), /Ready ─╮ $/);
   assert.equal(entries.length, 1);
   const timing = entries[0];
   assert.equal(timing.customType, "turn-timing");
@@ -621,7 +620,7 @@ try {
     for (const token of ["border", "borderAccent", "borderMuted"]) assert.equal(palette.colors[token], "borderGray");
     // Reproduce Pi recoloring the custom editor after a reasoning-level change.
     editor.borderColor = text => themes.theme.fg("thinkingMedium", text);
-    assert.equal(editor.render(151)[1], ` ${themes.theme.fg("borderMuted", `╭${"─".repeat(147)}╮`)} `);
+    assert.ok(editor.render(151)[0].startsWith(` ${themes.theme.fg("borderMuted", "╭─")}`));
     assert.equal(editor.render(151).at(-1), ` ${themes.theme.fg("borderMuted", `╰${"─".repeat(147)}╯`)} `);
     await emit("agent_settled", { aborted: false });
     const light = appearance === "light";
@@ -645,7 +644,7 @@ try {
     for (const [type, frames] of [[undefined, waves], ["thinking_delta", [..."·✢*✶✻✽✽✻✶*✢·"]], ["text_delta", waves], ["toolcall_delta", waves]]) {
       if (type) await delta(type, now + 200);
       for (let i = 0; i < frames.length; i++, now += 150) {
-        assert.equal(top().trim(), frames[Math.floor(now / 150) % frames.length], `${appearance}: ${type ?? "waiting"}`);
+        assert.equal(top().replace(/^ ╭─+ | ─╮ $/g, ""), frames[Math.floor(now / 150) % frames.length], `${appearance}: ${type ?? "waiting"}`);
       }
     }
     statuses.delete("work-mode");
@@ -654,18 +653,18 @@ try {
     await emit("tool_execution_start", { toolCallId: "three", toolName: "read", args: { path: "/private/other" } });
     const rotations = "⠁⠂⠄⡀⢀⠠⠐⠈";
     for (let i = 0; i < rotations.length; i++, now += 150) {
-      assert.equal(top().trim().replace(/ +/g, " "), `bash, read ${rotations[Math.floor(now / 150) % rotations.length]}`);
+      assert.equal(top().replace(/^ ╭─ | ─╮ $/g, "").replace(/ ─+ /, " "), `bash, read ${rotations[Math.floor(now / 150) % rotations.length]}`);
     }
     assert.ok(editor.render(151)[0].includes(themes.theme.fg(light ? "thinkingText" : "dim", "bash, read")));
     assert.equal(visibleWidth(top(32)), 32);
-    assert.match(top(32), / [⠁⠂⠄⡀⢀⠠⠐⠈] {3}$/);
+    assert.match(top(32), / [⠁⠂⠄⡀⢀⠠⠐⠈] ─╮ $/);
     await emit("tool_execution_end", { toolCallId: "three" });
-    assert.match(top(), /^ {3}bash, read /);
+    assert.match(top(), /^ ╭─ bash, read /);
     await emit("tool_execution_end", { toolCallId: "one" });
-    assert.match(top(), /^ {3}read /);
+    assert.match(top(), /^ ╭─ read /);
     await emit("tool_execution_end", { toolCallId: "two" });
     await emit("agent_settled", { aborted: false });
-    assert.match(top(), /^ +· Ready {3}$/);
+    assert.match(top(), /^ ╭─+ · Ready ─╮ $/);
     statuses.clear();
   }
 

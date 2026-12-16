@@ -418,7 +418,8 @@ export default function (pi: ExtensionAPI) {
           private hiddenAbove = 0;
           private bottomBorder = "";
 
-          private renderStatus(columns: number, modeLabel: string): string {
+          private renderStatus(columns: number, modeLabel: string, border: (text: string) => string): string {
+            if (columns <= 2) return border("─".repeat(columns));
             const theme = ctx.ui.theme;
             const light = theme.appearance === "light";
             const secondary = light ? "thinkingText" : "dim";
@@ -441,12 +442,14 @@ export default function (pi: ExtensionAPI) {
             const statuses = data.getExtensionStatuses();
             const otherStatuses = [...statuses].filter(([key]) => key !== "work-mode").map(([, value]) => value);
             const left = [[modeLabel, tools].filter(Boolean).join(" "), ...badges, ...otherStatuses].filter(Boolean).join(theme.fg("dim", " · "));
-            const stateOnly = truncateToWidth(stateLabel, columns, "");
-            const room = columns - visibleWidth(left) - visibleWidth(stateOnly) - 2;
+            const stateOnly = truncateToWidth(stateLabel, columns - 2, "");
+            const room = columns - visibleWidth(stateOnly) - 3 - (left ? visibleWidth(left) + 3 : 0);
             const caption = state === "Thinking" && room >= 8 ? truncateToWidth(thinkingTitle, room, "…") : "";
             const right = stateOnly + (caption ? " " + theme.fg(secondary, caption) : "");
-            const gap = columns - visibleWidth(right);
-            return truncateToWidth(left, Math.max(0, gap - 1), "", true) + (gap ? " " : "") + right;
+            const gap = columns - visibleWidth(right) - 2;
+            const label = truncateToWidth(left, Math.max(0, gap - 3), "");
+            const prefix = visibleWidth(label) ? ` ${label} ` : "";
+            return prefix + border("─".repeat(gap - visibleWidth(prefix))) + ` ${right} `;
           }
           protected renderTopBorder(columns: number, hiddenLineCount: number): string {
             this.hiddenAbove = hiddenLineCount;
@@ -475,19 +478,18 @@ export default function (pi: ExtensionAPI) {
               : theme.fg(/^A\d+$/.test(label) ? "accent" : "thinkingText", label)).join(theme.fg("dim", " · "));
             const borderColor = modeColor ? mixColors(theme.colors.borderMuted, modeColor, 0.5, "srgb") : undefined;
             const border = (text: string) => borderColor ? theme.style(text, { fg: borderColor }) : theme.fg("borderMuted", text);
-            const frame = lines.map((line, i) => {
-              if (i === 0) return margin ? ` ${border(`╭─${line}─╮`)} ` : border(line);
+            const status = this.renderStatus(innerWidth, modeLabel, border);
+            return lines.map((line, i) => {
+              if (i === 0) return margin ? ` ${border("╭─")}${status}${border("─╮")} ` : status;
               if (i === bottom) return margin ? ` ${border(`╰─${line}─╯`)} ` : border(line);
               if (!margin) return line;
               return i < bottom ? ` ${border("│")} ${line} ${border("│")} ` : inset + line + inset;
             });
-            return [inset + this.renderStatus(innerWidth, modeLabel) + inset, ...frame];
           }
 
           handleMouse(event: TuiMouseEvent) {
             const margin = frameInset(event.width);
-            return super.handleMouse({ ...event, x: event.x - margin, y: event.y - 1,
-              width: event.width - 2 * margin, height: event.height - 1 });
+            return super.handleMouse({ ...event, x: event.x - margin, width: event.width - 2 * margin });
           }
         }
         return new StatusEditor(editorTui, editorTheme, keybindings);
