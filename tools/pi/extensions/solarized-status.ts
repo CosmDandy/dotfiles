@@ -1,4 +1,4 @@
-import { calculateContextTokens, CustomEditor, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { CustomEditor, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Marked, mixColors, rgbColor, Text, truncateToWidth, visibleWidth, wrapTextWithAnsi, type StackEntry, type TuiMouseEvent } from "@earendil-works/pi-tui";
 import { execFile, spawn } from "node:child_process";
 import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -16,9 +16,8 @@ const agentColors: Record<string, ReturnType<typeof rgbColor>[]> = {
   A250: [rgbColor(207, 112, 102), rgbColor(181, 71, 65)],
 };
 const breathPeriod = 5800;
-const sparkLevels = ["𜺣", "🬏", "▖", "🬓"];
-const darkNotice = { paper: rgbColor(0, 43, 54), warn: rgbColor(229, 179, 76), risk: rgbColor(255, 133, 119) };
-const lightNotice = { paper: rgbColor(253, 246, 227), warn: rgbColor(148, 101, 9), risk: rgbColor(182, 47, 34) };
+const darkNotice = { warn: rgbColor(229, 179, 76), risk: rgbColor(255, 133, 119) };
+const lightNotice = { warn: rgbColor(148, 101, 9), risk: rgbColor(182, 47, 34) };
 const darkEdge = { resting: rgbColor(113, 121, 121), live: rgbColor(92, 182, 170) };
 const lightEdge = { resting: rgbColor(146, 146, 140), live: rgbColor(51, 140, 131) };
 const ribbonGray = "\x1b[2;38;5;11m";
@@ -53,34 +52,12 @@ const minTurnTimingMs = 30_000;
 const frameInset = (columns: number): number => columns >= 10 ? 3 : 0;
 const captionText = (text: string) => stripVTControlCharacters(text).replace(/[\p{Cc}\p{Cf}]/gu, "").trim();
 
-function compactWarning(usage: ReturnType<ExtensionContext["getContextUsage"]>, branch: ReturnType<ExtensionContext["sessionManager"]["getBranch"]>, enabled: boolean) {
+function compactWarning(usage: ReturnType<ExtensionContext["getContextUsage"]>, enabled: boolean) {
   if (!enabled || usage?.tokens == null || usage.contextWindow <= 0) return;
   const threshold = Math.ceil(usage.contextWindow * 65 / 100);
   const left = Math.max(0, threshold - usage.tokens);
   if (left > threshold / 5) return;
-  const samples: number[] = [];
-  let end = 0;
-  for (let i = branch.length - 1; i >= 0 && samples.length < 6; i--) {
-    const entry = branch[i];
-    if (entry.type === "compaction" || entry.type === "context_edit" || entry.type === "model_change") break;
-    if (entry.type !== "message") continue;
-    const message = entry.message;
-    if (message.role === "assistant" && !end && (message.stopReason === "stop" || message.stopReason === "length")) {
-      end = calculateContextTokens(message.usage);
-    }
-    if (message.role === "user") {
-      if (!end && samples.length) break;
-      if (!end) continue;
-      samples.unshift(end);
-      end = 0;
-    }
-  }
-  const growth = samples.slice(1).map((value, i) => Math.max(0, value - samples[i]));
-  const last = growth.at(-1);
-  const peak = Math.max(1, ...growth);
-  const bars = growth.map(value => value ? sparkLevels[Math.max(0, Math.round(sparkLevels.length * value / peak) - 1)] : "·").join("");
-  const amount = (n: number) => n < 1000 ? String(Math.round(n)) : Number((n / 1000).toFixed(1)) + "k";
-  return { left: amount(left), risk: left <= threshold / 20, bars, delta: last === undefined ? "" : "+" + amount(last) };
+  return { left: left < 1000 ? String(left) : Number((left / 1000).toFixed(1)) + "k", risk: left <= threshold / 20 };
 }
 
 function footerModelName(model: ExtensionContext["model"]): string {
@@ -91,17 +68,11 @@ function footerModelName(model: ExtensionContext["model"]): string {
   return model?.name ?? model?.id ?? "No model";
 }
 
-function ribbonRows([left, activity, limits]: [string, string, string], name: string, columns: number): string[] {
-  const metrics = [activity, limits].filter(Boolean).join(ribbonSeparator);
-  const leftWidth = visibleWidth(left);
-  const metricsWidth = visibleWidth(metrics);
-  const gap = columns - leftWidth - metricsWidth;
-  const sameRow = gap >= 2;
-  const room = (sameRow ? gap - 2 : metrics ? columns - metricsWidth : 0) - (metrics ? 3 : 0);
-  const title = visibleWidth(name) <= room ? name : "";
-  const right = [activity, title && `${ribbonGray}${title}\x1b[0m`, limits].filter(Boolean).join(ribbonSeparator);
+function ribbonRows([left, activity, limits]: [string, string, string], columns: number): string[] {
+  const right = [activity, limits].filter(Boolean).join(ribbonSeparator);
   if (!right) return [left];
-  return sameRow ? [left + " ".repeat(columns - leftWidth - visibleWidth(right)) + right] : [left, right];
+  const gap = columns - visibleWidth(left) - visibleWidth(right);
+  return gap >= 2 ? [left + " ".repeat(gap) + right] : [left, right];
 }
 
 type Window = { used_percentage: number; resets_at: number };
@@ -302,9 +273,6 @@ export default function (pi: ExtensionAPI) {
   // Slash launches can start while the parent is idle; sample after the package handles the event.
   pi.events.on("subagent:async-started", () => queueMicrotask(() => publishSession()));
   let generatingSince: number | undefined;
-  let phase: "Waiting" | "Thinking" | "Generating" | "Preparing" = "Waiting";
-  let summaryPrefix: string | undefined;
-  let thinkingTitle = "";
   let stream: { firstOutput?: number; firstText?: number; lastText?: number; textChunks: number; toolCall: boolean } = { textChunks: 0, toolCall: false };
   let lastResponse: {
     seconds: number; speed?: number; firstOutputSeconds?: number; firstTextSeconds?: number;
@@ -399,7 +367,7 @@ export default function (pi: ExtensionAPI) {
         let current: { input: number; cacheRead: number; cacheWrite: number } | undefined;
         const branch = ctx.sessionManager.getBranch();
         const usage = ctx.getContextUsage();
-        warning = compactWarning(usage, branch, pi.getSettings().compaction?.enabled !== false);
+        warning = compactWarning(usage, pi.getSettings().compaction?.enabled !== false);
         for (const entry of branch) {
           if (entry.type === "message" && entry.message.role === "assistant") {
             current = entry.message.usage;
@@ -493,25 +461,29 @@ export default function (pi: ExtensionAPI) {
             const theme = ctx.ui.theme;
             const light = theme.appearance === "light";
             const secondary = light ? "thinkingText" : "dim";
-            const stateLabel = interrupted && !working() ? theme.style("■ Interrupted", { fg: "warning", dim: !light }) : "";
             const badges = [error ? theme.style("error", { fg: "error", dim: !light }) : "", ctx.hasPendingMessages() ? theme.style("queued", { fg: "warning", dim: !light }) : "", this.hiddenAbove ? theme.fg("thinkingText", `↑ ${this.hiddenAbove} more`) : ""].filter(Boolean);
             const statuses = data.getExtensionStatuses();
             const otherStatuses = [...statuses].filter(([key]) => key !== "work-mode").map(([, value]) => value);
             const vim = !this.focused && editorTui.mode === "fullscreen" && viewport.getFocusedComponent()?.mode;
             const gapMin = vim === "NORMAL" || vim === "VISUAL" ? visibleWidth(`─ ${vim} ─`) : 1;
-            const stateOnly = truncateToWidth(stateLabel, Math.max(0, columns - gapMin - 2), "");
-            const title = generatingSince !== undefined && phase === "Thinking" && !activeTools.size ? thinkingTitle : "";
-            const minTitle = Math.min(4, visibleWidth(title));
-            const reserve = title ? minTitle + 2 : stateOnly ? visibleWidth(stateOnly) + 2 : 0;
+            const title = captionText((ctx.sessionManager.getSessionName() ?? "").replace(/\s+/gu, " "));
             const separator = theme.fg("dim", " · ");
-            let left = [...modes, ...badges, ...otherStatuses].join(separator);
-            while (modes.length && visibleWidth(left) + 2 + gapMin + reserve > columns) {
-              modes.shift();
-              left = [...modes, ...badges, ...otherStatuses].join(separator);
+            if (interrupted && !working()) badges.unshift(theme.style("■ Interrupted", { fg: "warning", dim: !light }));
+            const available = columns - gapMin - 2;
+            const palette = light ? lightNotice : darkNotice;
+            const fg = warning?.risk ? palette.risk : palette.warn;
+            const labels = (amount: string) => [...modes, amount, ...badges, ...otherStatuses].filter(Boolean).join(separator);
+            let left = labels(warning ? theme.style(warning.left + " to compact", { fg }) : "");
+            if (visibleWidth(left) > available) {
+              const short = warning && warning.left.length <= available ? theme.style(warning.left, { fg }) : "";
+              left = labels(short);
+              while (modes.length && visibleWidth(left) > available) {
+                modes.shift();
+                left = labels(short);
+              }
             }
-            const room = columns - gapMin - 2 - (left ? visibleWidth(left) + 2 : 0);
-            const caption = title && room >= minTitle ? truncateToWidth(title, room, "…") : "";
-            const right = caption ? theme.fg(secondary, caption) : stateOnly;
+            const room = available - (left ? visibleWidth(left) + 2 : 0);
+            const right = title && room >= Math.min(4, visibleWidth(title)) ? theme.fg(secondary, truncateToWidth(title, room, "…")) : "";
             const suffix = right ? ` ${right} ` : "";
             const gap = columns - visibleWidth(suffix);
             const label = truncateToWidth(left, Math.max(0, gap - gapMin - 2), "");
@@ -554,31 +526,9 @@ export default function (pi: ExtensionAPI) {
               : modeColor;
             const border = (text: string) => borderColor ? theme.style(text, { fg: borderColor }) : theme.fg("borderMuted", text);
             const status = this.renderStatus(innerWidth, modes, border);
-            let notice = "";
-            if (warning) {
-              const palette = light ? lightNotice : darkNotice;
-              const fg = warning.risk ? palette.risk : palette.warn;
-              const separator = theme.style(" · ", { fg: edge.resting });
-              const reserve = theme.style(warning.left, { fg });
-              const labeled = theme.style(warning.left + " to compact", { fg });
-              const bars = theme.style(warning.bars, { fg: mixColors(palette.paper, fg, 0.72, "srgb") });
-              const delta = theme.fg(light ? "muted" : "dim", warning.delta);
-              const full = warning.delta ? labeled + separator + bars + " " + delta : labeled;
-              const short = warning.delta ? labeled + " " + delta : labeled;
-              const scroll = !this.folded && this.hiddenBelow ? theme.fg("thinkingText", ` ↓ ${this.hiddenBelow} more`) : "";
-              const available = innerWidth - visibleWidth(scroll);
-              const label = [full, short, labeled, reserve].find(label => visibleWidth(label) <= available);
-              if (label) notice = label + scroll;
-            }
-            if (this.folded) {
-              const row = margin ? ` ${border("──")}${status}${border("──")} ` : status;
-              return notice ? [row, inset + truncateToWidth(notice, innerWidth, "", true) + inset] : [row];
-            }
+            if (this.folded) return [margin ? ` ${border("──")}${status}${border("──")} ` : status];
             return lines.map((line, i) => {
               if (i === 0) return margin ? ` ${border("╭─")}${status}${border("─╮")} ` : status;
-              if (i === bottom && margin && notice) {
-                return ` ${border("╰")} ${notice} ${border("─".repeat(innerWidth - visibleWidth(notice)) + "╯")} `;
-              }
               if (i === bottom) {
                 const row = margin ? `╰─${line}─╯` : line;
                 const counter = `↓ ${this.hiddenBelow} more`;
@@ -603,7 +553,7 @@ export default function (pi: ExtensionAPI) {
         return new StatusEditor(editorTui, editorTheme, keybindings);
       });
       update();
-      let layout: { line: string; name: string; columns: number; lightColor?: string; rows: string[] } | undefined;
+      let layout: { line: string; columns: number; lightColor?: string; rows: string[] } | undefined;
       let fleetLabel: string | undefined;
       const unsubscribeFleet = pi.events.on(fleetFooterEvent, data => {
         const update = data as FleetFooterUpdate;
@@ -624,8 +574,7 @@ export default function (pi: ExtensionAPI) {
           // On light backgrounds the ribbon's ANSI gray plus faint loses too much contrast.
           const lightColor = theme.appearance === "light" ? theme.getFgAnsi("thinkingText") : undefined;
           const hasSegments = line.startsWith("[");
-          const name = hasSegments ? captionText((ctx.sessionManager.getSessionName() ?? "").replace(/\s+/gu, " ")) : "";
-          if (layout && layout.line === line && layout.name === name && layout.columns === columns && layout.lightColor === lightColor) return layout.rows;
+          if (layout && layout.line === line && layout.columns === columns && layout.lightColor === lightColor) return layout.rows;
           const withFleet = (left: string) => {
             if (!fleetLabel) return left;
             const label = `${ribbonGray}${fleetLabel}\x1b[0m`;
@@ -635,7 +584,7 @@ export default function (pi: ExtensionAPI) {
           let rows: string[];
           if (hasSegments) {
             const [left, activity, limits] = JSON.parse(line);
-            rows = ribbonRows([withFleet(left), activity, limits], name, innerWidth);
+            rows = ribbonRows([withFleet(left), activity, limits], innerWidth);
           } else {
             rows = line.split("\n");
             const row = rows[0];
@@ -654,7 +603,7 @@ export default function (pi: ExtensionAPI) {
           const rendered = rows.flatMap(row => wrapTextWithAnsi(lightColor !== undefined
             ? row.replaceAll(ribbonGray, lightColor).replaceAll("\x1b[2;", "\x1b[") : row, innerWidth))
             .map(row => inset + truncateToWidth(row, innerWidth, "", true) + inset);
-          layout = { line, name, columns, lightColor, rows: rendered };
+          layout = { line, columns, lightColor, rows: rendered };
           return rendered;
         },
         dispose() {
@@ -672,7 +621,6 @@ export default function (pi: ExtensionAPI) {
   pi.on("session_start", async (_event, ctx) => {
     busy = false;
     generatingSince = undefined;
-    phase = "Waiting";
     stream = { textChunks: 0, toolCall: false };
     lastResponse = undefined;
     turnTiming = undefined;
@@ -742,23 +690,7 @@ export default function (pi: ExtensionAPI) {
   pi.on("before_provider_request", () => {
     if (!busy || activeTools.size) return;
     generatingSince = performance.now();
-    phase = "Waiting";
-    thinkingTitle = "";
-    summaryPrefix = undefined;
     redraw?.();
-  });
-  pi.on("provider_stream_event", ({ data }) => {
-    if (!data || typeof data !== "object" || !("type" in data)) return;
-    if (data.type === "response.reasoning_summary_part.added") {
-      thinkingTitle = "";
-      summaryPrefix = "";
-    } else if (data.type === "response.reasoning_summary_text.delta" && summaryPrefix !== undefined && "delta" in data && typeof data.delta === "string") {
-      // Only the summary's opening heading belongs in the status, never its body or raw reasoning.
-      summaryPrefix += data.delta.slice(0, 256 - summaryPrefix.length);
-      const heading = /^\s*\*\*([^*\r\n]+)\*\*/.exec(summaryPrefix);
-      if (heading) thinkingTitle = captionText(heading[1]);
-      if (heading || summaryPrefix.length === 256 || /\S[^\n]*\n/.test(summaryPrefix)) summaryPrefix = undefined;
-    }
   });
   pi.on("message_start", event => {
     if (event.message.role === "custom" && event.message.customType === "subagent-notify") {
@@ -769,7 +701,6 @@ export default function (pi: ExtensionAPI) {
     // Provider timestamps include server wait before the stream's start event.
     const beforeStart = Math.max(0, Date.now() - event.message.timestamp);
     generatingSince = performance.now() - beforeStart;
-    phase = "Waiting";
     stream = { textChunks: 0, toolCall: false };
     redraw?.();
   });
@@ -783,13 +714,8 @@ export default function (pi: ExtensionAPI) {
         stream.firstText ??= now;
         stream.lastText = now;
         stream.textChunks++;
-        phase = "Generating";
-      } else if (update.type === "thinking_delta") phase = "Thinking";
-      else { stream.toolCall = true; phase = "Preparing"; }
-    } else if (update.type === "thinking_start") phase = "Thinking";
-    else if (update.type === "thinking_end") phase = "Waiting";
-    else if (update.type === "text_start") phase = "Generating";
-    else if (update.type === "toolcall_start") { stream.toolCall = true; phase = "Preparing"; }
+      } else if (update.type === "toolcall_delta") stream.toolCall = true;
+    } else if (update.type === "toolcall_start") stream.toolCall = true;
     redraw?.();
   });
   pi.on("tool_execution_start", event => {
@@ -817,8 +743,6 @@ export default function (pi: ExtensionAPI) {
     busy = false;
     generatingSince = undefined;
     interrupted = event.aborted;
-    thinkingTitle = "";
-    summaryPrefix = undefined;
     activeTools.clear();
     const live = subagentsLive?.() === true;
     if (!live && !event.aborted && (!awaitingReport || parentReplied)) {

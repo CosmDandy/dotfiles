@@ -329,75 +329,58 @@ try {
   assert.equal(widgets.size, 0, "no panel edges or padding widgets");
   assert.doesNotMatch(top(), /Ready/);
   const originalUsage = ctx.getContextUsage;
-  const emptyBranch = ctx.sessionManager.getBranch;
-  const history = [112800, 116800, 126800, 132800, 144800, 152800].flatMap(totalTokens => [
-    { type: "message", message: { role: "user" } },
-    { type: "message", message: assistant({ stopReason: "toolUse", usage: { totalTokens: totalTokens - 1000 } }) },
-    { type: "message", message: assistant({ stopReason: totalTokens === 126800 ? "length" : "stop", usage: { totalTokens } }) },
-  ]);
-  ctx.sessionManager.getBranch = () => history;
   const checkNotice = async (tokens, pattern, contextWindow = 272000) => {
     ctx.getContextUsage = () => ({ tokens, contextWindow });
     await emit("turn_end");
     const deadline = new Date().getTime() + 2000;
-    const bottom = () => plain(editor.render(36).at(-1));
-    while (!pattern.test(bottom()) && new Date().getTime() < deadline) await delay(20);
-    assert.match(bottom(), pattern);
-    for (const width of [10, 16, 24, 32, 36, 115]) assert.equal(visibleWidth(editor.render(width).at(-1)), width);
+    while (!pattern.test(top(36)) && new Date().getTime() < deadline) await delay(20);
+    assert.match(top(36), pattern);
+    for (const width of [10, 16, 24, 32, 36, 115]) {
+      assert.equal(visibleWidth(top(width)), width);
+      assert.doesNotMatch(top(width), /[𜺣▖🬏🬓]|\+\d/);
+    }
   };
-  await checkNotice(152800, /24k to compact · 𜺣▖🬏🬓▖ \+8k/);
-  for (const [appearance, paper, warn, risk] of [
-    ["dark", rgbColor(0, 43, 54), rgbColor(229, 179, 76), rgbColor(255, 133, 119)],
-    ["light", rgbColor(253, 246, 227), rgbColor(148, 101, 9), rgbColor(182, 47, 34)],
+  for (const [appearance, warn, risk] of [
+    ["dark", rgbColor(229, 179, 76), rgbColor(255, 133, 119)],
+    ["light", rgbColor(148, 101, 9), rgbColor(182, 47, 34)],
   ]) {
     themes.setThemeInstance(themes.loadThemeFromPath(join(themesPath, `solarized-${appearance}.json`)));
     for (const [tokens, label, fg] of [[152800, "24k", warn], [168800, "8k", risk]]) {
-      await checkNotice(tokens, new RegExp(`╰ ${label} to compact ·`));
-      const row = editor.render(36).at(-1);
-      assert.ok(row.includes(themes.theme.fg(appearance === "light" ? "muted" : "dim", "+8k")));
-      assert.ok(row.includes(themes.theme.style(label + " to compact", { fg })));
-      assert.ok(row.includes(themes.theme.style("𜺣▖🬏🬓▖", { fg: mixColors(paper, fg, 0.72, "srgb") })));
+      await checkNotice(tokens, new RegExp(`╭─ ${label} to compact ─`));
+      assert.ok(editor.render(36)[0].includes(themes.theme.style(label + " to compact", { fg })));
+      assert.doesNotMatch(plain(editor.render(36).at(-1)), /compact/);
     }
   }
   themes.initTheme("dark", false);
-  await checkNotice(152800, /24k to compact/);
   editor.focused = true;
   editor.setText("");
-  assert.equal(editor.render(36).length, 2);
-  assert.match(plain(editor.render(36)[1]), /24k to compact/);
+  statuses.set("work-mode", "A10");
+  sessionName = "Pi redesign";
+  await checkNotice(170900, /^ ── A10 · 5\.9k to compact ─/);
+  assert.equal(editor.render(36).length, 1);
+  assert.match(top(115), /^ ── A10 · 5\.9k to compact ─+ Pi redesign ── $/);
+  assert.match(top(24), /A10 · 5\.9k/);
   editor.handleInput("a");
   assert.equal(editor.render(36).length, 3);
-  editor.setText("");
-  await checkNotice(168800, /8k to compact ·/);
-  await checkNotice(171800, /5k to compact/);
+  assert.match(top(115), /^ ╭─ A10 · 5\.9k to compact ─+ Pi redesign ─╮ $/);
+  sessionName = undefined;
+  statuses.clear();
   editor.setText(Array.from({ length: 40 }, (_, i) => String(i)).join("\n"));
   for (let i = 0; i < 30; i++) editor.handleInput("\x1b[A");
-  assert.match(plain(editor.render(36).at(-1)), /5k .*↓ \d+ more/);
+  assert.match(top(36), /5\.9k/);
+  assert.match(plain(editor.render(36).at(-1)), /↓ \d+ more/);
   editor.setText("draft");
   await checkNotice(176800, / 0 to compact/);
-  await checkNotice(152800, /^ ╰─+╯ $/, 500000);
+  await checkNotice(152800, activeEdge, 500000);
   await checkNotice(301000, /24k to compact/, 500000);
   autoCompact = false;
-  await checkNotice(301000, /^ ╰─+╯ $/, 500000);
+  await checkNotice(301000, activeEdge, 500000);
   autoCompact = true;
-  history.push(...history.slice(-3));
-  await checkNotice(152800, /24k to compact · ▖🬏🬓▖· \+0/);
-  history.push({ type: "message", message: { role: "user" } },
-    { type: "message", message: assistant({ usage: { totalTokens: 176800 } }) });
-  await checkNotice(176800, /18.2k to compact · .* \+24k/, 300000);
-  history.push({ type: "message", message: { role: "user" } },
-    { type: "message", message: assistant({ usage: { totalTokens: 177150 } }) });
-  await checkNotice(177150, /17.9k to compact · .* \+350/, 300000);
-  assert.doesNotMatch(plain(editor.render(36).at(-1)), /turn|≈/);
-  history.push({ type: "message", message: { role: "user" } },
-    { type: "message", message: assistant({ usage: { totalTokens: 208000 } }) });
   await checkNotice(208000, /52k to compact/, 400000);
-  await checkNotice(208000, /^ ╰─+╯ $/, 400001);
-  history.push({ type: "compaction" });
-  await checkNotice(152800, /24k to compact/);
-  await checkNotice(null, /^ ╰─+╯ $/);
+  await checkNotice(208000, activeEdge, 400001);
+  await checkNotice(176450, /350 to compact/);
+  await checkNotice(null, activeEdge);
   ctx.getContextUsage = originalUsage;
-  ctx.sessionManager.getBranch = emptyBranch;
   const originalModel = ctx.model;
   for (const [provider, id, name, label] of [
     ["litellm", "gpt-6.3-astra", "gpt-6.3-astra", /^ {3}6\.3 Astra · medium +$/],
@@ -421,8 +404,8 @@ try {
   assert.doesNotMatch(plain(footer.render(151)[0]), /24%/);
   assert.equal(top(), ` ╭${"─".repeat(147)}╮ `);
   sessionName = "Shell timeout display";
-  assert.equal(top(), ` ╭${"─".repeat(147)}╮ `);
-  assert.match(plain(footer.render(151)[0]), /Shell timeout display {3}$/);
+  assert.match(top(), /─ Shell timeout display ─╮ $/);
+  assert.doesNotMatch(plain(footer.render(151)[0]), /Shell timeout display/);
   assert.equal(visibleWidth(footer.render(151)[0]), 151);
   editor.setText("");
   assert.ok(fleetCtx, "managed pi-subagents received a session context");
@@ -439,7 +422,7 @@ try {
   const roster = new SubagentFleetStatus(fleetState, () => {});
   try {
     roster.setContext(fleetCtx);
-    assert.match(fleetFrame()[0], /^ {3}GPT-6\.1 SOL · medium · 2 agents ↓ +Shell timeout display {3}$/);
+    assert.match(fleetFrame()[0], /^ {3}GPT-6\.1 SOL · medium · 2 agents ↓ +$/);
     assert.equal(fleetFrame().length, idleFrame.length);
     assert.doesNotMatch(top(), /agents ↓/);
     assert.match(fleetFrame(30)[0], /2 agents ↓/);
@@ -447,7 +430,7 @@ try {
     first.status = "complete";
     fleetState.activeAsyncCapacity.used = 1;
     roster.refresh();
-    assert.match(fleetFrame()[0], / · 1 agent ↓ +Shell timeout display/);
+    assert.match(fleetFrame()[0], / · 1 agent ↓ +$/);
     second.status = "complete";
     // The just-finished run can still occupy a slot in the latest capacity snapshot.
     roster.refresh();
@@ -457,7 +440,7 @@ try {
     const next = worker("next");
     fleetState.asyncJobs.set(next.asyncId, next);
     roster.refresh();
-    assert.match(fleetFrame()[0], / · 1 agent ↓ +Shell timeout display/);
+    assert.match(fleetFrame()[0], / · 1 agent ↓ +$/);
     assert.deepEqual(fleetKey("\x1b[B"), { consume: true });
     assert.deepEqual(fleetKey("j"), { consume: true });
     assert.equal(roster.selectedKey, "async:next");
@@ -496,15 +479,15 @@ try {
   }
   const wideTitle = "日本語のセッション";
   sessionName = `\x1b[31m${wideTitle}\x1b[0m`;
-  const exactFit = 6 + visibleWidth("GPT-6.1 SOL · medium") + 2 + visibleWidth(wideTitle);
-  const exactRow = footer.render(exactFit)[0];
-  assert.ok(plain(exactRow).endsWith(`  ${wideTitle}   `), "a title that fits exactly is shown in full");
+  const exactFit = 9 + visibleWidth(wideTitle);
+  const exactRow = editor.render(exactFit)[0];
+  assert.ok(plain(exactRow).endsWith(` ${wideTitle} ── `));
   assert.equal(visibleWidth(exactRow), exactFit);
   assert.doesNotMatch(exactRow, /\x1b\[31m/);
-  const narrowWidths = [36, exactFit - 1];
-  const namedNarrowRows = narrowWidths.map(width => footer.render(width));
+  assert.match(top(exactFit - 1), /日本.*… ── $/);
+  const namedFooter = footer.render(151);
   sessionName = undefined;
-  assert.deepEqual(namedNarrowRows, narrowWidths.map(width => footer.render(width)), "a title that does not fit is hidden, not truncated");
+  assert.strictEqual(footer.render(151), namedFooter, "renaming the session leaves the footer alone");
   assert.match(plain(footer.render(151)[0]), /^ {3}GPT-6\.1 SOL · medium +$/);
   assert.equal(editor.render(151).length, 1);
   editor.setText("draft");
@@ -589,47 +572,34 @@ try {
   await summary("reasoning_summary_text.delta", "**Checking ");
   assert.doesNotMatch(top(), /Checking/);
   await summary("reasoning_summary_text.delta", "the \x1b[31meditor**\n\nbody");
-  assert.match(top(), /─ Checking the editor ─╮ $/);
+  assert.match(top(), activeEdge);
+  sessionName = "Session title here";
   editor.setText("");
-  tapBorder();
-  assert.match(top(36), /^ ─+ Checking the editor ── $/);
+  assert.match(top(36), /^ ─+ Session title here ── $/);
   tui.mode = "fullscreen";
   tui.getFocusedComponent = () => ({ mode: "NORMAL" });
   editor.focused = false;
-  statuses.set("work-mode", "AUTONOMOUS · A10");
+  statuses.set("work-mode", "A10");
   queued = true;
-  assert.match(top(36), / A10 · queued ─{10,} Che… /);
+  assert.match(top(36), / A10 · queued ─{10,} Ses… /);
   queued = false;
   statuses.delete("work-mode");
   editor.setText("draft");
-  assert.match(top(36), /─{10,} Checking.*… /);
-  assert.equal(editor.render(36).length, 3);
-  editor.setText("");
+  assert.match(top(36), /─{10,} Session title here /);
   editor.focused = true;
   delete tui.getFocusedComponent;
   delete tui.mode;
-  editor.setText("draft");
-  assert.doesNotMatch(top(), /body|\*\*/);
   assert.equal(visibleWidth(top(24)), 24);
-  assert.match(top(24), /─ Checking.*… ─╮ $/);
+  assert.match(top(24), /─ Session.*… ─╮ $/);
   assert.match(top(12), activeEdge);
   await summary("reasoning_summary_part.added");
-  assert.doesNotMatch(top(), /Checking the editor/);
   await summary("reasoning_summary_text.delta", "**Comparing results**");
-  assert.match(top(), /Comparing results/);
-  const thinking = editor.render(151)[0];
-  assert.match(plain(thinking), /─ Comparing results ─╮ $/);
+  assert.match(top(), /─ Session title here ─╮ $/);
   await emit("message_update", { assistantMessageEvent: { type: "thinking_end" } });
-  assert.match(top(), activeEdge);
   await delta("text_delta", 10_200);
-  const generating = editor.render(151)[0];
-  assert.match(plain(generating), activeEdge);
-  assert.doesNotMatch(plain(generating), /Comparing results/);
-  assert.notEqual(waiting, thinking);
-  assert.notEqual(thinking, generating);
-  for (const phaseRow of [waiting, thinking, generating]) {
-    assert.equal(visibleWidth(phaseRow), 151);
-  }
+  assert.match(top(), /─ Session title here ─╮ $/);
+  assert.doesNotMatch(top(), /Checking|Comparing|Private reasoning|body|Thinking/);
+  sessionName = undefined;
   now += 150;
   assert.equal(top(), plain(waiting), "the border changes color, not glyphs");
   await delta("text_delta", 11_200);
@@ -782,7 +752,8 @@ try {
     const modelColor = light ? themes.theme.getFgAnsi("thinkingText") : "\x1b[2;38;5;11m";
     assert.ok(footer.render(151)[0].includes(modelColor + "GPT-6.1 SOL"));
     sessionName = "Shell timeout display";
-    assert.ok(footer.render(151)[0].includes(modelColor + sessionName), `${appearance}: session name matches the model color`);
+    assert.ok(editor.render(151)[0].includes(themes.theme.fg(light ? "thinkingText" : "dim", sessionName)));
+    assert.doesNotMatch(plain(footer.render(151)[0]), /Shell timeout display/);
     events.emit("dotfiles:fleet-footer", { label: "2 agents ↓" });
     assert.ok(footer.render(151)[0].includes(modelColor + "2 agents ↓"), `${appearance}: agent count matches the model color`);
     events.emit("dotfiles:fleet-footer", {});
@@ -874,7 +845,7 @@ try {
       await delay(150);
       const ribbon = plain(footer.render(151)[0]);
       assert.match(ribbon, expected);
-      if (state === "running" && at === wall) assert.match(ribbon, /◎ 20% · ◉ 2 · fix shell timeouts · .*22%.* · .*9%/);
+      if (state === "running" && at === wall) assert.match(ribbon, /◎ 20% · ◉ 2 · .*22%.* · .*9%/);
       else assert.doesNotMatch(ribbon, /[◉○] \d+/);
     }
     const exited = new Promise(resolve => peer.once("exit", resolve));
@@ -902,7 +873,7 @@ try {
     await waitForRibbon(/22%[\s\S]*9%/, width);
     const rows = footer.render(width);
     for (const row of rows) assert.ok(visibleWidth(row) <= width, `limits overflow at ${width}`);
-    assert.doesNotMatch(rows.map(plain).join("\n"), /[日本語]/, `oversized title is hidden at ${width}`);
+    assert.doesNotMatch(rows.map(plain).join("\n"), /[日本語]/, `footer excludes the title at ${width}`);
     if (width <= 40) assert.ok(rows.length > 1, "narrow footer must wrap instead of hiding limits");
   }
   sessionName = undefined;
