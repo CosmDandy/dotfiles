@@ -1,5 +1,5 @@
 import { calculateContextTokens, CustomEditor, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { Marked, matchesKey, mixColors, rgbColor, Text, truncateToWidth, visibleWidth, wrapTextWithAnsi, type StackEntry, type TuiMouseEvent } from "@earendil-works/pi-tui";
+import { Marked, mixColors, rgbColor, Text, truncateToWidth, visibleWidth, wrapTextWithAnsi, type StackEntry, type TuiMouseEvent } from "@earendil-works/pi-tui";
 import { execFile, spawn } from "node:child_process";
 import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -8,11 +8,17 @@ import { stripVTControlCharacters } from "node:util";
 import { fleetFooterEvent, type FleetFooterUpdate } from "../subagents/fleet-footer.ts";
 import { subagentLivenessEvent } from "../subagents/session-liveness.ts";
 
-const lightReady = rgbColor(152, 161, 106);
+const agentColors: Record<string, ReturnType<typeof rgbColor>[]> = {
+  A10: [rgbColor(137, 111, 112), rgbColor(146, 122, 118)],
+  A25: [rgbColor(154, 112, 112), rgbColor(154, 109, 105)],
+  A50: [rgbColor(173, 112, 112), rgbColor(163, 97, 91)],
+  A100: [rgbColor(191, 112, 107), rgbColor(172, 84, 78)],
+  A250: [rgbColor(207, 112, 102), rgbColor(181, 71, 65)],
+};
 const breathPeriod = 5800;
 const sparkLevels = ["𜺣", "🬏", "▖", "🬓"];
-const darkNotice = { paper: rgbColor(0, 43, 54), warn: rgbColor(229, 179, 76), risk: rgbColor(255, 133, 119), pace: rgbColor(138, 160, 163) };
-const lightNotice = { paper: rgbColor(253, 246, 227), warn: rgbColor(148, 101, 9), risk: rgbColor(182, 47, 34), pace: rgbColor(88, 110, 117) };
+const darkNotice = { paper: rgbColor(0, 43, 54), warn: rgbColor(229, 179, 76), risk: rgbColor(255, 133, 119) };
+const lightNotice = { paper: rgbColor(253, 246, 227), warn: rgbColor(148, 101, 9), risk: rgbColor(182, 47, 34) };
 const darkEdge = { resting: rgbColor(113, 121, 121), live: rgbColor(92, 182, 170) };
 const lightEdge = { resting: rgbColor(146, 146, 140), live: rgbColor(51, 140, 131) };
 const ribbonGray = "\x1b[2;38;5;11m";
@@ -457,33 +463,16 @@ export default function (pi: ExtensionAPI) {
           layoutRoot?: { children: [unknown, { entries: StackEntry[] }] };
           getFocusedComponent(): { mode?: string; leave?(): void } | null;
         };
-        const document = editorTui.children[0];
-        const mouse = document.handleMouse;
-        let tap: ReturnType<typeof setTimeout> | undefined;
         let restoreHeight: (() => void) | undefined;
         class StatusEditor extends CustomEditor {
           private hiddenAbove = 0;
           private hiddenBelow = 0;
           private bottomBorder = "";
-          private folded?: "input" | "vim";
-
-          fold() {
-            if (this.focused && !this.getText() && !this.isShowingAutocomplete()) this.folded = "input";
-          }
-
-          handleInput(data: string) {
-            clearTimeout(tap);
-            const escape = matchesKey(data, "escape") && !this.isShowingAutocomplete() && !this.getText();
-            const result = super.handleInput(data);
-            if (escape && !this.focused) this.folded = "vim";
-            else if (escape && !keybindings.matches(data, "app.interrupt")) this.fold();
-            return result;
+          private get folded() {
+            return !this.getText() && !this.isShowingAutocomplete();
           }
 
           private syncHeight() {
-            if (this.folded && (this.getText() || this.isShowingAutocomplete() || (this.folded === "vim" && this.focused))) {
-              this.folded = undefined;
-            }
             if (!this.folded) {
               restoreHeight?.();
               restoreHeight = undefined;
@@ -504,10 +493,8 @@ export default function (pi: ExtensionAPI) {
             const theme = ctx.ui.theme;
             const light = theme.appearance === "light";
             const secondary = light ? "thinkingText" : "dim";
-            const stateLabel = working() ? "" : theme.style(interrupted ? "■ Interrupted" : "· Ready", {
-              fg: interrupted ? "warning" : light ? lightReady : "success", dim: !light,
-            });
-            const badges = [error ? theme.style("error", { fg: "error", dim: !light }) : "", ctx.hasPendingMessages() ? theme.style("queued", { fg: "warning", dim: !light }) : "", this.hiddenAbove ? `↑ ${this.hiddenAbove} more` : ""].filter(Boolean);
+            const stateLabel = interrupted && !working() ? theme.style("■ Interrupted", { fg: "warning", dim: !light }) : "";
+            const badges = [error ? theme.style("error", { fg: "error", dim: !light }) : "", ctx.hasPendingMessages() ? theme.style("queued", { fg: "warning", dim: !light }) : "", this.hiddenAbove ? theme.fg("thinkingText", `↑ ${this.hiddenAbove} more`) : ""].filter(Boolean);
             const statuses = data.getExtensionStatuses();
             const otherStatuses = [...statuses].filter(([key]) => key !== "work-mode").map(([, value]) => value);
             const vim = !this.focused && editorTui.mode === "fullscreen" && viewport.getFocusedComponent()?.mode;
@@ -555,14 +542,16 @@ export default function (pi: ExtensionAPI) {
             const mode = labels[0];
             const light = theme.appearance === "light";
             const blue = light ? rgbColor(43, 108, 150) : rgbColor(111, 172, 207);
-            const modeColor = mode === "EXPLORE" ? blue : mode === "FOREMAN" ? theme.colors.accent : undefined;
-            const modes = labels.map(label => label === mode && modeColor
-              ? theme.style(label, { fg: modeColor })
-              : theme.fg(/^A\d+$/.test(label) ? "accent" : "thinkingText", label));
+            const tint = mode === "EXPLORE" ? blue : mode === "FOREMAN" ? theme.colors.accent : undefined;
+            const modeColor = tint ? mixColors(theme.colors.borderMuted, tint, 0.5, "srgb") : undefined;
+            const modes = labels.map(label => {
+              const fg = label === mode && modeColor ? modeColor : agentColors[label]?.[light ? 1 : 0];
+              return fg ? theme.style(label, { fg }) : theme.fg("thinkingText", label);
+            });
             const edge = light ? lightEdge : darkEdge;
             const intensity = motion ? (1 - Math.cos(2 * Math.PI * (performance.now() - breathStart) / breathPeriod)) / 2 : 0.45;
             const borderColor = working() ? mixColors(edge.resting, edge.live, intensity, "srgb")
-              : modeColor ? mixColors(theme.colors.borderMuted, modeColor, 0.5, "srgb") : undefined;
+              : modeColor;
             const border = (text: string) => borderColor ? theme.style(text, { fg: borderColor }) : theme.fg("borderMuted", text);
             const status = this.renderStatus(innerWidth, modes, border);
             let notice = "";
@@ -573,59 +562,45 @@ export default function (pi: ExtensionAPI) {
               const reserve = theme.style(warning.left, { fg });
               const labeled = theme.style(warning.left + " to compact", { fg });
               const bars = theme.style(warning.bars, { fg: mixColors(palette.paper, fg, 0.72, "srgb") });
-              const delta = theme.style(warning.delta, { fg: palette.pace });
+              const delta = theme.fg(light ? "muted" : "dim", warning.delta);
               const full = warning.delta ? labeled + separator + bars + " " + delta : labeled;
               const short = warning.delta ? labeled + " " + delta : labeled;
-              const scroll = !this.folded && this.hiddenBelow ? border(` ↓ ${this.hiddenBelow} more`) : "";
+              const scroll = !this.folded && this.hiddenBelow ? theme.fg("thinkingText", ` ↓ ${this.hiddenBelow} more`) : "";
               const available = innerWidth - visibleWidth(scroll);
               const label = [full, short, labeled, reserve].find(label => visibleWidth(label) <= available);
               if (label) notice = label + scroll;
             }
             if (this.folded) {
               const row = margin ? ` ${border("──")}${status}${border("──")} ` : status;
-              return notice ? [row, inset + notice] : [row];
+              return notice ? [row, inset + truncateToWidth(notice, innerWidth, "", true) + inset] : [row];
             }
             return lines.map((line, i) => {
               if (i === 0) return margin ? ` ${border("╭─")}${status}${border("─╮")} ` : status;
               if (i === bottom && margin && notice) {
                 return ` ${border("╰")} ${notice} ${border("─".repeat(innerWidth - visibleWidth(notice)) + "╯")} `;
               }
-              if (i === bottom) return margin ? ` ${border(`╰─${line}─╯`)} ` : border(line);
+              if (i === bottom) {
+                const row = margin ? `╰─${line}─╯` : line;
+                const counter = `↓ ${this.hiddenBelow} more`;
+                const painted = this.hiddenBelow ? row.split(counter).map(border).join(theme.fg("thinkingText", counter)) : border(row);
+                return margin ? " " + painted + " " : painted;
+              }
               if (!margin) return line;
               return i < bottom ? ` ${border("│")} ${line} ${border("│")} ` : inset + line + inset;
             });
           }
 
           handleMouse(event: TuiMouseEvent) {
-            if (event.type === "click" && event.button === "left") {
-              clearTimeout(tap);
-              if (this.folded) {
-                if (this.folded === "vim") viewport.getFocusedComponent()?.leave?.();
-                this.folded = undefined;
-                return { handled: true, focus: true };
-              }
-              if (event.y === 0) this.fold();
+            if (this.folded && event.type === "click" && event.button === "left") {
+              if (!this.focused && editorTui.mode === "fullscreen") viewport.getFocusedComponent()?.leave?.();
+              return { handled: true, focus: true };
             }
             const margin = frameInset(event.width);
             return super.handleMouse({ ...event, x: event.x - margin, width: event.width - 2 * margin });
           }
         }
-        const editor = new StatusEditor(editorTui, editorTheme, keybindings);
-        const onMouse = (event: TuiMouseEvent) => {
-          const result = mouse?.call(document, event);
-          if (event.type === "press" || event.type === "drag" || event.type === "wheel") clearTimeout(tap);
-          if (!result && event.type === "click" && event.button === "left" && event.clickCount === 1 && editor.focused && !editor.getText()) {
-            tap = setTimeout(() => { editor.fold(); requestRender(); }, 500);
-          }
-          return result;
-        };
-        document.handleMouse = onMouse;
-        disposeEditor = () => {
-          clearTimeout(tap);
-          if (document.handleMouse === onMouse) document.handleMouse = mouse;
-          restoreHeight?.();
-        };
-        return editor;
+        disposeEditor = () => restoreHeight?.();
+        return new StatusEditor(editorTui, editorTheme, keybindings);
       });
       update();
       let layout: { line: string; name: string; columns: number; lightColor?: string; rows: string[] } | undefined;

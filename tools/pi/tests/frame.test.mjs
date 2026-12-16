@@ -201,8 +201,9 @@ try {
   const toggleMode = () => mode.commands.get("work-mode").handler("", modeContext);
   activeTools = [...buildTools, "subagent"];
   await modeEvent("session_start");
+  editor.setText("draft");
   assert.deepEqual(activeTools, buildTools, "resumed tools cannot enable Agents by default");
-  assert.match(top(), /^ ╭─+ · Ready ─╮ $/);
+  assert.match(top(), /^ ╭─+╮ $/);
   const neutralFrame = editor.render(151).at(-1);
   assert.ok(editor.render(151)[0].includes(`${themes.theme.getFgAnsi("borderMuted")}╭`));
   const sections = {};
@@ -218,7 +219,7 @@ try {
   menu = undefined;
   await profileShortcut.handler(modeContext);
   assert.equal(menu, undefined, "cycling does not open the selector");
-  assert.match(top(), /^ ╭─ AUTONOMOUS ─+ · Ready ─╮ $/);
+  assert.match(top(), /^ ╭─ AUTONOMOUS ─+╮ $/);
   await modeEvent("before_agent_start", { systemPromptOptions: { sections } });
   assert.match(sections.work_mode, /Autonomous.*verification/);
   assert.match(sections.work_mode, /Ask only when stuck: the same failure twice with no new hypothesis/);
@@ -228,15 +229,15 @@ try {
   assert.doesNotMatch(editor.render(151)[1], /\x1b\[48;/);
   await toggleMode();
   assert.notEqual(editor.render(151).at(-1), neutralFrame);
-  assert.match(top(), /^ ╭─ EXPLORE ─+ · Ready ─╮ $/);
-  const exploreColor = rgbColor(111, 172, 207);
+  assert.match(top(), /^ ╭─ EXPLORE ─+╮ $/);
+  const exploreColor = mixColors(themes.theme.colors.borderMuted, rgbColor(111, 172, 207), 0.5, "srgb");
   assert.ok(editor.render(151)[0].includes(themes.theme.style("EXPLORE", { fg: exploreColor })));
   assert.doesNotMatch(editor.render(151).join(""), /\x1b\[48;/);
   editor.setText("x".repeat(145));
   assert.doesNotMatch(plain(editor.render(151)[1]), /EXPLORE/);
   assert.match(top(), /^ ╭─ EXPLORE/);
   assert.equal(plain(editor.render(151).slice(1).join("")).match(/x/g)?.length, 145);
-  editor.setText("");
+  editor.setText("draft");
   assert.deepEqual(activeTools, ["read", "grep", "mcp__knowledge__read", "mcp__context7__resolve_library_id", "mcp__context7__query_docs"]);
   for (const toolName of ["write", "edit", "bash", "codemode", "mcp__knowledge__propose_edit", "subagent"]) {
     assert.equal((await modeEvent("tool_call", { toolName })).block, true);
@@ -265,8 +266,8 @@ try {
   assert.match(top(), /^ ╭─ EXPLORE/);
   idle = true;
   await toggleMode();
-  assert.match(top(), /^ ╭─ A10 ─+ · Ready/);
-  assert.ok(editor.render(151)[0].includes(themes.theme.fg("accent", "A10")));
+  assert.match(top(), /^ ╭─ A10 ─+╮ $/);
+  assert.ok(editor.render(151)[0].includes(themes.theme.style("A10", { fg: rgbColor(137, 111, 112) })));
   await modeEvent("before_agent_start", { systemPromptOptions: { sections } });
   assert.match(sections.work_mode, /Pair.*10 concurrent subagents.*Use the subagent tool/);
   assert.match(sections.work_mode, /Every scope, once: a subagent reviews the diff/);
@@ -278,7 +279,7 @@ try {
   assert.equal(notifications.pop(), "Agent launched");
   idle = false;
   await agentsShortcut.handler(modeContext);
-  assert.match(top(), /^ ╭─ A10 ─+ · Ready/);
+  assert.match(top(), /^ ╭─ A10 ─+╮ $/);
   assert.equal(notifications.length, 2);
   idle = true;
   await profileShortcut.handler(modeContext);
@@ -289,7 +290,7 @@ try {
     assert.deepEqual(activeTools, [...buildTools, "subagent"]);
   }
   await agentsShortcut.handler(modeContext);
-  assert.match(top(), /^ ╭─ AUTONOMOUS ─+ · Ready/);
+  assert.match(top(), /^ ╭─ AUTONOMOUS ─+╮ $/);
   assert.deepEqual(activeTools, buildTools);
   activeTools = [...buildTools, "subagent"];
   await modeEvent("session_tree");
@@ -300,15 +301,15 @@ try {
   await modeEvent("before_agent_start", { systemPromptOptions: { sections } });
   assert.doesNotMatch(sections.work_mode, /subagent/);
   await profileShortcut.handler(modeContext);
-  assert.match(top(), /^ ╭─+ · Ready ─╮ $/);
+  assert.match(top(), /^ ╭─+╮ $/);
   await agentsShortcut.handler(modeContext);
-  assert.match(top(), /^ ╭─ A10 ─+ · Ready/);
+  assert.match(top(), /^ ╭─ A10 ─+╮ $/);
   await toggleMode();
   await modeEvent("session_shutdown", { reason: "reload" });
   assert.deepEqual(activeTools, buildTools);
   assert.equal(globalThis.testCeiling, undefined);
   statuses.set("work-mode", "FOREMAN · AUTONOMOUS");
-  assert.match(top(), /^ ╭─ FOREMAN · AUTONOMOUS ─+ · Ready ─╮ $/);
+  assert.match(top(), /^ ╭─ FOREMAN · AUTONOMOUS ─+╮ $/);
   assert.notEqual(editor.render(151).at(-1), neutralFrame);
   statuses.clear();
   await delay(150);
@@ -326,7 +327,7 @@ try {
   assert.notStrictEqual(footer.render(151), cachedRibbon);
   assert.deepEqual(footer.render(151), cachedRibbon);
   assert.equal(widgets.size, 0, "no panel edges or padding widgets");
-  assert.match(top(), /Ready ─╮ $/);
+  assert.doesNotMatch(top(), /Ready/);
   const originalUsage = ctx.getContextUsage;
   const emptyBranch = ctx.sessionManager.getBranch;
   const history = [112800, 116800, 126800, 132800, 144800, 152800].flatMap(totalTokens => [
@@ -353,6 +354,7 @@ try {
     for (const [tokens, label, fg] of [[152800, "24k", warn], [168800, "8k", risk]]) {
       await checkNotice(tokens, new RegExp(`╰ ${label} to compact ·`));
       const row = editor.render(36).at(-1);
+      assert.ok(row.includes(themes.theme.fg(appearance === "light" ? "muted" : "dim", "+8k")));
       assert.ok(row.includes(themes.theme.style(label + " to compact", { fg })));
       assert.ok(row.includes(themes.theme.style("𜺣▖🬏🬓▖", { fg: mixColors(paper, fg, 0.72, "srgb") })));
     }
@@ -360,7 +362,7 @@ try {
   themes.initTheme("dark", false);
   await checkNotice(152800, /24k to compact/);
   editor.focused = true;
-  editor.handleMouse({ type: "click", button: "left", x: 4, y: 0, width: 36, height: 3 });
+  editor.setText("");
   assert.equal(editor.render(36).length, 2);
   assert.match(plain(editor.render(36)[1]), /24k to compact/);
   editor.handleInput("a");
@@ -371,7 +373,7 @@ try {
   editor.setText(Array.from({ length: 40 }, (_, i) => String(i)).join("\n"));
   for (let i = 0; i < 30; i++) editor.handleInput("\x1b[A");
   assert.match(plain(editor.render(36).at(-1)), /5k .*↓ \d+ more/);
-  editor.setText("");
+  editor.setText("draft");
   await checkNotice(176800, / 0 to compact/);
   await checkNotice(152800, /^ ╰─+╯ $/, 500000);
   await checkNotice(301000, /24k to compact/, 500000);
@@ -417,11 +419,12 @@ try {
   assert.doesNotMatch(plain(footer.render(151)[0]), /\$|[░█]|ctrl\+l|shift\+tab/);
   assert.doesNotMatch(plain(footer.render(151)[0]), /[◉○] \d+/, "one live session must not show session counters");
   assert.doesNotMatch(plain(footer.render(151)[0]), /24%/);
-  assert.equal(top(), ` ╭${"─".repeat(137)} · Ready ─╮ `);
+  assert.equal(top(), ` ╭${"─".repeat(147)}╮ `);
   sessionName = "Shell timeout display";
-  assert.equal(top(), ` ╭${"─".repeat(137)} · Ready ─╮ `);
+  assert.equal(top(), ` ╭${"─".repeat(147)}╮ `);
   assert.match(plain(footer.render(151)[0]), /Shell timeout display {3}$/);
   assert.equal(visibleWidth(footer.render(151)[0]), 151);
+  editor.setText("");
   assert.ok(fleetCtx, "managed pi-subagents received a session context");
   const fleetWidget = "subagent-fleet-status";
   const below = { placement: "belowEditor" };
@@ -503,9 +506,11 @@ try {
   sessionName = undefined;
   assert.deepEqual(namedNarrowRows, narrowWidths.map(width => footer.render(width)), "a title that does not fit is hidden, not truncated");
   assert.match(plain(footer.render(151)[0]), /^ {3}GPT-6\.1 SOL · medium +$/);
+  assert.equal(editor.render(151).length, 1);
+  editor.setText("draft");
   assert.equal(plain(editor.render(151).at(-1)), ` ╰${"─".repeat(147)}╯ `);
   assert.equal(editor.render(151).length, 3);
-  assert.match(top(), /^ ╭─+ · Ready ─╮ $/);
+  assert.match(top(), /^ ╭─+╮ $/);
   assert.equal(visibleWidth(top()), 151);
   assert.ok(!editor.render(151)[0].includes(themes.theme.getBgAnsi("customMessageBg")), "stock editor has no card background");
   assert.doesNotMatch(editor.render(151).join(""), /[┃╻╹▄▀]/);
@@ -522,6 +527,7 @@ try {
   editor.setText("");
   editor.focused = true;
   const tapBorder = () => editor.handleMouse({ type: "click", button: "left", x: 8, y: 0, width: 36, height: 1 });
+  assert.equal(editor.render(36).length, 1, "focused empty editor starts folded");
   editor.handleInput("\x1b");
   queued = true;
   for (const width of [1, 3, 10, 12, 24, 32, 36, 115]) {
@@ -530,10 +536,21 @@ try {
     assert.equal(visibleWidth(rows[0]), width);
     assert.doesNotMatch(rows[0], /[╭╮╰╯│]|\x1b_pi:cursor/);
   }
-  assert.match(top(36), /^ ─+ queued ─+ · Ready ─+ $/);
+  assert.match(top(36), /^ ─+ queued ─+ $/);
   queued = false;
   editor.handleInput("я");
   assert.equal(editor.getText(), "я");
+  assert.equal(editor.render(36).length, 3);
+  editor.handleInput("\x7f");
+  assert.equal(editor.render(36).length, 1, "deleting the last character folds the editor");
+  editor.addToHistory("history draft");
+  editor.handleInput("\x1b[A");
+  assert.equal(editor.getText(), "history draft");
+  assert.equal(editor.render(36).length, 3);
+  editor.handleInput("\x1b[B");
+  assert.equal(editor.getText(), "");
+  assert.equal(editor.render(36).length, 1);
+  editor.handleInput("я");
   assert.equal(editor.render(36).length, 3);
   editor.handleInput("\x1b");
   tapBorder();
@@ -557,6 +574,8 @@ try {
   editor.handleInput("\x1b");
   assert.equal(editor.render(36).length, 1);
   assert.equal(tapBorder().focus, true);
+  assert.equal(editor.render(36).length, 1);
+  editor.setText("draft");
   assert.equal(editor.render(36).length, 3);
 
   await start();
@@ -571,6 +590,7 @@ try {
   assert.doesNotMatch(top(), /Checking/);
   await summary("reasoning_summary_text.delta", "the \x1b[31meditor**\n\nbody");
   assert.match(top(), /─ Checking the editor ─╮ $/);
+  editor.setText("");
   tapBorder();
   assert.match(top(36), /^ ─+ Checking the editor ── $/);
   tui.mode = "fullscreen";
@@ -588,6 +608,7 @@ try {
   editor.focused = true;
   delete tui.getFocusedComponent;
   delete tui.mode;
+  editor.setText("draft");
   assert.doesNotMatch(top(), /body|\*\*/);
   assert.equal(visibleWidth(top(24)), 24);
   assert.match(top(24), /─ Checking.*… ─╮ $/);
@@ -640,7 +661,7 @@ try {
   await emit("message_end", { message: assistant() });
   now = 40_000;
   await emit("agent_settled", { aborted: false });
-  assert.match(top(), /Ready ─╮ $/);
+  assert.doesNotMatch(top(), /Ready/);
   assert.equal(entries.length, 1);
   const timing = entries[0];
   assert.equal(timing.customType, "turn-timing");
@@ -743,11 +764,20 @@ try {
     assert.equal(editor.render(151).at(-1), ` ${themes.theme.fg("borderMuted", `╰${"─".repeat(147)}╯`)} `);
     await emit("agent_settled", { aborted: false });
     const light = appearance === "light";
+    statuses.set("work-mode", "EXPLORE");
+    editor.setText(Array.from({ length: 40 }, (_, i) => String(i)).join("\n"));
+    for (let i = 0; i < 30; i++) editor.handleInput("\x1b[A");
+    const scrolled = editor.render(36).at(-1);
+    const counter = plain(scrolled).match(/↓ \d+ more/)[0];
+    assert.ok(scrolled.includes(themes.theme.fg("thinkingText", counter)));
+    editor.setText("");
+    statuses.delete("work-mode");
     const timingFg = light ? mixColors(themes.theme.colors.borderMuted, rgbColor(255, 249, 234), 0.20, "srgb") : rgbColor(89, 102, 106);
     for (const row of timingRows(true)) {
       assert.ok(row.includes(themes.theme.style(plain(row).trim(), { fg: timingFg, dim: light })));
     }
-    assert.ok(editor.render(151)[0].includes(themes.theme.style("· Ready", { fg: light ? rgbColor(152, 161, 106) : "success", dim: !light })));
+    assert.doesNotMatch(top(), /Ready/);
+    editor.setText("draft");
     assert.doesNotMatch(top(), /tok\/s/);
     const modelColor = light ? themes.theme.getFgAnsi("thinkingText") : "\x1b[2;38;5;11m";
     assert.ok(footer.render(151)[0].includes(modelColor + "GPT-6.1 SOL"));
@@ -788,9 +818,17 @@ try {
     checkEdge(mixColors(rest, live, 0.45, "srgb"));
     await toggleMotion();
     checkEdge(live);
-    statuses.set("work-mode", "A10");
-    assert.equal(visibleWidth(top(32)), 32);
-    assert.match(top(32), /^ ╭─ A10 ─+╮ $/);
+    editor.setText("");
+    const colors = light ? [[146, 122, 118], [154, 109, 105], [163, 97, 91], [172, 84, 78], [181, 71, 65]]
+      : [[137, 111, 112], [154, 112, 112], [173, 112, 112], [191, 112, 107], [207, 112, 102]];
+    for (const [index, limit] of [10, 25, 50, 100, 250].entries()) {
+      const label = "A" + limit;
+      statuses.set("work-mode", label);
+      assert.equal(visibleWidth(top(32)), 32);
+      assert.equal(editor.render(32).length, 1);
+      assert.ok(editor.render(32)[0].includes(themes.theme.style(label, { fg: rgbColor(...colors[index]) })));
+    }
+    editor.setText("draft");
     statuses.delete("work-mode");
     await emit("tool_execution_end", { toolCallId: "three" });
     checkEdge(live);
@@ -798,7 +836,7 @@ try {
     checkEdge(live);
     await emit("tool_execution_end", { toolCallId: "two" });
     await emit("agent_settled", { aborted: false });
-    assert.match(top(), /^ ╭─+ · Ready ─╮ $/);
+    assert.match(top(), /^ ╭─+╮ $/);
     statuses.clear();
   }
 
