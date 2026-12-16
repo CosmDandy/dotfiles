@@ -9,7 +9,9 @@ import { fleetFooterEvent, type FleetFooterUpdate } from "../subagents/fleet-foo
 import { subagentLivenessEvent } from "../subagents/session-liveness.ts";
 
 const lightReady = rgbColor(152, 161, 106);
-const lightBackground = rgbColor(253, 246, 227);
+const breathPeriod = 5800;
+const darkEdge = { resting: rgbColor(113, 121, 121), live: rgbColor(92, 182, 170) };
+const lightEdge = { resting: rgbColor(146, 146, 140), live: rgbColor(51, 140, 131) };
 const ribbonGray = "\x1b[2;38;5;11m";
 const ribbonSeparator = ` ${ribbonGray}·\x1b[0m `;
 type TurnPhase = "wait" | "generation" | "bash" | "tools";
@@ -273,8 +275,9 @@ export default function (pi: ExtensionAPI) {
   let error = false;
   let interrupted = false;
   const activeTools = new Set<string>();
-  const stars = ["·", "✢", "*", "✶", "✻", "✽"];
-  const thinkingFrames = [...stars, ...stars.toReversed()];
+  let motion = true;
+  let breathStart = 0;
+  const working = () => busy || generatingSince !== undefined || activeTools.size > 0;
   let turnTiming: TurnTiming | undefined;
   const toolStarts = new Map<string, { from: number; phase: "bash" | "tools" }>();
   const decimal = (value: number) => value.toFixed(1).replace(".", ",");
@@ -402,7 +405,7 @@ export default function (pi: ExtensionAPI) {
       let nextFrame = 0;
       const clock = setInterval(() => {
         const nextQueued = ctx.hasPendingMessages();
-        const animating = busy || generatingSince !== undefined;
+        const animating = working() && (motion || hidden);
         const now = Date.now();
         if (queued !== nextQueued || (animating && (!hidden || now >= nextFrame))) {
           if (hidden) {
@@ -423,32 +426,23 @@ export default function (pi: ExtensionAPI) {
             const theme = ctx.ui.theme;
             const light = theme.appearance === "light";
             const secondary = light ? "thinkingText" : "dim";
-            const state = activeTools.size ? "Running" : generatingSince !== undefined && phase === "Thinking" ? "Thinking"
-              : busy || generatingSince !== undefined ? "Working" : interrupted ? "Interrupted" : "Ready";
-            const animations = {
-              Working: { frames: ["⠂", "⠒", "⠲", "⠴", "⠤", "⠠"], color: theme.colors.thinkingLow },
-              Thinking: { frames: thinkingFrames, color: theme.colors.thinkingText },
-              Running: { frames: ["⠁", "⠂", "⠄", "⡀", "⢀", "⠠", "⠐", "⠈"], color: theme.colors.warning },
-            };
-            const animation = state === "Ready" || state === "Interrupted" ? undefined : animations[state];
-            const frame = animation?.frames[Math.floor(performance.now() / 150) % animation.frames.length];
-            const phaseColor = animation?.color ?? (interrupted ? theme.colors.warning : light ? lightReady : theme.colors.success);
-            const stateLabel = theme.style(frame ?? (interrupted ? "■ Interrupted" : "· Ready"), {
-              fg: light && state !== "Ready" && state !== "Thinking" ? mixColors(phaseColor, lightBackground, 0.23, "srgb") : phaseColor,
-              dim: !light,
+            const stateLabel = working() ? "" : theme.style(interrupted ? "■ Interrupted" : "· Ready", {
+              fg: interrupted ? "warning" : light ? lightReady : "success", dim: !light,
             });
             const badges = [error ? theme.style("error", { fg: "error", dim: !light }) : "", ctx.hasPendingMessages() ? theme.style("queued", { fg: "warning", dim: !light }) : "", this.hiddenAbove ? `↑ ${this.hiddenAbove} more` : ""].filter(Boolean);
             const statuses = data.getExtensionStatuses();
             const otherStatuses = [...statuses].filter(([key]) => key !== "work-mode").map(([, value]) => value);
             const left = [modeLabel, ...badges, ...otherStatuses].filter(Boolean).join(theme.fg("dim", " · "));
             const stateOnly = truncateToWidth(stateLabel, columns - 2, "");
-            const room = columns - visibleWidth(stateOnly) - 3 - (left ? visibleWidth(left) + 3 : 0);
-            const caption = state === "Thinking" && room >= 8 ? truncateToWidth(thinkingTitle, room, "…") : "";
-            const right = stateOnly + (caption ? " " + theme.fg(secondary, caption) : "");
-            const gap = columns - visibleWidth(right) - 2;
+            const room = columns - 3 - (left ? visibleWidth(left) + 3 : 0);
+            const caption = generatingSince !== undefined && phase === "Thinking" && !activeTools.size && room >= 8
+              ? truncateToWidth(thinkingTitle, room, "…") : "";
+            const right = caption ? theme.fg(secondary, caption) : stateOnly;
+            const suffix = right ? ` ${right} ` : "";
+            const gap = columns - visibleWidth(suffix);
             const label = truncateToWidth(left, Math.max(0, gap - 3), "");
             const prefix = visibleWidth(label) ? ` ${label} ` : "";
-            return prefix + border("─".repeat(gap - visibleWidth(prefix))) + ` ${right} `;
+            return prefix + border("─".repeat(gap - visibleWidth(prefix))) + suffix;
           }
           protected renderTopBorder(columns: number, hiddenLineCount: number): string {
             this.hiddenAbove = hiddenLineCount;
@@ -475,7 +469,10 @@ export default function (pi: ExtensionAPI) {
             const modeLabel = labels.map(label => label === mode && modeColor
               ? theme.style(label, { fg: modeColor })
               : theme.fg(/^A\d+$/.test(label) ? "accent" : "thinkingText", label)).join(theme.fg("dim", " · "));
-            const borderColor = modeColor ? mixColors(theme.colors.borderMuted, modeColor, 0.5, "srgb") : undefined;
+            const edge = light ? lightEdge : darkEdge;
+            const intensity = motion ? (1 - Math.cos(2 * Math.PI * (performance.now() - breathStart) / breathPeriod)) / 2 : 0.45;
+            const borderColor = working() ? mixColors(edge.resting, edge.live, intensity, "srgb")
+              : modeColor ? mixColors(theme.colors.borderMuted, modeColor, 0.5, "srgb") : undefined;
             const border = (text: string) => borderColor ? theme.style(text, { fg: borderColor }) : theme.fg("borderMuted", text);
             const status = this.renderStatus(innerWidth, modeLabel, border);
             return lines.map((line, i) => {
@@ -622,6 +619,7 @@ export default function (pi: ExtensionAPI) {
   pi.on("agent_start", () => {
     startTiming();
     busy = true;
+    breathStart = performance.now();
     parentReplied = false;
     publishSession();
     error = false;
@@ -803,6 +801,14 @@ export default function (pi: ExtensionAPI) {
   });
   pi.on("model_select", () => { refresh?.(); redraw?.(); });
   pi.on("thinking_level_select", () => { refresh?.(); redraw?.(); });
+  pi.registerCommand("statusline-motion", {
+    description: "Toggle the editor border between breathing and steady while working",
+    handler: async (_args, ctx) => {
+      motion = !motion;
+      redraw?.();
+      ctx.ui.notify(motion ? "Border motion on" : "Border motion off");
+    },
+  });
   pi.registerCommand("statusline", {
     description: "Toggle the original dotfiles status line adapted for Pi",
     handler: async (_args, ctx) => { enabled = !enabled; install(ctx); },

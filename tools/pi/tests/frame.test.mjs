@@ -120,15 +120,14 @@ const assistant = (overrides = {}) => ({
 });
 const sessionFile = join(agentDir, "cache", "statusline", "sessions", `${process.pid}.json`);
 const ownSession = () => JSON.parse(readFileSync(sessionFile, "utf8"));
-const wave = /^ ╭─+ [⠂⠒⠲⠴⠤⠠] ─╮ $/;
-const running = /^ ╭─+ [⠁⠂⠄⡀⢀⠠⠐⠈] ─╮ $/;
+const activeEdge = /^ ╭─+╮ $/;
 async function start() {
   now = 10_000;
   await emit("agent_start");
   assert.equal(ownSession().state, "running");
-  assert.match(top(), wave);
+  assert.match(top(), activeEdge);
   await emit("before_provider_request");
-  assert.match(top(), wave);
+  assert.match(top(), activeEdge);
   await emit("message_start", { message: assistant({ timestamp: wall - 200 }) });
 }
 async function delta(type, at, text = "chunk") {
@@ -454,42 +453,40 @@ try {
   queued = false;
 
   await start();
-  assert.match(top(), wave);
+  assert.match(top(), activeEdge);
   const waiting = editor.render(151)[0];
   const summary = (type, delta) => emit("provider_stream_event", { data: { type: `response.${type}`, delta } });
   await summary("reasoning_text.delta", "**Private reasoning**");
   await delta("thinking_delta", 10_100, "**Private reasoning**");
-  assert.match(top(), /^ ╭─+ [·✢*✶✻✽] ─╮ $/);
+  assert.match(top(), activeEdge);
   await summary("reasoning_summary_part.added");
   await summary("reasoning_summary_text.delta", "**Checking ");
   assert.doesNotMatch(top(), /Checking/);
   await summary("reasoning_summary_text.delta", "the \x1b[31meditor**\n\nbody");
-  assert.match(top(), /[·✢*✶✻✽] Checking the editor ─╮ $/);
+  assert.match(top(), /─ Checking the editor ─╮ $/);
   assert.doesNotMatch(top(), /body|\*\*/);
   assert.equal(visibleWidth(top(24)), 24);
-  assert.match(top(24), /[·✢*✶✻✽] Checking.*… ─╮ $/);
-  assert.match(top(12), /^ ╭─+ [·✢*✶✻✽] ─╮ $/);
+  assert.match(top(24), /─ Checking.*… ─╮ $/);
+  assert.match(top(12), activeEdge);
   await summary("reasoning_summary_part.added");
   assert.doesNotMatch(top(), /Checking the editor/);
   await summary("reasoning_summary_text.delta", "**Comparing results**");
   assert.match(top(), /Comparing results/);
   const thinking = editor.render(151)[0];
-  assert.match(plain(thinking), /[·✢*✶✻✽] Comparing results ─╮ $/);
+  assert.match(plain(thinking), /─ Comparing results ─╮ $/);
   await emit("message_update", { assistantMessageEvent: { type: "thinking_end" } });
-  assert.match(top(), wave);
+  assert.match(top(), activeEdge);
   await delta("text_delta", 10_200);
   const generating = editor.render(151)[0];
-  assert.match(plain(generating), wave);
+  assert.match(plain(generating), activeEdge);
   assert.doesNotMatch(plain(generating), /Comparing results/);
   assert.notEqual(waiting, thinking);
   assert.notEqual(thinking, generating);
   for (const phaseRow of [waiting, thinking, generating]) {
-    assert.match(plain(phaseRow), /^ ╭─+ .+ ─╮ $/);
     assert.equal(visibleWidth(phaseRow), 151);
   }
-  const frame = top();
   now += 150;
-  assert.notEqual(top(), frame, "spinner should animate");
+  assert.equal(top(), plain(waiting), "the border changes color, not glyphs");
   await delta("text_delta", 11_200);
   await emit("message_end", { message: assistant() });
   assert.doesNotMatch(top(), /tok\/s/);
@@ -506,13 +503,13 @@ try {
   await emit("tool_execution_start", { toolCallId: "a", toolName: "bash" });
   now = 11_400;
   await emit("tool_execution_start", { toolCallId: "b", toolName: "read", args: { path: "/private/AGENTS.md" } });
-  assert.match(top(), running);
+  assert.match(top(), activeEdge);
   now = 11_600;
   await emit("tool_execution_end", { toolCallId: "a", isError: true });
-  assert.match(top(), running);
+  assert.match(top(), activeEdge);
   now = 11_800;
   await emit("tool_execution_end", { toolCallId: "b", isError: false });
-  assert.match(top(), wave);
+  assert.match(top(), activeEdge);
   assert.doesNotMatch(top(), /Running|Waiting|bash|AGENTS\.md|Comparing results/);
   await emit("message_start", { message: assistant() });
   now = 39_900;
@@ -563,7 +560,7 @@ try {
   }
   await start();
   await delta("toolcall_delta", 10_100);
-  assert.match(top(), wave);
+  assert.match(top(), activeEdge);
   await emit("message_end", { message: assistant() });
   assert.match((await metrics()).speedUnavailableReason, /tool-call/);
   await emit("agent_settled", { aborted: true });
@@ -638,29 +635,43 @@ try {
     sessionName = undefined;
     if (light) assert.doesNotMatch(footer.render(151)[0], /\x1b\[2;/);
     await start();
-    const waves = [..."⠂⠒⠲⠴⠤⠠"];
-    for (const [type, frames] of [[undefined, waves], ["thinking_delta", [..."·✢*✶✻✽✽✻✶*✢·"]], ["text_delta", waves], ["toolcall_delta", waves]]) {
-      if (type) await delta(type, now + 200);
-      for (let i = 0; i < frames.length; i++, now += 150) {
-        assert.equal(top().replace(/^ ╭─+ | ─╮ $/g, ""), frames[Math.floor(now / 150) % frames.length], `${appearance}: ${type ?? "waiting"}`);
+    const rest = light ? rgbColor(146, 146, 140) : rgbColor(113, 121, 121);
+    const live = light ? rgbColor(51, 140, 131) : rgbColor(92, 182, 170);
+    const checkEdge = color => {
+      const rows = editor.render(151);
+      assert.match(plain(rows[0]), activeEdge);
+      for (const [index, cell] of ["╭─", "│", `╰${"─".repeat(147)}╯`].entries()) {
+        assert.ok(rows[index].startsWith(` ${themes.theme.style(cell, { fg: color })}`), `${appearance}: border row ${index}`);
       }
+    };
+    checkEdge(rest);
+    for (const type of ["thinking_delta", "text_delta", "toolcall_delta"]) {
+      await delta(type, 11_450);
+      checkEdge(mixColors(rest, live, 0.5, "srgb"));
     }
     statuses.delete("work-mode");
     await emit("tool_execution_start", { toolCallId: "one", toolName: "bash" });
     await emit("tool_execution_start", { toolCallId: "two", toolName: "read", args: { path: "/private/input" } });
     await emit("tool_execution_start", { toolCallId: "three", toolName: "read", args: { path: "/private/other" } });
-    const rotations = "⠁⠂⠄⡀⢀⠠⠐⠈";
-    for (let i = 0; i < rotations.length; i++, now += 150) {
-      assert.equal(top().replace(/^ ╭─+ | ─╮ $/g, ""), rotations[Math.floor(now / 150) % rotations.length]);
-    }
+    now = 12_900;
+    checkEdge(live);
+    now = 15_800;
+    checkEdge(rest);
+    const toggleMotion = () => extension.commands.get("statusline-motion").handler("", { ui: { notify() {} } });
+    await toggleMotion();
+    checkEdge(mixColors(rest, live, 0.45, "srgb"));
+    now += 2900;
+    checkEdge(mixColors(rest, live, 0.45, "srgb"));
+    await toggleMotion();
+    checkEdge(live);
     statuses.set("work-mode", "A10");
     assert.equal(visibleWidth(top(32)), 32);
-    assert.match(top(32), /^ ╭─ A10 ─+ [⠁⠂⠄⡀⢀⠠⠐⠈] ─╮ $/);
+    assert.match(top(32), /^ ╭─ A10 ─+╮ $/);
     statuses.delete("work-mode");
     await emit("tool_execution_end", { toolCallId: "three" });
-    assert.match(top(), running);
+    checkEdge(live);
     await emit("tool_execution_end", { toolCallId: "one" });
-    assert.match(top(), running);
+    checkEdge(live);
     await emit("tool_execution_end", { toolCallId: "two" });
     await emit("agent_settled", { aborted: false });
     assert.match(top(), /^ ╭─+ · Ready ─╮ $/);
