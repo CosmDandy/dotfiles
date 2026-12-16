@@ -1,4 +1,4 @@
-import { CustomEditor, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { calculateContextTokens, CustomEditor, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Marked, matchesKey, mixColors, rgbColor, Text, truncateToWidth, visibleWidth, wrapTextWithAnsi, type StackEntry, type TuiMouseEvent } from "@earendil-works/pi-tui";
 import { execFile, spawn } from "node:child_process";
 import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -43,6 +43,40 @@ function summarizeTurn(turn: TurnTiming, ended: number, aborted: boolean) {
 const minTurnTimingMs = 30_000;
 const frameInset = (columns: number): number => columns >= 10 ? 3 : 0;
 const captionText = (text: string) => stripVTControlCharacters(text).replace(/[\p{Cc}\p{Cf}]/gu, "").trim();
+
+function compactWarning(usage: ReturnType<ExtensionContext["getContextUsage"]>, branch: ReturnType<ExtensionContext["sessionManager"]["getBranch"]>, enabled: boolean) {
+  if (!enabled || usage?.tokens == null || usage.contextWindow <= 0) return;
+  const threshold = Math.ceil(usage.contextWindow * 65 / 100);
+  const left = Math.max(0, threshold - usage.tokens);
+  const samples: number[] = [];
+  let end = 0;
+  for (let i = branch.length - 1; i >= 0 && samples.length < 6; i--) {
+    const entry = branch[i];
+    if (entry.type === "compaction" || entry.type === "context_edit" || entry.type === "model_change") break;
+    if (entry.type !== "message") continue;
+    const message = entry.message;
+    if (message.role === "assistant" && !end && (message.stopReason === "stop" || message.stopReason === "length")) {
+      end = calculateContextTokens(message.usage);
+    }
+    if (message.role === "user") {
+      if (!end && samples.length) break;
+      if (!end) continue;
+      samples.unshift(end);
+      end = 0;
+    }
+  }
+  const growth = samples.slice(1).map((value, i) => Math.max(0, value - samples[i]));
+  const sorted = growth.toSorted((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  const rate = sorted.length ? (sorted[middle] + sorted[Math.floor((sorted.length - 1) / 2)]) / 2 : 0;
+  if (left > threshold / 5 && left > 3 * rate) return;
+  const turns = rate ? Math.floor(left / rate) : 0;
+  const peak = Math.max(1, ...growth);
+  const bars = growth.map(value => value ? "▁▂▃▄"[Math.max(0, Math.round(4 * value / peak) - 1)] : "·").join("");
+  const amount = (n: number) => n < 1000 ? String(Math.round(n)) : Number((n / 1000).toFixed(1)) + "k";
+  return { left: amount(left), risk: left <= rate, bars, pace: rate ? "+" + amount(rate) : "",
+    estimate: rate ? (turns === 0 ? "<1 turn" : "≈" + turns + (turns === 1 ? " turn" : " turns")) : "to compact" };
+}
 
 function footerModelName(model: ExtensionContext["model"]): string {
   if (model?.api === "openai-codex-responses") {
@@ -350,6 +384,7 @@ export default function (pi: ExtensionAPI) {
     ctx.ui.setFooter((tui, _theme, data) => {
       let width = 100, line = "", pending = false, dirty = false, disposed = false;
       let child: ReturnType<typeof spawn> | undefined;
+      let warning: ReturnType<typeof compactWarning>;
       function update(snapshot?: { provider: string; windows: ObservedLimits }) {
         if (disposed) return;
         if (pending) { dirty = true; return; }
@@ -357,19 +392,20 @@ export default function (pi: ExtensionAPI) {
         const tmp = join(root, "cache", "statusline", encodeURIComponent(ctx.model?.provider ?? "unknown"));
         mkdirSync(tmp, { recursive: true, mode: 0o700 });
         let current: { input: number; cacheRead: number; cacheWrite: number } | undefined;
-        for (const entry of ctx.sessionManager.getBranch()) {
+        const branch = ctx.sessionManager.getBranch();
+        const usage = ctx.getContextUsage();
+        warning = compactWarning(usage, branch, pi.getSettings().compaction?.enabled !== false);
+        for (const entry of branch) {
           if (entry.type === "message" && entry.message.role === "assistant") {
             current = entry.message.usage;
           }
         }
-        const usage = ctx.getContextUsage();
         const provider = ctx.model?.provider ?? "unknown";
         const limits = snapshot?.provider === provider ? activeLimits(snapshot.windows, Date.now()) : loadSharedLimits(cache, provider);
         const effort = pi.getThinkingLevel();
         const payload = {
           model: { display_name: footerModelName(ctx.model), id: ctx.model?.id },
           context_window: {
-            used_percentage: usage?.percent ?? 0,
             context_window_size: usage?.contextWindow ?? ctx.model?.contextWindow,
             current_usage: current ? { input_tokens: current.input, cache_read_input_tokens: current.cacheRead, cache_creation_input_tokens: current.cacheWrite } : {},
           },
@@ -428,6 +464,7 @@ export default function (pi: ExtensionAPI) {
         let restoreHeight: (() => void) | undefined;
         class StatusEditor extends CustomEditor {
           private hiddenAbove = 0;
+          private hiddenBelow = 0;
           private bottomBorder = "";
           private folded?: "input" | "vim";
 
@@ -501,6 +538,7 @@ export default function (pi: ExtensionAPI) {
           }
 
           protected renderBottomBorder(columns: number, hiddenLineCount: number): string {
+            this.hiddenBelow = hiddenLineCount;
             this.bottomBorder = stripVTControlCharacters(super.renderBottomBorder(columns, hiddenLineCount));
             return this.bottomBorder;
           }
@@ -528,9 +566,30 @@ export default function (pi: ExtensionAPI) {
               : modeColor ? mixColors(theme.colors.borderMuted, modeColor, 0.5, "srgb") : undefined;
             const border = (text: string) => borderColor ? theme.style(text, { fg: borderColor }) : theme.fg("borderMuted", text);
             const status = this.renderStatus(innerWidth, modes, border);
-            if (this.folded) return [margin ? ` ${border("──")}${status}${border("──")} ` : status];
+            let notice = "";
+            if (warning) {
+              const color = warning.risk ? "error" : "warning";
+              const separator = theme.fg("dim", " · ");
+              const reserve = theme.fg(color, warning.left);
+              const estimate = theme.fg(color, warning.estimate);
+              const bars = theme.style(warning.bars, { fg: warning.risk ? theme.colors.error : edge.live });
+              const pace = theme.fg("muted", warning.pace);
+              const full = reserve + separator + estimate + (warning.pace ? separator + bars + " " + pace : "");
+              const short = reserve + " " + estimate + (warning.pace ? " " + pace : "");
+              const scroll = !this.folded && this.hiddenBelow ? border(` ↓ ${this.hiddenBelow} more`) : "";
+              const available = innerWidth - visibleWidth(scroll);
+              const label = [full, short, reserve + " " + estimate, reserve].find(label => visibleWidth(label) <= available);
+              if (label) notice = label + scroll;
+            }
+            if (this.folded) {
+              const row = margin ? ` ${border("──")}${status}${border("──")} ` : status;
+              return notice ? [row, inset + notice] : [row];
+            }
             return lines.map((line, i) => {
               if (i === 0) return margin ? ` ${border("╭─")}${status}${border("─╮")} ` : status;
+              if (i === bottom && margin && notice) {
+                return ` ${border("╰")} ${notice} ${border("─".repeat(innerWidth - visibleWidth(notice)) + "╯")} `;
+              }
               if (i === bottom) return margin ? ` ${border(`╰─${line}─╯`)} ` : border(line);
               if (!margin) return line;
               return i < bottom ? ` ${border("│")} ${line} ${border("│")} ` : inset + line + inset;
@@ -862,9 +921,9 @@ export default function (pi: ExtensionAPI) {
         };
       } else lastResponse = undefined;
     }
-    refresh?.();
     redraw?.();
   });
+  pi.on("turn_end", () => refresh?.());
   pi.on("ui_prompt_start", () => { waitingForUser = true; publishSession(); });
   pi.on("ui_prompt_end", () => { waitingForUser = false; publishSession(); });
   pi.on("session_shutdown", () => {
@@ -878,6 +937,8 @@ export default function (pi: ExtensionAPI) {
     if (sessionContext?.mode === "tui") rmSync(sessionFile, { force: true });
     sessionContext = undefined;
   });
+  pi.on("session_compact", () => refresh?.());
+  pi.on("session_tree", () => refresh?.());
   pi.on("model_select", () => { refresh?.(); redraw?.(); });
   pi.on("thinking_level_select", () => { refresh?.(); redraw?.(); });
   pi.registerCommand("statusline-motion", {

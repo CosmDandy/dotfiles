@@ -65,6 +65,8 @@ const loaded = await loadExtensions([extensionPath], "/tmp", events);
 assert.deepEqual(loaded.errors, []);
 let effort = "medium";
 loaded.runtime.getThinkingLevel = () => effort;
+let autoCompact = true;
+loaded.runtime.getSettings = () => ({ compaction: { enabled: autoCompact } });
 const messages = [];
 loaded.runtime.sendMessage = message => messages.push(message);
 const entries = [];
@@ -325,12 +327,57 @@ try {
   assert.deepEqual(footer.render(151), cachedRibbon);
   assert.equal(widgets.size, 0, "no panel edges or padding widgets");
   assert.match(top(), /Ready ─╮ $/);
+  const originalUsage = ctx.getContextUsage;
+  const emptyBranch = ctx.sessionManager.getBranch;
+  const history = [112800, 116800, 126800, 132800, 144800, 152800].flatMap(totalTokens => [
+    { type: "message", message: { role: "user" } },
+    { type: "message", message: assistant({ stopReason: "toolUse", usage: { totalTokens: totalTokens - 1000 } }) },
+    { type: "message", message: assistant({ stopReason: totalTokens === 126800 ? "length" : "stop", usage: { totalTokens } }) },
+  ]);
+  ctx.sessionManager.getBranch = () => history;
+  const checkNotice = async (tokens, pattern, contextWindow = 272000) => {
+    ctx.getContextUsage = () => ({ tokens, contextWindow });
+    await emit("turn_end");
+    const deadline = new Date().getTime() + 2000;
+    const bottom = () => plain(editor.render(36).at(-1));
+    while (!pattern.test(bottom()) && new Date().getTime() < deadline) await delay(20);
+    assert.match(bottom(), pattern);
+    for (const width of [10, 16, 24, 32, 36, 115]) assert.equal(visibleWidth(editor.render(width).at(-1)), width);
+  };
+  await checkNotice(152800, /24k · ≈3 turns · ▁▃▂▄▃ \+8k/);
+  editor.focused = true;
+  editor.handleMouse({ type: "click", button: "left", x: 4, y: 0, width: 36, height: 3 });
+  assert.equal(editor.render(36).length, 2);
+  assert.match(plain(editor.render(36)[1]), /24k · ≈3 turns/);
+  editor.handleInput("a");
+  assert.equal(editor.render(36).length, 3);
+  editor.setText("");
+  await checkNotice(168800, /8k · ≈1 turn ·/);
+  assert.ok(editor.render(36).at(-1).includes(themes.theme.fg("error", "8k")));
+  await checkNotice(171800, /5k · <1 turn/);
+  editor.setText(Array.from({ length: 40 }, (_, i) => String(i)).join("\n"));
+  for (let i = 0; i < 30; i++) editor.handleInput("\x1b[A");
+  assert.match(plain(editor.render(36).at(-1)), /5k .*↓ \d+ more/);
+  editor.setText("");
+  await checkNotice(176800, / 0 · <1 turn/);
+  await checkNotice(152800, /^ ╰─+╯ $/, 500000);
+  await checkNotice(301000, /24k · ≈3 turns/, 500000);
+  autoCompact = false;
+  await checkNotice(301000, /^ ╰─+╯ $/, 500000);
+  autoCompact = true;
+  history.push(...history.slice(-3));
+  await checkNotice(152800, /24k · ≈3 turns · ▃▂▄▃· \+8k/);
+  history.push({ type: "compaction" });
+  await checkNotice(152800, /24k · to compact/);
+  await checkNotice(null, /^ ╰─+╯ $/);
+  ctx.getContextUsage = originalUsage;
+  ctx.sessionManager.getBranch = emptyBranch;
   const originalModel = ctx.model;
   for (const [provider, id, name, label] of [
-    ["litellm", "gpt-6.3-astra", "gpt-6.3-astra", /^ {3}6\.3 Astra · medium · 24% +$/],
-    ["openai-codex", "gpt-6.2-sol", "GPT-6.2 SOL", /^ {3}6\.2 Sol · medium · 24% +$/],
-    ["devpod-ws", "gpt-6-luna", "gpt-6-luna", /^ {3}6 Luna · medium · 24% +$/],
-    ["litellm", "codex-auto-review", "Auto Review", /^ {3}Auto Review · medium · 24% +$/],
+    ["litellm", "gpt-6.3-astra", "gpt-6.3-astra", /^ {3}6\.3 Astra · medium +$/],
+    ["openai-codex", "gpt-6.2-sol", "GPT-6.2 SOL", /^ {3}6\.2 Sol · medium +$/],
+    ["devpod-ws", "gpt-6-luna", "gpt-6-luna", /^ {3}6 Luna · medium +$/],
+    ["litellm", "codex-auto-review", "Auto Review", /^ {3}Auto Review · medium +$/],
   ]) {
     ctx.model = { ...originalModel, api: "openai-codex-responses", provider, id, name };
     await emit("model_select");
@@ -340,12 +387,12 @@ try {
   }
   ctx.model = originalModel;
   await emit("model_select");
-  await waitForRibbon(/^ {3}GPT-6\.1 SOL · medium · 24% +$/);
+  await waitForRibbon(/^ {3}GPT-6\.1 SOL · medium +$/);
   assert.match(footer.render(151)[0], /\x1b\[2;38;5;11mmedium\x1b\[0m/);
   assert.match(footer.render(151)[0], /\x1b\[2;38;5;11mGPT-6\.1 SOL\x1b\[0m/);
   assert.doesNotMatch(plain(footer.render(151)[0]), /\$|[░█]|ctrl\+l|shift\+tab/);
   assert.doesNotMatch(plain(footer.render(151)[0]), /[◉○] \d+/, "one live session must not show session counters");
-  assert.match(footer.render(151)[0], /\x1b\[2;32m24%/);
+  assert.doesNotMatch(plain(footer.render(151)[0]), /24%/);
   assert.equal(top(), ` ╭${"─".repeat(137)} · Ready ─╮ `);
   sessionName = "Shell timeout display";
   assert.equal(top(), ` ╭${"─".repeat(137)} · Ready ─╮ `);
@@ -365,7 +412,7 @@ try {
   const roster = new SubagentFleetStatus(fleetState, () => {});
   try {
     roster.setContext(fleetCtx);
-    assert.match(fleetFrame()[0], /^ {3}GPT-6\.1 SOL · medium · 24% · 2 agents ↓ +Shell timeout display {3}$/);
+    assert.match(fleetFrame()[0], /^ {3}GPT-6\.1 SOL · medium · 2 agents ↓ +Shell timeout display {3}$/);
     assert.equal(fleetFrame().length, idleFrame.length);
     assert.doesNotMatch(top(), /agents ↓/);
     assert.match(fleetFrame(30)[0], /2 agents ↓/);
@@ -422,16 +469,16 @@ try {
   }
   const wideTitle = "日本語のセッション";
   sessionName = `\x1b[31m${wideTitle}\x1b[0m`;
-  const exactFit = 6 + visibleWidth("GPT-6.1 SOL · medium · 24%") + 2 + visibleWidth(wideTitle);
+  const exactFit = 6 + visibleWidth("GPT-6.1 SOL · medium") + 2 + visibleWidth(wideTitle);
   const exactRow = footer.render(exactFit)[0];
   assert.ok(plain(exactRow).endsWith(`  ${wideTitle}   `), "a title that fits exactly is shown in full");
   assert.equal(visibleWidth(exactRow), exactFit);
   assert.doesNotMatch(exactRow, /\x1b\[31m/);
-  const narrowWidths = [48, exactFit - 1];
+  const narrowWidths = [36, exactFit - 1];
   const namedNarrowRows = narrowWidths.map(width => footer.render(width));
   sessionName = undefined;
   assert.deepEqual(namedNarrowRows, narrowWidths.map(width => footer.render(width)), "a title that does not fit is hidden, not truncated");
-  assert.match(plain(footer.render(151)[0]), /^ {3}GPT-6\.1 SOL · medium · 24% +$/);
+  assert.match(plain(footer.render(151)[0]), /^ {3}GPT-6\.1 SOL · medium +$/);
   assert.equal(plain(editor.render(151).at(-1)), ` ╰${"─".repeat(147)}╯ `);
   assert.equal(editor.render(151).length, 3);
   assert.match(top(), /^ ╭─+ · Ready ─╮ $/);
@@ -785,7 +832,7 @@ try {
   effort = "high";
   await emit("thinking_level_select", { level: effort });
   await delay(100);
-  assert.match(plain(footer.render(151)[0]), /GPT-6.1 SOL · high · 24%/);
+  assert.match(plain(footer.render(151)[0]), /GPT-6.1 SOL · high/);
   assert.match(footer.render(151)[0], /\x1b\[2;33mhigh\x1b\[0m/);
   assert.doesNotMatch(footer.render(151).map(plain).join("\n"), /—/);
   sessionName = "日本語のセッション".repeat(8);
@@ -816,7 +863,7 @@ try {
   await waitForRibbon(/35%[\s\S]*44%/);
   ctx.model.provider = "another-provider";
   await emit("model_select");
-  await waitForRibbon(/^(?![\s\S]*(?:35%|44%|—))(?=[\s\S]*24%)/);
+  await waitForRibbon(/^(?![\s\S]*(?:35%|44%|—))(?=[\s\S]*high)/);
   ctx.model.provider = "openai";
   ctx.model.id = initialModel;
   ctx.sessionManager.getSessionId = initialSessionId;

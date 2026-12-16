@@ -714,13 +714,17 @@ func runStatusline(args []string) {
 	}
 
 	limits := computeLimits(g, now, cols >= 100, fields, debugAll)
-	left := add(modelSeg, ctxSeg)
+	segments := len(args) == 1 && args[0] == "--segments"
+	left := modelSeg
+	if !segments {
+		left = add(left, ctxSeg)
+	}
 	right := badgeSeg
 	if cols >= 100 {
 		left = add(left, styleSeg)
 		right = add(cacheSeg, right)
 	}
-	if len(args) == 1 && args[0] == "--segments" {
+	if segments {
 		_ = json.NewEncoder(os.Stdout).Encode([3]string{left, right, limits})
 		return
 	}

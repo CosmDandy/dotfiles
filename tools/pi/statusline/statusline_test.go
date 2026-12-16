@@ -93,7 +93,7 @@ func TestRibbonSegments(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &segments); err != nil {
 		t.Fatal(err)
 	}
-	for i, want := range []string{"Pi · 0%", "◎ 20% · ◉ 2", "5h 42% · 7d 20%"} {
+	for i, want := range []string{"Pi", "◎ 20% · ◉ 2", "5h 42% · 7d 20%"} {
 		if got := ansiRe.ReplaceAllString(segments[i], ""); got != want {
 			t.Errorf("segment %d: got %q, want %q", i, got, want)
 		}

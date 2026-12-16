@@ -604,10 +604,13 @@ test('folding the empty status editor gives two rows back to the fullscreen tran
       join(agent, 'bin', 'solarized-statusline'));
     writeFileSync(join(agent, 'keybindings.json'), readFileSync(new URL('../keybindings.json', import.meta.url)));
     const extension = fileURLToPath(new URL('../extensions/solarized-status.ts', import.meta.url));
+    const provider = fileURLToPath(new URL('../bench/pane-provider.ts', import.meta.url));
     pane = tmux('new-session', '-d', '-P', '-F', '#{pane_id}', '-c', directory, '-x', '36', '-y', '26',
       '-e', `HOME=${directory}`, '-e', `PI_CODING_AGENT_DIR=${agent}`, process.env.PI_TEST_BIN,
-      '--offline', '--no-extensions', '-e', extension, '--no-skills', '--no-mcp', '--tui-mode', 'fullscreen', '--session', createSession(directory)).trim();
-    const initial = await waitFor(frame => open(frame) && frame.includes('Second paragraph.') && frame.includes('%'));
+      '--offline', '--no-extensions', '-e', extension, '-e', provider, '--model', 'pane-fixture/local',
+      '--no-skills', '--no-mcp', '--tui-mode', 'fullscreen', '--session', createSession(directory)).trim();
+    const initial = await waitFor(frame => open(frame) && frame.includes('Second paragraph.') && frame.includes('Pane fixture'));
+    assert.doesNotMatch(initial, /Pane fixture .*%/);
     click(initial, 'Second paragraph.');
     const narrow = await waitFor(folded);
     assert.equal(row(narrow, 'Second paragraph.'), row(initial, 'Second paragraph.') + 2);
