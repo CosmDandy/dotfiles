@@ -192,7 +192,10 @@ try {
     for (const handle of mode.handlers.get(type) ?? []) result = await handle({ type, ...data }, modeContext) ?? result;
     return result;
   }
-  const shortcut = mode.shortcuts.get("shift+tab");
+  assert.equal(mode.shortcuts.has("shift+tab"), false);
+  const bindings = KeybindingsManager.create(fileURLToPath(new URL("../", import.meta.url)));
+  assert.ok(bindings.matches("\x1b[Z", "app.thinking.cycle"));
+  const toggleMode = () => mode.commands.get("work-mode").handler("", modeContext);
   activeTools = [...buildTools, "subagent"];
   await modeEvent("session_start");
   assert.deepEqual(activeTools, buildTools, "resumed tools cannot enable Agents by default");
@@ -220,7 +223,7 @@ try {
   assert.equal(editor.render(151)[1], neutralFrame);
   assert.doesNotMatch(plain(editor.render(151)[2]), /EXECUTE/);
   assert.doesNotMatch(editor.render(151)[2], /\x1b\[48;/);
-  await shortcut.handler(modeContext);
+  await toggleMode();
   assert.notEqual(editor.render(151)[1], neutralFrame);
   assert.match(top(), /^ {3}EXPLORE +· Ready {3}$/);
   const exploreColor = rgbColor(111, 172, 207);
@@ -254,13 +257,13 @@ try {
   assert.match(sections.work_mode, /switch to Execute/);
   assert.doesNotMatch(sections.work_mode, /subagent/);
   idle = false;
-  await shortcut.handler(modeContext);
+  await toggleMode();
   assert.equal(notifications.length, 1);
   assert.match(top(), /^ {3}EXPLORE/);
   idle = true;
-  await shortcut.handler(modeContext);
-  assert.match(top(), /^ {3}AGENTS 10 +· Ready/);
-  assert.ok(editor.render(151)[0].includes(themes.theme.fg("accent", "AGENTS 10")));
+  await toggleMode();
+  assert.match(top(), /^ {3}A10 +· Ready/);
+  assert.ok(editor.render(151)[0].includes(themes.theme.fg("accent", "A10")));
   await modeEvent("before_agent_start", { systemPromptOptions: { sections } });
   assert.match(sections.work_mode, /Pair.*10 concurrent subagents.*Use the subagent tool/);
   assert.match(sections.work_mode, /Every scope, once: a subagent reviews the diff/);
@@ -272,18 +275,18 @@ try {
   assert.equal(notifications.pop(), "Agent launched");
   idle = false;
   await agentsShortcut.handler(modeContext);
-  assert.match(top(), /^ {3}AGENTS 10 +· Ready/);
+  assert.match(top(), /^ {3}A10 +· Ready/);
   assert.equal(notifications.length, 2);
   idle = true;
   await profileShortcut.handler(modeContext);
-  assert.match(top(), /^ {3}AUTONOMOUS · AGENTS 10/);
+  assert.match(top(), /^ {3}AUTONOMOUS · A10/);
   for (const limit of [50, 100]) {
     await agentsShortcut.handler(modeContext);
-    assert.match(top(), new RegExp(`^ {3}AUTONOMOUS · AGENTS ${limit} `));
+    assert.match(top(), new RegExp(`^ {3}AUTONOMOUS · A${limit} `));
     assert.deepEqual(activeTools, [...buildTools, "subagent"]);
   }
   await agentsShortcut.handler(modeContext);
-  assert.doesNotMatch(top(), /AGENTS/);
+  assert.match(top(), /^ {3}AUTONOMOUS +· Ready/);
   assert.deepEqual(activeTools, buildTools);
   activeTools = [...buildTools, "subagent"];
   await modeEvent("session_tree");
@@ -296,8 +299,8 @@ try {
   await profileShortcut.handler(modeContext);
   assert.match(top(), /^ +· Ready {3}$/);
   await agentsShortcut.handler(modeContext);
-  assert.match(top(), /^ {3}AGENTS 10 +· Ready/);
-  await shortcut.handler(modeContext);
+  assert.match(top(), /^ {3}A10 +· Ready/);
+  await toggleMode();
   await modeEvent("session_shutdown", { reason: "reload" });
   assert.deepEqual(activeTools, buildTools);
   assert.equal(globalThis.testCeiling, undefined);

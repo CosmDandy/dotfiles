@@ -58,7 +58,7 @@ try {
   symlinkSync(join(source, "subagents", "config.json"), join(agent, "extensions", "subagent", "config.json"));
   const settings = JSON.parse(readFileSync(join(source, "settings.json"), "utf8"));
   const scope = settings.subagents.modelScope;
-  assert.deepEqual(scope.allow, settings.enabledModels.map(model => model.split(":")[0]));
+  assert.deepEqual(scope.allow, ["openai-codex/gpt-6.2-sol", "openai-codex/gpt-6.2-astra"]);
   const fixture = {
     quietStartup: true,
     theme: "solarized-dark",
@@ -215,13 +215,13 @@ export default pi => {
   send("Escape");
   await waitFor(() => !frame().includes("Select model for reviewer"), "close model picker");
   send("M-g");
-  await waitFor(() => /\bAGENTS 10\b/.test(frame()), "Agents status");
-  send("BTab");
+  await waitFor(() => /\bA10\b/.test(frame()), "Agents status");
+  prompt("/work-mode");
   await waitFor(() => frame().includes("EXPLORE"), "Explore mode");
   prompt("/run scout child_explore_sentinel");
   await waitFor(() => frame().includes("Switch to Execute before launching a subagent"), "Explore launch guard");
-  send("BTab");
-  await waitFor(() => /\bAGENTS\b/.test(frame()) && !frame().includes("EXPLORE"), "return to Execute");
+  prompt("/work-mode");
+  await waitFor(() => /\bA10\b/.test(frame()) && !frame().includes("EXPLORE"), "return to Execute");
   prompt("basic_delegate_probe");
   await waitFor(() => frame().includes("DONE basic_delegate_probe") && /^ subagents · Verify shell access · basic 40 tok +\d+ s *$/m.test(frame()), "single basic launch with title");
   const basicParent = requests().find(r => r.key === "basic_delegate_probe" && r.phase === "start");
@@ -262,7 +262,7 @@ export default pi => {
   assert.doesNotMatch(frame(), /Run fan-out:|for full output/);
   const footerAgents = count => new RegExp(`^ {3}main · xhigh · [\\d.]+% · ${count} agents? ↓`, "mi").test(frame());
   await waitFor(() => footerAgents(2), "two agents in the footer's left group");
-  assert.match(frame(), /^ {3}AGENTS\b/m);
+  assert.match(frame(), /^ {3}A10\b/m);
   assert.doesNotMatch(frame(), /↓\/← to inspect/);
   send("Down");
   const roster = () => frame().includes("↑↓/jk select · enter inspect · esc back");
@@ -297,13 +297,13 @@ export default pi => {
       if (!line.includes('"customType":"subagent-notify"')) return false;
       return JSON.parse(line).details?.runs?.some(run => run.childOutputs?.some(child => child.agent === "scout"));
     })), "background completion receipt persisted");
-  await waitFor(() => /^ {3}AGENTS 10 +· Ready *$/m.test(frame()) &&
+  await waitFor(() => /^ {3}A10 +· Ready *$/m.test(frame()) &&
     requests().some(r => r.key === "child_card_second_sentinel" && r.model === "main" && r.phase === "end"), "parent idle after the completion notice");
   prompt("/reload");
   await waitFor(() => /reloaded/i.test(frame()) && settledCard(), "compact history survives reload");
-  if (!/^ {3}AGENTS\b/m.test(frame())) {
+  if (!/^ {3}A10\b/m.test(frame())) {
     send("M-g");
-    await waitFor(() => /^ {3}AGENTS\b/m.test(frame()), "restore Agents after reload");
+    await waitFor(() => /^ {3}A10\b/m.test(frame()), "restore Agents after reload");
   }
   prompt("/run scout child_bg_sentinel --bg");
   await waitFor(() => requests().some(r => r.key === "child_bg_sentinel" && r.model === "other" && r.result?.some(item => item.text.trim() === "pi_shell_ok")), "background child Bash result");
@@ -335,7 +335,7 @@ export default pi => {
   writeFileSync(join(directory, ".release-execute-1"), "");
   await waitFor(() => executeStarted(executeFleet[10]), "queued Execute child starts after a slot is freed");
   for (const [i] of executeFleet.entries()) writeFileSync(join(directory, `.release-execute-${i + 1}`), "");
-  await waitFor(() => fleetIdle() && /^ {3}AGENTS 10 +· Ready *$/m.test(frame()), "Execute fleet drains before Foreman");
+  await waitFor(() => fleetIdle() && /^ {3}A10 +· Ready *$/m.test(frame()), "Execute fleet drains before Foreman");
   prompt("/foreman");
   await waitFor(() => /\bFOREMAN\b/.test(frame()), "Foreman mode");
   prompt("foreman_direct_write");
