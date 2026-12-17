@@ -1449,6 +1449,7 @@ export default function compactTools(pi: ExtensionAPI) {
         if (codemode) {
           const calls = (result.details as CodemodeToolDetails | undefined)?.calls ?? [];
           context.state.codemodeCalls = calls;
+          context.state.groupSummary = (group: CodemodeCall[]) => codemodeSummary(group, false, true, false, theme).text;
           if (calls.some(call => call.status !== "ok" || (call.durationMs ?? 0) >= minToolTimingMs)) context.state.foldConsecutive = false;
           const inputs = nestedBashInputs(calls, context.toolCallId, codemodeBash.get(context.toolCallId));
           const source = expanded && typeof context.args?.code === "string" ? clean(context.args.code) : "";
@@ -1461,16 +1462,16 @@ export default function compactTools(pi: ExtensionAPI) {
           const output = !isPartial && (expanded || context.isError) ? content.map(block =>
             block.type === "text" ? (expanded ? shellLog(block.text) : clean(block.text))
               : block.type === "image" ? `[image: ${clean(block.mimeType)}]` : `[${clean(block.type)}]`).join("\n") : "";
-          const render = (available: number) => {
+          const render = (available: number, group = false) => {
             const width = expanded ? available : compactToolWidth(available);
             const elapsed = isPartial && interactive && active && typeof startedAt === "number" ? Math.max(0, Date.now() - startedAt) : undefined;
             const live = elapsed !== undefined && elapsed >= livePreviewDelayMs;
-            const eligible = expanded ? calls : calls.filter(call => {
+            const eligible = expanded || group ? calls : calls.filter(call => {
               if (codemodeProblem(call)) return true;
               if (call.name === "bash" && call.status === "ok") return (call.durationMs ?? 0) >= minToolTimingMs;
               return live;
             });
-            const shown = expanded ? eligible : shownCodemodeCalls(eligible);
+            const shown = expanded || group ? eligible : shownCodemodeCalls(eligible);
             const lines = shown.flatMap(call => codemodeCallLines(call, theme, padding, width, expanded, elapsed, inputs.get(call)));
             const section = (label: string, rows: string[]) => {
               if (lines.length) lines.push("");
@@ -1489,8 +1490,15 @@ export default function compactTools(pi: ExtensionAPI) {
             }
             return expandedRows(lines, expanded, width, theme);
           };
-          return isPartial ? cacheLines(render) : finishedComponent(context.state, expanded ? "result:open" : "result:closed",
+          if (isPartial) return cacheLines(render);
+          const normal = finishedComponent(context.state, expanded ? "result:open" : "result:closed",
             [theme.colors, result.content, result.details, padding, context.isError, source], render);
+          if (expanded || !context.state.foldConsecutive) return normal;
+          const grouped = cacheLines(width => render(width, true));
+          return {
+            render: width => (context.state.showGroupCalls ? grouped : normal).render(width),
+            invalidate() { normal.invalidate(); grouped.invalidate(); },
+          };
         }
         if (bash && !isPartial && context.isError) {
           // Bash appends the termination reason after stdout; an earlier line may be command output.

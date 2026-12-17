@@ -240,6 +240,57 @@ test('fullscreen drag copies text across display wraps without copying margins',
     const code = ['from here', longWord, '    ' + longWord, 'last'].join('\n');
     show(new UserMessageComponent([fence + 'text', code, fence].join('\n')));
     drag(point('from here'), point('last', true), code);
+    function click(needle, expected) {
+      const pos = point(needle);
+      const count = copies.length;
+      term.input('\x1b[<0;' + pos + 'M');
+      term.input('\x1b[<0;' + pos + 'm');
+      assert.equal(copies.length, count + 1);
+      assert.equal(copies.at(-1), expected);
+      assert.equal(ui.hasActiveSelection(), true);
+      ui.doRender();
+    }
+    ui.flash = () => {};
+    click('from here', code);
+    drag(point('from here'), point('last', true), code);
+    const source = ['if ready:', '\tprint("' + longWord + '")', '', '    next_step()'].join('\n');
+    for (const language of ['python', 'bash', 'not-a-language', '']) {
+      const text = ['Before', '', fence + language, source, fence, '', 'After', '', fence, 'separate', fence].join('\n');
+      show(new AssistantMessageComponent({ role: 'assistant', content: [{ type: 'text', text }] }));
+      const screen = ui.getScreenLines().map(stripVTControlCharacters);
+      assert.ok(!screen.join('\n').includes(fence));
+      const column = needle => screen.find(line => line.includes(needle)).indexOf(needle);
+      assert.equal(column('if ready:'), column('Before'));
+      assert.equal(column('    next_step()'), column('Before'));
+      assert.ok(screen.some(line => line.trim().startsWith(language ? language + ' ─' : '──')));
+      click('print', source);
+      const painted = ui.getScreenLines();
+      for (const needle of ['if ready:', 'print', 'next_step']) {
+        assert.ok(painted[Number(point(needle).split(';')[1]) - 1].includes('\x1b[7m'));
+      }
+      assert.ok(!painted[Number(point('Before').split(';')[1]) - 1].includes('\x1b[7m'));
+      assert.equal(await ui.copyActiveSelectionToClipboard(), true);
+      assert.equal(copies.at(-1), source);
+      click('separate', 'separate');
+      drag(point('next_step'), point('next_step', true), 'next_step');
+    }
+    for (const prefix of ['> ', '  ']) {
+      const block = [fence + 'sh', 'echo hello', '  echo deep', fence].map(line => prefix + line).join('\n');
+      show(new UserMessageComponent(prefix === '> ' ? block : '- title\n\n' + block));
+      click('echo deep', 'echo hello\n  echo deep');
+    }
+    const tallCode = Array.from({ length: 60 }, (_, i) => 'echo line-' + i).join('\n');
+    const tallText = [fence + 'bash', tallCode, fence].join('\n');
+    show(new AssistantMessageComponent({ role: 'assistant', content: [{ type: 'text', text: tallText }] }));
+    assert.ok(!ui.getScreenLines().join('\n').includes('line-0'));
+    click('line-55', tallCode);
+    ui.resetTextSelection();
+    show(new UserMessageComponent(tallText));
+    const collapsedPoint = point('line-0');
+    const countBefore = copies.length;
+    term.input('\x1b[<0;' + collapsedPoint + 'M');
+    term.input('\x1b[<0;' + collapsedPoint + 'm');
+    assert.equal(copies.length, countBefore, 'hidden source is not copied from a folded prompt');
     const custom = 'One two three four five six seven eight nine ten eleven twelve.';
     show(new CustomMessageComponent({role: 'custom', customType: 'fixture', content: custom, display: true}));
     drag(point('One two'), point('twelve.', true), custom);
@@ -321,13 +372,18 @@ test('clicking a long message toggles its fold in fullscreen and Alt+O works in 
     assert.equal(expanded.split(hidden).length, 2, 'only the other prompt still has a divider');
     assert.equal(point(expanded, 'first-line-6')[1], point(preview, hidden)[1]);
     assert.doesNotMatch(expanded, /second-line-10/);
-    click(expanded, 'first-line-10');
+    const clickPadding = (frame, tag) => {
+      const [x, y] = point(frame, tag + '-line-1');
+      const where = [x, y - 2];
+      send('-l', mouse(where) + mouse(where, 0, 'm'));
+    };
+    clickPadding(expanded, 'first');
     const folded = await waitFor(bothFolded);
 
     click(folded, 'second-line-24');
     const second = await waitFor(frame => frame.includes('second-line-10'));
     assert.doesNotMatch(second, /first-line-10| Collapse /);
-    click(second, 'second-line-6');
+    clickPadding(second, 'second');
     await waitFor(bothFolded);
 
     send('-l', 'keep this draft');

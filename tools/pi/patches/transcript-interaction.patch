@@ -535,3 +535,207 @@ index 8e413fe..5626fb3 100644
  		// Update tracker with codes from this line for next iteration
  		updateTrackerFromText(inputLine, tracker);
  	}
+--- a/packages/tui/src/copy-rows.ts
++++ b/packages/tui/src/copy-rows.ts
+@@ -1,3 +1,4 @@
+ interface CopyRow {
++	code?: { text: string; edge?: "top" | "bottom" };
+ 	/** First content column, excluding padding and repeated continuation prefixes. */
+ 	start: number;
+@@ -31,8 +32,8 @@
+ }
+ 
+-export function setCopyRow(lines: readonly string[], index: number, start: number, join?: string): void {
+-	if (start === 0 && join === undefined) return;
++export function setCopyRow(lines: readonly string[], index: number, start: number, join?: string, code?: CopyRow["code"]): void {
++	if (start === 0 && join === undefined && !code) return;
+ 	const data = metadata(lines);
+-	(data.rows ??= new Map()).set(index, { start, join });
++	(data.rows ??= new Map()).set(index, { start, join, code });
+ }
+ 
+@@ -75,5 +76,5 @@
+ 			const join = startsAfterCut ? undefined : info?.join;
+ 			const start = span.columnOffset + (info?.start ?? 0);
+-			return start || join !== undefined ? { start, join } : undefined;
++			return start || join !== undefined || info?.code ? { start, join, code: info?.code } : undefined;
+ 		}
+ 	}
+@@ -90,5 +91,5 @@
+ 	for (const [index, row] of a.rows ?? []) {
+ 		const other = b.rows?.get(index);
+-		if (row.start !== other?.start || row.join !== other?.join) return false;
++		if (row.start !== other?.start || row.join !== other?.join || row.code?.text !== other?.code?.text || row.code?.edge !== other?.code?.edge) return false;
+ 	}
+ 	return (
+--- a/packages/tui/src/components/markdown.ts
++++ b/packages/tui/src/components/markdown.ts
+@@ -5,5 +5,5 @@
+ import type { Component } from "../tui.ts";
+ import { getCopyRow, setCopyRow, transferCopyRows } from "../copy-rows.ts";
+-import { applyBackgroundToLine, cjkPunctuationRegex, flattenLines, visibleWidth, wrapTextWithAnsi } from "../utils.ts";
++import { applyBackgroundToLine, cjkPunctuationRegex, flattenLines, stripTerminalSequences, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../utils.ts";
+ 
+ const STRICT_STRIKETHROUGH_REGEX = /^(~~)(?=[^\s~])((?:\\.|[^\\])*?(?:\\.|[^\s~\\]))\1(?=[^~]|$)/;
+@@ -363,4 +363,5 @@
+ 	/** Prefix applied to each rendered code block line (default: "  ") */
+ 	codeBlockIndent?: string;
++	codeBlockBackground?: (text: string) => string;
+ }
+ 
+@@ -473,18 +474,15 @@
+ 			return result;
+ 		}
+-
+-		// Replace tabs with 3 spaces for consistent rendering
+-		const normalizedText = text.replace(/\t/g, "   ");
+ 
+ 		// Parse markdown to HTML-like tokens
+ 		const cached = this.cachedTokens?.deref();
+-		let tokens = cached?.source === normalizedText ? cached.tokens : undefined;
++		let tokens = cached?.source === text ? cached.tokens : undefined;
+ 		if (!tokens) {
+-			const lexed = lexReusingInline(normalizedText, this.lexedBlocks?.deref());
++			const lexed = lexReusingInline(text, this.lexedBlocks?.deref());
+ 			tokens = lexed.tokens;
+ 			this.lexedBlocks = lexed.reusable && new WeakRef(lexed.reusable);
+ 			trimPartialClosingFences(tokens);
+ 			removeHtmlCommentBlocks(tokens);
+-			this.cachedTokens = new WeakRef({ source: normalizedText, tokens });
++			this.cachedTokens = new WeakRef({ source: text, tokens });
+ 		}
+ 
+@@ -556,11 +554,13 @@
+ 				}
+ 				const first = partIndex === 0 ? getCopyRow(tokenLines, row) : undefined;
+-				const wrapped = wrapTextWithAnsi(part, contentWidth, true, first?.start);
++				// Replace tabs with 3 spaces for consistent rendering
++				const wrapped = wrapTextWithAnsi(part.replace(/\t/g, "   "), contentWidth, true, first?.start);
+ 				for (const [index, wrappedLine] of wrapped.entries()) {
+ 					const info = index === 0 ? first : getCopyRow(wrapped, index);
+-					setCopyRow(lines, lines.length, this.paddingX + (info?.start ?? 0), info?.join);
++					setCopyRow(lines, lines.length, this.paddingX + (info?.start ?? 0), info?.join, first?.code);
+ 					const lineWithMargins = leftMargin + wrappedLine + rightMargin;
+-					if (bgFn) {
+-						lines.push(applyBackgroundToLine(lineWithMargins, width, bgFn));
++					const background = first?.code && !first.code.edge ? this.theme.codeBlockBackground ?? bgFn : bgFn;
++					if (background) {
++						lines.push(applyBackgroundToLine(lineWithMargins, width, background));
+ 					} else {
+ 						// No background - just pad to width
+@@ -737,27 +737,26 @@
+ 
+ 			case "code": {
+-				const indent = this.theme.codeBlockIndent ?? "  ";
+-				const indentWidth = visibleWidth(indent);
+-				lines.push(this.theme.codeBlockBorder(`\`\`\`${token.lang || ""}`));
++				const text = stripTerminalSequences(token.text);
++				const language = stripTerminalSequences(token.lang ?? "").trim().split(/\s+/)[0];
++				const label = language ? truncateToWidth(language + " ", width, "") : "";
++				const rule = "─".repeat(width);
++				setCopyRow(lines, lines.length, 0, undefined, { text, edge: "top" });
++				lines.push(this.theme.codeBlockBorder(label + rule.slice(visibleWidth(label))));
++				let highlighted: string[];
+ 				if (this.theme.highlightCode) {
+-					const key = `${token.lang ?? ""}\0${token.text}`;
+-					let highlighted = this.blockHighlightedCode?.get(key);
+-					if (!highlighted) {
+-						highlighted = this.theme.highlightCode(token.text, token.lang);
+-						this.blockHighlightedCode?.set(key, highlighted);
+-					}
+-					for (const hlLine of highlighted) {
+-						setCopyRow(lines, lines.length, indentWidth);
+-						lines.push(`${indent}${hlLine}`);
+-					}
++					const key = `${language}\0${text}`;
++					highlighted = this.blockHighlightedCode?.get(key) ?? this.theme.highlightCode(text, language);
++					this.blockHighlightedCode?.set(key, highlighted);
+ 				} else {
+ 					// Split code by newlines and style each line
+-					const codeLines = token.text.split("\n");
+-					for (const codeLine of codeLines) {
+-						setCopyRow(lines, lines.length, indentWidth);
+-						lines.push(`${indent}${this.theme.codeBlock(codeLine)}`);
+-					}
++					highlighted = text.split("\n").map(line => this.theme.codeBlock(line));
+ 				}
+-				lines.push(this.theme.codeBlockBorder("```"));
++				const code = { text };
++				for (const line of highlighted) {
++					setCopyRow(lines, lines.length, 0, undefined, code);
++					lines.push(line);
++				}
++				setCopyRow(lines, lines.length, 0, undefined, { text, edge: "bottom" });
++				lines.push(this.theme.codeBlockBorder(rule));
+ 				if (nextTokenType && nextTokenType !== "space") {
+ 					lines.push(""); // Add spacing after code blocks (unless space token follows)
+@@ -835,5 +834,5 @@
+ 					for (const [index, line] of wrapped.entries()) {
+ 						const info = index === 0 ? first : getCopyRow(wrapped, index);
+-						if (info?.join !== undefined) setCopyRow(lines, lines.length, 2 + info.start, info.join);
++						if (first?.code || info?.join !== undefined) setCopyRow(lines, lines.length, 2 + (info?.start ?? 0), info?.join, first?.code);
+ 						lines.push(this.theme.quoteBorder("│ ") + line);
+ 					}
+@@ -1045,5 +1044,5 @@
+ 						const linePrefix = renderedAnyLine ? continuationPrefix : firstPrefix;
+ 						const info = index === 0 ? first : getCopyRow(wrapped, index);
+-						if (info?.join !== undefined) setCopyRow(lines, lines.length, visibleWidth(linePrefix) + info.start, info.join);
++						if (first?.code || info?.join !== undefined) setCopyRow(lines, lines.length, visibleWidth(linePrefix) + (info?.start ?? 0), info?.join, first?.code);
+ 						lines.push(linePrefix + wrappedLine);
+ 						renderedAnyLine = true;
+--- a/packages/tui/src/tui-alt-screen.ts
++++ b/packages/tui/src/tui-alt-screen.ts
+@@ -95,4 +95,5 @@
+ 
+ interface SelectionPoint {
++	code?: string;
+ 	row: number;
+ 	col: number;
+@@ -1345,4 +1346,25 @@
+ 		this.selectionAutoScrollDirection = 0;
+ 		this.selectionDragPointer = undefined;
++	}
++
++	private selectCodeBlock(point: SelectionPoint): boolean {
++		if (!point.scrollView || !this.currentLayout || this.hasOverlay()) return false;
++		const lines = getScrollViewBox(this.currentLayout, point.scrollView)?.scrollContentLines;
++		if (!lines) return false;
++		const code = getCopyRow(lines, point.row)?.code;
++		if (!code?.text) return false;
++		const at = (row: number) => getCopyRow(lines, row)?.code;
++		let first = code.edge === "bottom" ? point.row - 1 : point.row;
++		while (first > 0 && at(first) && !at(first)?.edge) first--;
++		if (at(first)?.edge !== "top") return false;
++		let last = first + 1;
++		while (last < lines.length && at(last) && !at(last)?.edge) last++;
++		if (last <= first + 1 || at(last)?.edge !== "bottom") return false;
++		this.selectionAnchor = { ...point, row: first + 1, col: getCopyRow(lines, first + 1)?.start ?? 0, code: code.text };
++		this.selectionFocus = { ...point, row: last - 1, col: visibleWidth(lines[last - 1]!), boundary: true };
++		this.lastClick = undefined;
++		void this.copyTextToClipboard(code.text);
++		this.requestRender();
++		return true;
+ 	}
+ 
+@@ -1376,4 +1398,5 @@
+ 				return;
+ 			}
++			if (isClick && this.selectCodeBlock(point)) return;
+ 			if (isClick) {
+ 				const clickEvent = this.createMouseEvent("click", event.button, event.x, event.y, {
+@@ -1468,4 +1491,5 @@
+ 		const selection = this.getSelectionBounds();
+ 		if (!selection) return undefined;
++		if (selection.start.code) return selection.start.code;
+ 		let sourceLines: readonly string[] = this.previousScreen;
+ 		if (selection.start.scrollView) {
+--- a/packages/coding-agent/src/modes/interactive/theme/theme.ts
++++ b/packages/coding-agent/src/modes/interactive/theme/theme.ts
+@@ -1071,5 +1071,6 @@
+ 		code: (text: string) => theme.fg("mdCode", text),
+ 		codeBlock: (text: string) => theme.fg("mdCodeBlock", text),
+-		codeBlockBorder: (text: string) => theme.fg("mdCodeBlockBorder", text),
++		codeBlockBorder: (text: string) => theme.fg("muted", text),
++		codeBlockBackground: (text: string) => theme.bg("toolPendingBg", text),
+ 		quote: (text: string) => theme.fg("mdQuote", text),
+ 		quoteBorder: (text: string) => theme.fg("mdQuoteBorder", text),
