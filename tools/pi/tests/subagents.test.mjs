@@ -109,7 +109,7 @@ export default pi => {
           { agent: "reviewer", task: "child_batch_two_sentinel", label: "Review second batch" },
         ], async: false }],
         child_batch_one_sentinel: ["foreground-shell", "bash", { command: "sleep 3; printf '%s%s' foreground_ stdout" }],
-        background_card_probe: ["background-card", "subagent", { async: true, tasks: [
+        background_card_probe: ["background-card", "subagent", { label: "Verify live cards", async: true, tasks: [
           { agent: "scout", task: "child_card_first_sentinel" },
           { agent: "reviewer", task: "child_card_second_sentinel" },
         ] }],
@@ -242,7 +242,7 @@ export default pi => {
   assert.match(frame(), /^ [╭─]─ A10\b/m);
   assert.doesNotMatch(frame(), /↓\/← to inspect/);
   send("Down");
-  const roster = () => frame().includes("↑↓/jk select · enter inspect · esc back");
+  const roster = () => /^  Verify live cards  0\/2 done .*Progress +Model +Time +Context +Tokens/m.test(frame());
   await waitFor(() => roster() && !footerAgents(2), "Down opens the native roster");
   send("Escape");
   await waitFor(() => !roster() && footerAgents(2), "Escape restores the merged footer");

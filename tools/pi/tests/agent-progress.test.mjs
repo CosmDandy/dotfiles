@@ -127,6 +127,9 @@ export default pi => pi.registerProvider("probe", {
     assert.match(result("read-first"), /no progress reported/);
     assert.ok(!trace().find(r => r.key === "probe_launch").tools.includes("report_progress"));
     await until(() => frame().includes("Finished probe_launch"), "parent ready");
+    tmux("send-keys", "-t", pane, "Down");
+    await until(() => /● alpha +0\/1 +local .*0% +\d+/m.test(frame()), "live checklist and context in FleetView");
+    tmux("send-keys", "-t", pane, "Escape");
     prompt("probe_summary");
     await until(() => result("summary"), "summary");
     assert.match(result("summary"), /alpha .*decision needed/);

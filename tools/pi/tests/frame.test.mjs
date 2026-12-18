@@ -387,7 +387,7 @@ try {
     assert.deepEqual(fleetKey("\x1b[B"), { consume: true });
     assert.deepEqual(fleetKey("j"), { consume: true });
     assert.equal(roster.selectedKey, "async:next");
-    assert.match(fleetFrame().join("\n"), /↑↓\/jk select · enter inspect · esc back[\s\S]*● single/);
+    assert.match(fleetFrame().join("\n"), /Agents +Progress +Model +Time +Context +Tokens[\s\S]*● single/);
     assert.doesNotMatch(fleetFrame().at(-1), /agent ↓/);
     assert.deepEqual(fleetKey("\x1b"), { consume: true });
     assert.match(fleetFrame()[0], / · 1 agent ↓/);
@@ -402,7 +402,7 @@ try {
     roster.refresh();
     assert.deepEqual(fleetFrame(), idleFrame, "a workflow-only capacity row is not a live count");
     assert.deepEqual(fleetKey("\x1b[B"), { consume: true });
-    assert.match(fleetFrame().join("\n"), /↑↓\/jk select[\s\S]*workflow/);
+    assert.match(fleetFrame().join("\n"), /Agents  1\/1 done/);
     assert.deepEqual(fleetKey("\x1b"), { consume: true });
     fleetState.activeAsyncCapacity = undefined;
     roster.refresh();

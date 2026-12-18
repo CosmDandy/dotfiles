@@ -152,6 +152,10 @@ export function registerProgressReader(pi: ExtensionAPI) {
   });
 }
 
+function checklist(plan?: Plan) {
+  return plan ? { checklist: `${plan.items.filter(item => item.state === "done").length}/${plan.items.length}` } : {};
+}
+
 export default function (pi: ExtensionAPI) {
   const group = JSON.parse(process.env.PI_SUBAGENT_EXTENSION_BINDINGS || "{}")[binding];
   pi.registerTool({
@@ -169,7 +173,7 @@ export default function (pi: ExtensionAPI) {
       const key = createHash("sha256").update(session).digest("hex");
       const path = join(directory(group ?? session), key + ".json");
       const previous = readProgress(path);
-      if (!args.plan) return { content: [{ type: "text", text: progressDetail(previous) }], details: {} };
+      if (!args.plan) return { content: [{ type: "text", text: progressDetail(previous) }], details: checklist(previous?.plan) };
       const next = normalize(args.plan);
       if (JSON.stringify(previous?.plan) !== JSON.stringify(next)) {
         const updatedAt = new Date().toISOString();
@@ -179,7 +183,7 @@ export default function (pi: ExtensionAPI) {
         }));
         writeJson(path, { version: 1, plan: next, updatedAt, starts });
       }
-      return { content: [{ type: "text", text: "Saved: " + progressSummary(readProgress(path)) }], details: {} };
+      return { content: [{ type: "text", text: "Saved: " + progressSummary(readProgress(path)) }], details: checklist(next) };
     },
   });
 }

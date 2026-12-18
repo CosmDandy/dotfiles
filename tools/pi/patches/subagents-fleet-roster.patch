@@ -8,14 +8,18 @@
    contextModePrefix,
    formatActivityAge,
    formatActivityLabel,
-@@ -3295,6 +3294,7 @@
+@@ -3295,9 +3294,10 @@
  }
  
  // src/tui/fleet-status.ts
-+import { createFleetRosterPaint, workflowRosterRows } from "./dotfiles-fleet-roster.mjs";
++import { createFleetRosterPaint, workflowRosterRows, workflowTitle } from "./dotfiles-fleet-roster.mjs";
  import { isKeyRelease, Key, matchesKey, truncateToWidth as truncateToWidth2, visibleWidth as visibleWidth3 } from "@earendil-works/pi-tui";
  var FLEET_STATUS_WIDGET_KEY = "subagent-fleet-status";
- var MAX_AGENT_ROWS = 6;
+-var MAX_AGENT_ROWS = 6;
++var MAX_AGENT_ROWS = 12;
+ var REFRESH_MS = 500;
+ var FLEET_AGENT_IDENTITY_COLORS = [
+   "mdLink",
 @@ -3331,10 +3331,6 @@
  function formatFleetElapsed(ms) {
    return `${Math.max(0, Math.round(ms / 1e3))}s`;
@@ -27,7 +31,7 @@
  function formatFleetTokens(count, window, windowCount = 1) {
    const compact = (value) => value >= 1e6 ? `${(value / 1e6).toFixed(1)}M` : value >= 1e3 ? `${(value / 1e3).toFixed(1)}k` : `${Math.max(0, Math.round(value))}`;
    return window !== void 0 ? `\u2193 ${compact(window)} ${windowCount > 1 ? "\u03A3 windows" : "window"} \xB7 ${compact(count)} spent` : `\u2193 ${compact(count)} tokens`;
-@@ -3360,40 +3356,6 @@
+@@ -3360,41 +3356,7 @@
    if (node.activityState === "needs_attention") return "needs attention";
    if (node.activityState === "active_long_running") return "long-running";
    return void 0;
@@ -43,7 +47,7 @@
 -  for (let index = rows.length - 1; index >= 0 && selected.size < visibleLimit; index--) selected.add(index);
 -  const visible = [...selected].sort((left, right) => left - right).map((index) => rows[index]);
 -  return [{ name: `\u2026 +${rows.length - visible.length} hidden workflow steps`, state: "complete", overflow: rows.length - visible.length }, ...visible];
--}
+ }
 -function visibleWorkflowPhases(checklist, visibleLimit) {
 -  const phases = checklist?.phases ?? [];
 -  if (phases.length <= visibleLimit) return phases;
@@ -65,25 +69,23 @@
 -  if (state === "complete" || state === "completed") return theme.fg("success", "\u2713");
 -  if (state === "failed" || state === "rejected") return theme.fg("error", "\u2717");
 -  return theme.fg("warning", "\u25A0");
- }
+-}
  function nestedStepDisplayCount(steps, start = 0) {
    let count = 0;
-@@ -3490,33 +3452,24 @@
+   for (let index = start; index < (steps?.length ?? 0); index++) {
+@@ -3490,33 +3452,20 @@
      children.push(entry);
      childrenByParent.set(entry.parentKey, children);
    }
 -  for (const entry of entries) {
 -    if (entry.parentKey && entryKeys.has(entry.parentKey)) continue;
 -    rows.push({ kind: "owner", entry });
-+  function append(entry, depth, last) {
-+    rows.push({ kind: depth ? "child" : "owner", entry, depth, last });
++  function append(entry, depth) {
++    rows.push({ kind: depth ? "child" : "owner", entry, depth });
      const attached = childrenByParent.get(entry.key) ?? [];
 -    const workflowPhases = visibleWorkflowPhases(entry.workflowChecklist, attached.length > 0 ? 2 : 4);
 -    const workflowRows = visibleWorkflowRows2(entry.workflowRows, attached.length > 0 ? 2 : 4);
-+    const workflow = workflowRosterRows(entry);
-+    const steps = workflow.filter((row) => row.kind === "workflow");
-+    const nested = nestedFleetRows(entry.nestedChildren, attached.length > 0 || depth ? 3 : 4);
-     for (const [index, child] of attached.entries()) {
+-    for (const [index, child] of attached.entries()) {
 -      const nested2 = nestedFleetRows(child.nestedChildren, 3);
 -      const laterRows = index < attached.length - 1 || workflowPhases.length > 0 || workflowRows.length > 0 || Boolean(entry.nestedChildren?.length);
 -      rows.push({ kind: "child", entry: child, last: !laterRows && nested2.length === 0 });
@@ -93,29 +95,78 @@
 -        row: { ...row, depth: row.depth + 1 },
 -        last: nestedIndex === nested2.length - 1 && !laterRows
 -      });
-+      append(child, depth + 1, index === attached.length - 1 && !steps.length && !nested.length);
-     }
+-    }
 -    for (const [index, phase] of workflowPhases.entries()) rows.push({
 -      kind: "workflow-phase",
 -      ownerKey: entry.key,
 -      phase,
 -      last: index === workflowPhases.length - 1 && workflowRows.length === 0 && !entry.nestedChildren?.length
-+    for (const [index, row] of steps.entries()) rows.push({ ...row, depth, last: index === steps.length - 1 && !nested.length });
-+    for (const [index, row] of nested.entries()) rows.push({
-+      kind: "nested", ownerKey: entry.key, row, depth: row.depth + depth, last: index === nested.length - 1
-     });
+-    });
 -    for (const [index, row] of workflowRows.entries()) rows.push({ kind: "workflow", ownerKey: entry.key, row, last: index === workflowRows.length - 1 && !entry.nestedChildren?.length });
 -    const nested = nestedFleetRows(entry.nestedChildren, attached.length > 0 ? 3 : 4);
 -    for (const [index, row] of nested.entries()) rows.push({ kind: "nested", ownerKey: entry.key, row, last: index === nested.length - 1 });
++    const workflow = workflowRosterRows(entry);
++    const steps = workflow.filter((row) => row.kind === "workflow");
++    const nested = nestedFleetRows(entry.nestedChildren, attached.length > 0 || depth ? 3 : 4);
++    for (const child of attached) append(child, depth + 1);
++    for (const row of steps) rows.push({ ...row, depth });
++    for (const row of nested) rows.push({ kind: "nested", ownerKey: entry.key, row, depth: row.depth + depth });
 +    rows.push(...workflow.filter((row) => row.kind === "note").map((row) => ({ ...row, depth })));
    }
-+  for (const entry of entries) {
-+    if (!entry.parentKey || !entryKeys.has(entry.parentKey)) append(entry, 0, true);
-+  }
++  const roots = entries.filter(entry => !entry.parentKey || !entryKeys.has(entry.parentKey));
++  for (const entry of roots.filter(entry => entry.workflowWrapper)) append(entry, 0);
++  for (const entry of roots.filter(entry => !entry.workflowWrapper)) append(entry, 0);
    return rows;
  }
  function foregroundDescription(control, description) {
-@@ -3721,6 +3674,10 @@
+@@ -3560,7 +3509,7 @@
+     projectPane: pane
+   }));
+ }
+-function collectFleetStatusEntries(state) {
++function collectFleetStatusEntries(state, sessionManager) {
+   const now = Date.now();
+   const entries = [];
+   const activeWorkflowKeys = new Set([...state.asyncJobs.values()].filter((job) => job.mode === "workflow" && isActiveState(job.status)).map((job) => `async:${job.asyncId}`));
+@@ -3595,6 +3544,9 @@
+           description: foregroundDescription(control, child.description),
+           startedAt: child.startedAt,
+           tokens: child.tokens ?? 0,
++          contextLimit: child.contextLimit,
++          checklist: child.checklist,
++          activityState: child.currentActivityState,
+           ...child.window !== void 0 ? { window: child.window } : {},
+           state: "running",
+           ...childNestedChildren?.length ? { nestedChildren: childNestedChildren } : {}
+@@ -3611,6 +3563,9 @@
+       description: foregroundDescription(control, control.description),
+       startedAt: control.startedAt,
+       tokens: control.tokens ?? 0,
++      contextLimit: control.contextLimit,
++      checklist: control.checklist,
++      activityState: control.currentActivityState,
+       ...control.window !== void 0 ? { window: control.window } : {},
+       state: "running",
+       ...control.nestedChildren?.length ? { nestedChildren: control.nestedChildren } : {}
+@@ -3636,6 +3591,7 @@
+         key: `async:${job.asyncId}`,
+         ...linkedParentKey ? { parentKey: linkedParentKey } : {},
+         workflowWrapper: true,
++        displayLabel: workflowTitle(job, sessionManager),
+         agent: "workflow",
+         description: latestEmit !== void 0 ? `latest emit: ${latestEmit}` : job.description,
+         startedAt,
+@@ -3679,6 +3635,9 @@
+         ...modelThinking ? { modelThinking } : {},
+         description: step.description ?? job.description,
+         startedAt: step.startedAt ?? startedAt,
++        contextLimit: step.contextLimit,
++        checklist: step.checklist,
++        activityState: step.activityState,
+         tokens: step.tokens?.total ?? (steps.length === 1 ? job.totalTokens?.total ?? 0 : 0),
+         ...(step.tokens?.window ?? (steps.length === 1 ? job.totalTokens?.window : void 0)) !== void 0 ? { window: step.tokens?.window ?? job.totalTokens?.window } : {},
+         state: step.status,
+@@ -3721,6 +3680,10 @@
    lastPaint;
    prepaint;
    entries = [];
@@ -126,7 +177,22 @@
    workflowSnapshots = /* @__PURE__ */ new Map();
    onWorkflowCoverageChange;
    state;
-@@ -3853,6 +3810,7 @@
+@@ -3775,7 +3738,13 @@
+       this.clearWidget();
+       return;
+     }
+-    this.entries = collectFleetStatusEntries(this.state);
++    this.entries = collectFleetStatusEntries(this.state, this.active ? ctx.sessionManager : void 0);
++    for (const request of this.state.fleetRequests?.values() ?? []) {
++      if (!request.expectsReply) continue;
++      const id = request.runId + ":" + request.childIndex;
++      const entry = this.entries.find(row => row.agent === request.agent && (row.key === "async:" + id || row.key === "foreground-active:" + id));
++      if (entry?.state === "running") entry.state = "waiting";
++    }
+     this.workflowSnapshots.clear();
+     if (this.active && !this.inspectorOpen && !this.state.fleetInspectorOpen && this.onWorkflowCoverageChange) {
+       const childrenByParent = /* @__PURE__ */ new Map();
+@@ -3853,6 +3822,7 @@
            },
            dispose: () => {
              if (this.tui !== tui) return;
@@ -134,7 +200,7 @@
              this.prepaint = void 0;
              this.lastPaint = void 0;
              this.clearWorkflowCoverage();
-@@ -3865,10 +3823,7 @@
+@@ -3865,10 +3835,7 @@
        this.lastRenderKey = renderKey;
        return;
      }
@@ -146,7 +212,15 @@
      this.lastRenderKey = renderKey;
      this.tui?.requestRender();
    }
-@@ -3892,11 +3847,23 @@
+@@ -3885,18 +3852,30 @@
+       const activates = matchesKey(data, "down") || matchesKey(data, "left");
+       if (!activates || ctx.ui.getEditorText() !== "") return void 0;
+       this.active = true;
+-      this.selectedKey = "main";
++      this.selectedKey = this.rosterKeys()[0];
+       this.refresh();
+       return { consume: true };
+     }
      const roster = this.rosterKeys();
      const selectedIndex = Math.max(0, roster.indexOf(this.selectedKey));
      if (matchesKey(data, "down") || matchesKey(data, "j")) {
@@ -171,7 +245,7 @@
        if (selectedIndex === 0) {
          this.deactivate();
          return { consume: true };
-@@ -3928,10 +3895,12 @@
+@@ -3928,10 +3907,12 @@
    }
    render(width, theme) {
      if (!this.hasInlineSurface() || this.state.widgetsSuspended || this.inspectorOpen || this.state.fleetInspectorOpen) {
@@ -184,7 +258,17 @@
        this.clearWorkflowCoverage();
        const workEntries2 = this.entries.filter((entry) => !entry.surface);
        const projectEntries = this.entries.filter((entry) => entry.surface === "project-pane");
-@@ -3956,49 +3925,36 @@
+@@ -3948,7 +3929,8 @@
+       const agents = activeEntries > 0 ? `${activeEntries} active ${noun}${activeEntries === 1 ? "" : "s"}` : "";
+       const paneAttention = projectEntries.filter((entry) => entry.projectPane && projectPaneNeedsAttention(entry.projectPane)).length;
+       const panes = projectEntries.length > 0 ? `${projectEntries.length} pane${projectEntries.length === 1 ? "" : "s"}${paneAttention ? ` (${paneAttention} \u26A0)` : ""}` : "";
+-      const label = [agents, asyncRuns, panes].filter(Boolean).join(" \xB7 ");
++      const waiting = workEntries2.filter(entry => entry.state === "waiting").length;
++      const label = [agents, waiting ? waiting + " waiting" : "", asyncRuns, panes].filter(Boolean).join(" \xB7 ");
+       const nativeUsage = formatFleetTokens(tokens, window, nativeEntries.length);
+       const usage = hasWorkflow ? nativeEntries.length > 0 ? `standalone: ${nativeUsage} \xB7 workflow usage on child rows` : "usage on child rows" : nativeUsage;
+       const detail = [showNativeSummary ? usage : void 0, "\u2193/\u2190 to inspect"].filter(Boolean).join(" \xB7 ");
+@@ -3956,49 +3938,29 @@
      }
      const roster = this.rosterKeys();
      const selectedIndex = Math.max(0, roster.indexOf(this.selectedKey));
@@ -193,9 +277,7 @@
 -      if (!rosterIndexByKey.has(entry.key)) rosterIndexByKey.set(entry.key, index + 1);
 -    }
 -    const lines = [truncateToWidth2(`  ${theme.fg("dim", "\u2191\u2193/jk select \xB7 enter inspect \xB7 esc back")}`, width), ""];
-+    const rosterIndexByKey = new Map(roster.map((key, index) => [key, index]));
-+    const lines = [truncateToWidth2(`  ${theme.fg("dim", "↑↓/jk select · enter inspect · esc back")}`, width), ""];
-     lines.push(truncateToWidth2(`  ${this.bullet(0, selectedIndex, theme)} main`, width));
+-    lines.push(truncateToWidth2(`  ${this.bullet(0, selectedIndex, theme)} main`, width));
 -    const workEntries = this.entries.filter((entry) => !entry.surface);
 -    const tree = fleetTreeRows(workEntries);
 -    const selectedTreeIndex = Math.max(0, tree.findIndex((row) => (row.kind === "owner" || row.kind === "child") && row.entry.key === this.selectedKey));
@@ -215,17 +297,14 @@
 -      } else {
 -        lines.push(this.renderNestedRow(row.row, row.last, width, theme));
 -      }
+-    }
+-    if (hiddenBelow > 0) lines.push(rightAlign("", theme.fg("dim", `\u2193 ${hiddenBelow} more`), width));
++    const rosterIndexByKey = new Map(roster.map((key, index) => [key, index]));
 +    const { tree, start, end } = this.rosterViewport();
 +    const visible = tree.slice(start, end);
 +    this.setRosterAnimation(visible.some((row) => (row.entry ?? row.row)?.state === "running"));
-+    const paint = createFleetRosterPaint(tree, width, theme, Date.now(), formatWorkflowChecklistSummary);
-+    if (start) lines.push(paint.more("↑", start));
-+    for (const row of visible) {
-+      const marker = row.entry?.key === this.selectedKey ? theme.fg("accent", ">") : " ";
-+      lines.push(row.kind === "note" ? paint.note(row) : paint.entry(row, marker));
-     }
--    if (hiddenBelow > 0) lines.push(rightAlign("", theme.fg("dim", `\u2193 ${hiddenBelow} more`), width));
-+    if (end < tree.length) lines.push(paint.more("↓", tree.length - end));
++    const paint = createFleetRosterPaint(tree, width, theme, Date.now());
++    const lines = paint.rows(start, end, this.selectedKey);
      if (this.ui && this.widgetRegistered && this.onWorkflowCoverageChange) {
        const coverage = /* @__PURE__ */ new Map();
        for (const [key, { snapshot, childRows }] of this.workflowSnapshots) {
@@ -252,7 +331,7 @@
      return lines;
    }
    renderProjectPaneSection(lines, selectedIndex, width, theme, rosterIndexByKey) {
-@@ -4022,78 +3978,55 @@
+@@ -4022,78 +3984,56 @@
      if (unclipped) return `${left} ${right}`;
      return rightAlign(left, right, width);
    }
@@ -329,17 +408,18 @@
 +  }
    rosterKeys() {
 -    return ["main", ...this.entries.map((entry) => entry.key)];
-+    return ["main", ...this.rosterTree().flatMap((row) => row.entry ? [row.entry.key] : []),
++    return [...this.rosterTree().flatMap((row) => row.entry ? [row.entry.key] : []),
 +      ...this.entries.filter((entry) => entry.surface).map((entry) => entry.key)];
    }
 +  rosterViewport() {
 +    const tree = this.rosterTree();
 +    const selected = tree.findIndex((row) => row.entry?.key === this.selectedKey);
 +    const last = tree.findLastIndex((row) => row.entry);
-+    const maxStart = Math.max(0, tree.length - this.maxAgentRows);
-+    const base = selected >= 0 && selected === last ? Math.min(selected, maxStart) : Math.max(0, selected - this.maxAgentRows + 1);
++    const limit = Math.min(this.maxAgentRows, Math.max(2, Math.floor((this.tui?.terminal?.rows ?? 36) / 3)));
++    const maxStart = Math.max(0, tree.length - limit);
++    const base = selected >= 0 && selected === last ? Math.min(selected, maxStart) : Math.max(0, selected - limit + 1);
 +    const start = Math.min(base + this.rosterTail, maxStart);
-+    return { tree, start, end: Math.min(tree.length, start + this.maxAgentRows) };
++    return { tree, start, end: Math.min(tree.length, start + limit) };
 +  }
 +  setRosterAnimation(running) {
 +    if (!running || !this.tui) {
@@ -359,8 +439,8 @@
 +  }
    clampSelection() {
 -    if (!this.rosterKeys().includes(this.selectedKey)) this.selectedKey = "main";
-+    if (this.selectedKey !== "main" && !this.entries.some((entry) => entry.key === this.selectedKey)) {
-+      this.selectedKey = "main";
++    if (this.active && !this.entries.some((entry) => entry.key === this.selectedKey)) {
++      this.selectedKey = this.rosterKeys()[0] ?? "main";
 +      this.rosterTail = 0;
 +    }
    }
@@ -371,15 +451,18 @@
      this.selectedKey = "main";
      this.refresh();
    }
-@@ -4121,6 +4054,7 @@
+@@ -4121,6 +4061,10 @@
          entry.external,
          Math.round((now - entry.startedAt) / 1e3),
          entry.tokens,
 +        entry.window,
++        entry.contextLimit,
++        entry.checklist,
++        entry.activityState,
          entry.workflowChecklist ? [
            entry.workflowChecklist.total,
            entry.workflowChecklist.done,
-@@ -4128,9 +4062,12 @@
+@@ -4128,9 +4072,12 @@
            entry.workflowChecklist.queued,
            entry.workflowChecklist.blocked,
            entry.workflowChecklist.failed,
@@ -393,15 +476,18 @@
            row.kind,
            row.name,
            row.state,
-@@ -4141,6 +4078,7 @@
+@@ -4141,6 +4088,10 @@
            row.endedAt,
            row.durationMs,
            row.tokens,
 +          row.window,
++          row.contextLimit,
++          row.checklist,
++          row.activityState,
            row.provider,
            row.role,
            row.verdict,
-@@ -4162,7 +4100,8 @@
+@@ -4162,7 +4113,8 @@
            row.depth,
            row.overflow
          ])
@@ -411,7 +497,7 @@
      });
    }
    hasInlineSurface() {
-@@ -4180,6 +4119,7 @@
+@@ -4180,6 +4132,7 @@
      }
    }
    clearWidget() {
@@ -419,7 +505,7 @@
      this.prepaint = void 0;
      this.clearWorkflowCoverage();
      if (!this.widgetRegistered) return;
-@@ -4194,6 +4134,7 @@
+@@ -4194,6 +4147,7 @@
      this.tui = void 0;
    }
    clearUiRegistration() {
@@ -429,30 +515,77 @@
      if (this.timer) clearInterval(this.timer);
 --- a/bundle/chunk-4DA22WRU.js
 +++ b/bundle/chunk-4DA22WRU.js
-@@ -8869,4 +8869,5 @@
+@@ -8868,6 +8868,7 @@
+     getCurrentOwnerStates: () => executor?.getCurrentSupervisorOwnerStates() ?? [],
      parentWake
    });
 +  state.fleetRequests = supervisorChannel.pending;
    const waitSubscriptionManager = createWaitSubscriptionManager(wakingPi, state);
    const mainWatchdog = registerMainWatchdog(pi, { slashCommand: slashCommandsEnabled });
---- a/bundle/chunk-ZWGOHOGI.js
-+++ b/bundle/chunk-ZWGOHOGI.js
-@@ -3734,4 +3734,10 @@
-     }
-     this.entries = collectFleetStatusEntries(this.state);
-+    for (const request of this.state.fleetRequests?.values() ?? []) {
-+      if (!request.expectsReply) continue;
-+      const id = request.runId + ":" + request.childIndex;
-+      const entry = this.entries.find(row => row.agent === request.agent && (row.key === "async:" + id || row.key === "foreground-active:" + id));
-+      if (entry?.state === "running") entry.state = "waiting";
-+    }
-     this.workflowSnapshots.clear();
-     if (this.active && !this.inspectorOpen && !this.state.fleetInspectorOpen && this.onWorkflowCoverageChange) {
-@@ -3918,5 +3924,6 @@
-       const paneAttention = projectEntries.filter((entry) => entry.projectPane && projectPaneNeedsAttention(entry.projectPane)).length;
-       const panes = projectEntries.length > 0 ? `${projectEntries.length} pane${projectEntries.length === 1 ? "" : "s"}${paneAttention ? ` (${paneAttention} \u26A0)` : ""}` : "";
--      const label = [agents, asyncRuns, panes].filter(Boolean).join(" \xB7 ");
-+      const waiting = workEntries2.filter(entry => entry.state === "waiting").length;
-+      const label = [agents, waiting ? waiting + " waiting" : "", asyncRuns, panes].filter(Boolean).join(" \xB7 ");
-       const nativeUsage = formatFleetTokens(tokens, window, nativeEntries.length);
-       const usage = hasWorkflow ? nativeEntries.length > 0 ? `standalone: ${nativeUsage} \xB7 workflow usage on child rows` : "usage on child rows" : nativeUsage;
+   const resultDeliveryOwnership = createResultDeliveryOwnership(state);
+--- a/bundle/chunk-2LEBXCLU.js
++++ b/bundle/chunk-2LEBXCLU.js
+@@ -1622,6 +1622,9 @@
+   return {
+     name: workflowStepName(step, index),
+     state: step.status,
++    contextLimit: step.contextLimit,
++    checklist: step.checklist,
++    activityState: step.activityState,
+     ...step.context ? { context: step.context } : {},
+     ...modelThinking ? { modelThinking } : {},
+     ...thinking ? { thinking } : {},
+@@ -2319,6 +2322,7 @@
+       ...step.recentTools ? { recentTools: step.recentTools.map((tool) => ({ ...tool })) } : {},
+       ...step.recentOutput ? { recentOutput: [...step.recentOutput] } : {},
+       ...step.progressText ? { progressText: step.progressText } : {},
++      ...step.checklist ? { checklist: step.checklist } : {},
+       ...step.progressUpdatedAt !== void 0 ? { progressUpdatedAt: step.progressUpdatedAt } : {},
+       ...step.turnCount !== void 0 ? { turnCount: step.turnCount } : {},
+       ...step.toolCount !== void 0 ? { toolCount: step.toolCount } : {},
+--- a/bundle/chunk-AJWRYQPH.js
++++ b/bundle/chunk-AJWRYQPH.js
+@@ -699,6 +699,8 @@
+   target.inputTokens = progress.inputTokens;
+   target.outputTokens = progress.outputTokens;
+   target.window = progress.window;
++  target.contextLimit = progress.contextLimit;
++  target.checklist = progress.checklist;
+   target.windowPeak = progress.windowPeak;
+   target.model = progress.model;
+   target.thinking = progress.thinking;
+@@ -6146,6 +6148,7 @@
+           if (evt.message.model) {
+             const observedModel = qualifyModelWithProvider(evt.message.model, evt.message.provider, options.availableModels);
+             progress.model = observedModel;
++            progress.contextLimit = findModelInfo(observedModel, options.availableModels, evt.message.provider)?.contextWindow;
+             if (!result2.model) result2.model = observedModel;
+             if (expectedModelForVerification && !hasToolCall) {
+               const modelVerificationError = formatSubagentModelVerificationError(expectedModelForVerification, evt.message.model, options.availableModels, options.modelResponseAliases, session?.virtualModelId);
+@@ -6187,6 +6190,7 @@
+             );
+           }
+           appendRecentOutput(progress, resultText.split("\n").slice(-10));
++          if (resultToolName === "report_progress" && !evt.message.isError) progress.checklist = evt.message.details?.checklist;
+           if (evt.message.isError !== true && resultToolName === toolSnapshot?.tool && toolSnapshot?.progressText) {
+             progress.progressText = toolSnapshot.progressText;
+             progress.progressUpdatedAt = now;
+@@ -15212,6 +15216,8 @@
+                     step2.currentToolStartedAt = progress.currentToolStartedAt;
+                     step2.currentPath = progress.currentPath;
+                     step2.progressText = progress.progressText;
++                    step2.checklist = progress.checklist;
++                    step2.contextLimit = progress.contextLimit;
+                     step2.progressUpdatedAt = progress.progressUpdatedAt;
+                     step2.recentTools = progress.recentTools.map((tool) => ({ ...tool }));
+                     step2.recentOutput = [...progress.recentOutput];
+--- a/src/runs/background/subagent-runner.js
++++ b/src/runs/background/subagent-runner.js
+@@ -2895,6 +2895,7 @@
+                 pendingToolResults[flatIndex] = undefined;
+             const resultText = extractTextFromContent(event.message.content);
+             const resultToolName = event.message.toolName;
++            if (resultToolName === "report_progress" && !event.message.isError) step.checklist = event.message.details?.checklist;
+             if (event.message.isError !== true && resultToolName === toolSnapshot?.tool && toolSnapshot?.progressText) {
+                 step.progressText = toolSnapshot.progressText;
+                 step.progressUpdatedAt = now;

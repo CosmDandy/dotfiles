@@ -5,6 +5,7 @@
   "defaultSubagentContext": "fresh",
   "autoResume": false,
   "asyncWidget": false,
+  "programStatus": false,
   "missions": { "enabled": false },
   "scheduledRuns": { "enabled": false },
   "maxSubagentDepth": 1,
