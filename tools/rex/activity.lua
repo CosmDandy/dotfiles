@@ -292,7 +292,7 @@ local function caption(block, manual, item, width)
 				end
 			end
 		end
-		local icon = state == "error" and "✗" or state == "working" and icons[app]
+		local icon = state == "working" and icons[app]
 		if icon then
 			prefix = icon .. " " .. prefix
 		end

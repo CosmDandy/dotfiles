@@ -95,8 +95,12 @@ for _, scene in ipairs(rex.args.scenes) do
     item.started = os.time() - 70
     local minutes = ({nix=true, terraform=true, ansible=true, scp=true, rsync=true})[scene[1]]
     assert(caption({}, nil, item, 24) == scene[2] .. ' · 65%' .. (minutes and ' · 1m' or '') .. marker, scene[1])
-    item.progress, item.state = nil, 'done'
-    assert(caption({}, nil, item, 24) == scene[2] .. marker, scene[1])
+    item.progress = nil
+    for _, state in ipairs({'done', 'error'}) do
+        item.state = state
+        assert(caption({}, nil, item, 24) == scene[2] .. marker, scene[1])
+        assert(caption({}, 'Review', item, 24) == 'Review', scene[1])
+    end
 end
 for app, key in pairs({ docker = 'build', glab = 'ci', gh = 'ci' }) do
     local item = { app = app, key = key, state = 'working', started = os.time() - 65, msg = '', title = '' }
@@ -108,7 +112,7 @@ end
         wait(lambda: log.exists() and 'ready' in log.read_text())
         status(second, 'blocked')
         status(second, 'error')
-        wait(lambda: labels()[2] == '✗ Review')
+        wait(lambda: labels()[2] == 'Review')
         status(second, 'blocked')
         wait(lambda: labels()[2] == 'Review')
         status(first, 'working', msg='Fix auth')
@@ -123,11 +127,12 @@ end
         status(first, 'blocked', 'glab', 'ci')
         wait(lambda: labels()[1] == 'GitLab')
         status(first, 'error', 'glab', 'ci')
-        wait(lambda: labels()[1] == '✗ GitLab')
+        wait(lambda: len(log.read_text().splitlines()) >= 4)
+        assert labels()[1] == 'GitLab'
         call('focus', '-s', sid, first)
         status(second, 'done')
         wait(lambda: len(log.read_text().splitlines()) >= 5)
-        wait(lambda: labels()[1] != '✗ GitLab')
+        wait(lambda: labels()[1] != 'GitLab')
         wait(lambda: labels()[2] == 'Review')
         assert labels()[0] == 'dotfiles'
         assert json.loads(call('session', 'inspect', sid, '--json'))['windows'][1]['label'] == 'Review'
@@ -150,7 +155,7 @@ end
         status(first, 'working', 'ansible', 'command', msg='Play 1 · Task 3/8 · setup')
         wait(lambda: labels()[1] == '󰒋 dev-01 · Ansible · 3/8')
         status(first, 'error', 'docker', 'command')
-        wait(lambda: labels()[1] == '󰒋 dev-01 · ✗ Docker')
+        wait(lambda: labels()[1] == '󰒋 dev-01 · Docker')
         status(first, 'idle', 'docker', 'command')
         status(first, 'idle', 'ssh', 'connection')
         wait(lambda: labels()[1] == 'backend')
