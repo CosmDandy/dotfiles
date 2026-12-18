@@ -10,6 +10,17 @@ _upd_detect_system() {
   esac
 }
 
+_upd_report() {
+  printf '\033]7501;id=upd:app=%s:state=%s\007' "$1" "$2" >&2
+}
+
+_upd_stage() {
+  if [[ -t 2 && $TERM != dumb && $_upd_app != $1 ]]; then
+    _upd_app=$1
+    _upd_report "$_upd_app" working
+  fi
+}
+
 _upd_step() {
   local label=$1; shift
   print -r -- "  $label: ${(q)@}"
@@ -48,6 +59,7 @@ _upd_casks() {
 
 _upd_nvim() {
   [[ -f "$HOME/.config/nvim/init.lua" ]] || return 0
+  _upd_stage nvim
   local log="${XDG_STATE_HOME:-$HOME/.local/state}/nvim/mason.log" failed
   local -i offset=0
   [[ -f $log ]] && offset=$(wc -c < "$log")
@@ -67,6 +79,7 @@ _upd_nvim() {
 _upd_zinit() {
   local ZINIT_HOME="${XDG_DATA_HOME:-$HOME/.local/share}/zinit/zinit.git"
   [[ -f "$ZINIT_HOME/zinit.zsh" ]] || return 0
+  _upd_stage zinit
   source "$ZINIT_HOME/zinit.zsh" || return
   zinit self-update && zinit update && zinit cclear
 }
@@ -88,7 +101,32 @@ On macOS, keep the active Nix system generation and three previous ones.
 No Git pull/reset or app cleanup is performed.'
     return 0
   fi
+  local _upd_app
+  local -i _upd_rc=0
+  if [[ -t 2 && $TERM != dumb ]]; then
+    trap 'return 130' INT
+    trap 'return 143' TERM
+    trap 'return 129' HUP
+  fi
+  {
+    _upd_run || _upd_rc=$?
+  } always {
+    if [[ -n $_upd_app ]]; then
+      if (( TRY_BLOCK_INTERRUPT || _upd_rc == 129 || _upd_rc == 130 || _upd_rc == 143 )); then
+        _upd_report "$_upd_app" clear
+      elif (( _upd_rc )); then
+        _upd_report "$_upd_app" error
+      else
+        _upd_report upd done
+      fi
+    fi
+  }
+  return $_upd_rc
+}
+
+_upd_run() {
   local _upd_system
+  _upd_stage nix
   _upd_system=$(_upd_detect_system) || return
   local flake="$UPD_ROOT/nix" target profile arch
   export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1
@@ -136,14 +174,18 @@ No Git pull/reset or app cleanup is performed.'
   esac
   if [[ $_upd_mode != install ]]; then
     if [[ $_upd_system == darwin ]]; then
+      _upd_stage brew
       _upd_step 'Homebrew metadata' brew update || return
       _upd_step 'Homebrew formulae' brew upgrade --formula || return
       _upd_step 'Homebrew casks (--greedy)' _upd_casks || return
+      _upd_stage softwareupdate
       _upd_step 'Command Line Tools' _upd_clt || return
       if (( $+commands[mas] )); then
+        _upd_stage mas
         _upd_step 'App Store' mas upgrade || return
       fi
     elif [[ $_upd_system == linux ]] && (( $+commands[apt-get] )); then
+      _upd_stage apt-get
       _upd_step 'APT metadata' sudo apt-get update || return
       _upd_step 'APT packages' sudo apt-get upgrade -y || return
     fi

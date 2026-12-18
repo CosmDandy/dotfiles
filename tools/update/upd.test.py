@@ -2,21 +2,28 @@ import json
 import os
 import shutil
 from pathlib import Path
+import pty
+import re
+import signal
 import subprocess
 import tempfile
+import time
 import unittest
 
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / 'tools/update/upd'
 MOCK = '''#!/usr/bin/env python3
-import json, os, pathlib, subprocess, sys
+import json, os, pathlib, subprocess, sys, time
 name = pathlib.Path(sys.argv[0]).name
 args = sys.argv[1:]
 with open(os.environ['UPD_LOG'], 'a') as out:
     out.write(json.dumps([name, *args]) + '\\n')
 if os.environ.get('UPD_FAIL') == ' '.join([name, *args[:2]]):
-    sys.exit(7)
+    sys.exit(int(os.environ.get('UPD_FAIL_CODE', '7')))
+if os.environ.get('UPD_WAIT') == ' '.join([name, *args[:2]]):
+    pathlib.Path(os.environ['UPD_LOG'] + '.waiting').touch()
+    time.sleep(60)
 if name == 'sudo':
     sys.exit(0 if args == ['-v'] else subprocess.call(args))
 if name == 'uname':
@@ -57,14 +64,14 @@ class UpdateTest(unittest.TestCase):
                         XDG_DATA_HOME=str(self.home / '.local/share'),
                         XDG_STATE_HOME=str(self.home / '.local/state'),
                         PATH=str(self.bin) + os.pathsep + os.environ['PATH'],
-                        UPD_LOG=str(self.log))
+                        UPD_LOG=str(self.log), TERM='xterm-256color')
         (self.home / '.config/nvim').mkdir(parents=True)
         (self.home / '.config/nvim/init.lua').touch()
         zinit = self.home / '.local/share/zinit/zinit.git'
         zinit.mkdir(parents=True)
         (zinit / 'zinit.zsh').write_text('zinit() { command zinit "$@"; }\n')
 
-    def run_upd(self, *args, system=None):
+    def run_upd(self, *args, system=None, terminal=False, cancel=None):
         if system:
             cmd = ['zsh', '-f', '-c',
                    'source "$1"; _upd_detect_system() { print "$MOCK_SYSTEM"; }; shift; _upd_main "$@"',
@@ -72,9 +79,49 @@ class UpdateTest(unittest.TestCase):
             self.env['MOCK_SYSTEM'] = system
         else:
             cmd = ['zsh', '-f', str(SCRIPT), *args]
-        result = subprocess.run(cmd, env=self.env, capture_output=True, text=True, timeout=15)
+        if terminal:
+            result = self.run_in_pty(cmd, cancel)
+        else:
+            result = subprocess.run(cmd, env=self.env, capture_output=True, text=True, timeout=15)
         calls = [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
         return result, calls
+
+    def run_in_pty(self, cmd, cancel):
+        master, slave = pty.openpty()
+        try:
+            with subprocess.Popen(cmd, env=self.env, stdout=subprocess.PIPE, stderr=slave,
+                                  start_new_session=True, text=True) as proc:
+                try:
+                    if cancel:
+                        marker = Path(str(self.log) + '.waiting')
+                        deadline = time.monotonic() + 10
+                        while not marker.exists():
+                            self.assertIsNone(proc.poll())
+                            self.assertLess(time.monotonic(), deadline)
+                            time.sleep(.01)
+                        os.killpg(proc.pid, cancel)
+                    stdout, _ = proc.communicate(timeout=10)
+                finally:
+                    if proc.poll() is None:
+                        os.killpg(proc.pid, signal.SIGKILL)
+            os.set_blocking(master, False)
+            chunks = []
+            while True:
+                try:
+                    chunks.append(os.read(master, 65536))
+                except BlockingIOError:
+                    break
+            stderr = b''.join(chunks).decode().replace('\r\n', '\n')
+            return subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
+        finally:
+            os.close(slave)
+            os.close(master)
+
+    def assert_reports(self, result, *expected):
+        self.assertNotIn('\x1b]7501', result.stdout)
+        packets = re.findall(r'\x1b\]7501;([^\x07]*)\x07', result.stderr)
+        self.assertEqual(packets, [f'id=upd:app={app}:state={state}' for app, state in expected])
+        self.assertEqual(result.stderr.count('\x1b]7501'), len(expected))
 
     def test_install_only_applies_configuration_and_platform_retention(self):
         for system, rebuild in [('darwin', 'darwin-rebuild'), ('linux', 'home-manager'), ('nixos', 'nixos-rebuild')]:
@@ -167,6 +214,76 @@ class UpdateTest(unittest.TestCase):
         self.assertEqual(default[rebuild + 1:rebuild + 5], [
             ['sudo', *preview], preview, ['sudo', *apply], apply
         ])
+
+    def test_terminal_activity_transitions_once_per_stage(self):
+        plain, plain_calls = self.run_upd()
+        self.log.unlink()
+        terminal, terminal_calls = self.run_upd(terminal=True)
+        self.assertEqual(terminal.returncode, 0, terminal.stderr)
+        self.assertEqual(terminal_calls, plain_calls)
+        self.assertEqual(re.sub(r'\(\d+\.\d+s\)', '(time)', terminal.stdout),
+                         re.sub(r'\(\d+\.\d+s\)', '(time)', plain.stdout))
+        self.assertEqual(re.sub(r'\x1b\]7501;[^\x07]*\x07', '', terminal.stderr), plain.stderr)
+        self.assert_reports(plain)
+        self.assert_reports(terminal, *((app, 'working') for app in
+                            ['nix', 'brew', 'softwareupdate', 'mas', 'nvim', 'zinit']), ('upd', 'done'))
+
+    def test_terminal_install_has_only_nix_work(self):
+        terminal, _ = self.run_upd('install', terminal=True)
+        self.assertEqual(terminal.returncode, 0, terminal.stderr)
+        self.assert_reports(terminal, ('nix', 'working'), ('upd', 'done'))
+
+    def test_terminal_linux_reports_apt_and_skips_unconfigured_tools(self):
+        self.env['MOCK_OS'] = 'Linux'
+        (self.home / '.dotfiles-profile').write_text('private-profile\n')
+        (self.home / '.config/nvim/init.lua').unlink()
+        (self.home / '.local/share/zinit/zinit.git/zinit.zsh').unlink()
+        terminal, _ = self.run_upd(terminal=True)
+        self.assertEqual(terminal.returncode, 0, terminal.stderr)
+        self.assertIn('private-profile', terminal.stdout)
+        self.assert_reports(terminal, ('nix', 'working'), ('apt-get', 'working'), ('upd', 'done'))
+
+    def test_terminal_activity_is_silent_for_dumb_terminal_help_and_usage(self):
+        for args, term, code in [(('install',), 'dumb', 0), (('--help',), 'xterm', 0),
+                                 (('upgrade',), 'xterm', 2)]:
+            with self.subTest(args=args, term=term):
+                self.env['TERM'] = term
+                terminal, _ = self.run_upd(*args, terminal=True)
+                self.assertEqual(terminal.returncode, code, terminal.stderr)
+                self.assert_reports(terminal)
+
+    def test_terminal_failure_finishes_once_in_the_failing_stage(self):
+        for failure, args, expected in [
+            ('darwin-rebuild switch --option', ('install',), [('nix', 'working'), ('nix', 'error')]),
+            ('brew upgrade --formula', (), [('nix', 'working'), ('brew', 'working'), ('brew', 'error')]),
+        ]:
+            with self.subTest(failure=failure):
+                self.env['UPD_FAIL'] = failure
+                terminal, _ = self.run_upd(*args, terminal=True)
+                self.assertEqual(terminal.returncode, 7, terminal.stderr)
+                self.assertIn('Earlier steps remain applied', terminal.stderr)
+                self.assertNotIn('Done.', terminal.stdout)
+                self.assert_reports(terminal, *expected)
+
+    def test_terminal_cancellation_clears_the_active_stage(self):
+        for sig, command in [(signal.SIGINT, 'brew upgrade --formula'),
+                             (signal.SIGTERM, 'brew upgrade --cask'),
+                             (signal.SIGHUP, 'brew upgrade --formula')]:
+            with self.subTest(sig=sig):
+                self.log.unlink(missing_ok=True)
+                Path(str(self.log) + '.waiting').unlink(missing_ok=True)
+                self.env['UPD_WAIT'] = command
+                terminal, calls = self.run_upd(terminal=True, cancel=sig)
+                self.assertEqual(terminal.returncode, 128 + sig, terminal.stderr)
+                self.assertNotIn('Done.', terminal.stdout)
+                self.assertFalse(any(c[0] == 'softwareupdate' for c in calls))
+                self.assert_reports(terminal, ('nix', 'working'), ('brew', 'working'), ('brew', 'clear'))
+
+    def test_terminal_cancelled_child_exit_clears_without_error(self):
+        self.env.update(UPD_FAIL='nix flake check', UPD_FAIL_CODE='130')
+        terminal, _ = self.run_upd('install', terminal=True)
+        self.assertEqual(terminal.returncode, 130, terminal.stderr)
+        self.assert_reports(terminal, ('nix', 'working'), ('nix', 'clear'))
 
     def test_failed_darwin_activation_does_not_prune(self):
         self.env['UPD_FAIL'] = 'darwin-rebuild switch --option'
