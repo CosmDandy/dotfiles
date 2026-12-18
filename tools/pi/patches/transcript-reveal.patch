@@ -1,0 +1,106 @@
+diff --git a/packages/coding-agent/src/modes/interactive/vim-transcript.ts b/packages/coding-agent/src/modes/interactive/vim-transcript.ts
+index 7a88ea9..2333207 100644
+--- a/packages/coding-agent/src/modes/interactive/vim-transcript.ts
++++ b/packages/coding-agent/src/modes/interactive/vim-transcript.ts
+@@ -284,15 +284,24 @@ export class VimTranscript extends Container {
+ 		return { text, point };
+ 	}
+ 
+-	private reveal(): void {
++	prepareViewRender(viewport: ScrollView): void {
++		if (!this.revealPending || !this.focused || this.opening || this.detail || viewport !== this.viewport()) return;
++		const cache = this.positionCache;
++		if (!cache || cache.layout !== this.childLines || cache.offset !== this.chatRow() ||
++			viewport.viewportHeight < 1 || this.positionIndex(this.selected) < 0) return;
++		this.revealPending = false;
++		this.reveal(true);
++	}
++
++	private reveal(inFrame = false): void {
+ 		const viewport = this.viewport();
+ 		const item = this.positionOf(this.selected);
+ 		if (!viewport || !item) return;
+ 		const absolute = item.row + (this.detail ? this.prepareText(this.detail, item).point.row : item.first);
+ 		const top = viewport.scrollTop;
+-		if (absolute < top) viewport.scrollTo(absolute, { disableFollow: true });
++		if (absolute < top) viewport.scrollTo(absolute, { disableFollow: true, inFrame });
+ 		else if (absolute >= top + viewport.viewportHeight) {
+-			viewport.scrollTo(absolute - Math.max(0, viewport.viewportHeight - 1), { disableFollow: true });
++			viewport.scrollTo(absolute - Math.max(0, viewport.viewportHeight - 1), { disableFollow: true, inFrame });
+ 		}
+ 	}
+ 
+diff --git a/packages/tui/src/components/scroll-view.ts b/packages/tui/src/components/scroll-view.ts
+index fb5248b..23ff9fa 100644
+--- a/packages/tui/src/components/scroll-view.ts
++++ b/packages/tui/src/components/scroll-view.ts
+@@ -17,6 +17,7 @@ export interface ScrollViewOptions {
+ export interface ScrollViewScrollToOptions {
+ 	/** Keep follow-end disabled even when the target is the current content end. */
+ 	disableFollow?: boolean;
++	inFrame?: boolean;
+ }
+ 
+ export class ScrollView extends Container {
+@@ -142,7 +143,7 @@ export class ScrollView extends Container {
+ 		this.followingEnd = nextFollowingEnd;
+ 		this.followSuppressedAtEnd = nextFollowSuppressedAtEnd;
+ 		if (moved) this.markScrollbarActivity();
+-		this.requestRenderCallback?.();
++		if (!options.inFrame) this.requestRenderCallback?.();
+ 	}
+ 
+ 	scrollBy(lines: number): number {
+diff --git a/packages/tui/src/tui.ts b/packages/tui/src/tui.ts
+index be9aafb..a9cf298 100644
+--- a/packages/tui/src/tui.ts
++++ b/packages/tui/src/tui.ts
+@@ -3,6 +3,7 @@
+  */
+ 
+ import { performance } from "node:perf_hooks";
++import type { ScrollView } from "./components/scroll-view.ts";
+ import { sameCopyRows, transferCopyRows } from "./copy-rows.ts";
+ import { isKeyRelease, matchesKey } from "./keys.ts";
+ import type { Terminal } from "./terminal.ts";
+@@ -134,6 +135,7 @@ export interface Component {
+ 	handleInput?(data: string): "dock" | void;
+ 	/** Return true only when the key was handled without changing component output. */
+ 	handleViewInput?(data: string): boolean;
++	prepareViewRender?(viewport: ScrollView): void;
+ 
+ 	/** Optional normalized mouse handler. */
+ 	handleMouse?(event: TuiMouseEvent): TuiMouseEventResult | undefined;
+diff --git a/packages/tui/src/tui-alt-screen.ts b/packages/tui/src/tui-alt-screen.ts
+index f4e043c..a376708 100644
+--- a/packages/tui/src/tui-alt-screen.ts
++++ b/packages/tui/src/tui-alt-screen.ts
+@@ -1765,14 +1765,22 @@ export class TuiAltScreen extends TuiBase implements ViewportTUI {
+ 		const height = Math.max(1, this.terminal.rows);
+ 		const root = this.layoutRoot ?? this.implicitScrollView;
+ 		const requestViewRender = () => this.requestViewRender();
+-		let reusableOutput = this.contentChanged ? undefined : this.currentLayout?.renderCache;
+-		if (this.dockChanged && reusableOutput) {
+-			const document = this.currentLayout?.primaryScrollView?.children[0];
+-			const widths = document && reusableOutput.get(document);
+-			reusableOutput = document && widths ? new Map([[document, widths]]) : undefined;
+-		}
++		const layout = this.currentLayout;
++		let reusableOutput = this.contentChanged ? undefined : layout?.renderCache;
++		const viewport = layout?.primaryScrollView;
++		const dockChanged = this.dockChanged;
+ 		this.contentChanged = false;
+ 		this.dockChanged = false;
++		if (dockChanged && reusableOutput) {
++			const document = viewport?.children[0];
++			const widths = document && reusableOutput.get(document);
++			reusableOutput = document && widths ? new Map([[document, widths]]) : undefined;
++		} else if (
++			reusableOutput && layout?.width === width && layout.height === height && viewport &&
++			reusableOutput.get(viewport.children[0])?.has(viewport.getContentWidth(width))
++		) {
++			this.getFocusedComponent()?.prepareViewRender?.(viewport);
++		}
+ 		let nextLayout = renderLayoutFrame(root, width, height, requestViewRender, reusableOutput);
+ 		if (this.refreshSearch(nextLayout)) {
+ 			nextLayout = renderLayoutFrame(root, width, height, requestViewRender, nextLayout.renderCache);
