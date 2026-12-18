@@ -38,6 +38,8 @@ elif name == 'brew' and args[:1] == ['outdated']:
     print('ghostty\\nrex-app')
 elif name == 'softwareupdate':
     print('No new software available.')
+elif name == 'nvim' and os.environ.get('MOCK_PARSER_FAIL') and 'plugins.treesitter' in args[1]:
+    sys.exit(7)
 elif name == 'nvim' and '+MasonToolsUpdateSync' in args and os.environ.get('MOCK_MASON_FAIL'):
     log = pathlib.Path(os.environ['XDG_STATE_HOME']) / 'nvim/mason.log'
     log.parent.mkdir(parents=True, exist_ok=True)
@@ -331,7 +333,7 @@ class UpdateTest(unittest.TestCase):
 
     def test_home_manager_activation_is_install_only(self):
         hooks = (ROOT / 'nix/home/hooks.nix').read_text()
-        self.assertIn('+Lazy! install', hooks)
+        self.assertLess(hooks.index('+Lazy! install'), hooks.index('TSInstallMissing'))
         self.assertNotIn('+Lazy! sync', hooks)
         self.assertNotIn('nvim-treesitter").update()', hooks)
         self.assertNotIn('installClaude', hooks)
@@ -341,6 +343,16 @@ class UpdateTest(unittest.TestCase):
     def test_homebrew_activation_uninstalls_without_zap(self):
         darwin = (ROOT / 'nix/darwin.nix').read_text()
         self.assertIn('cleanup = "uninstall";', darwin)
+
+    def test_parser_failure_stops_update(self):
+        self.env['MOCK_PARSER_FAIL'] = '1'
+        result, calls = self.run_upd()
+        self.assertEqual(result.returncode, 7, result.stdout + result.stderr)
+        nvim = [c for c in calls if c[0] == 'nvim']
+        self.assertEqual(nvim[0][2], '+Lazy! update')
+        self.assertIn("require('plugins.treesitter').install(true)", nvim[1][2])
+        self.assertNotIn('Done.', result.stdout)
+        self.assertFalse(any(c[0] == 'zinit' for c in calls))
 
     def test_mason_log_failure_is_not_reported_as_success(self):
         self.env['MOCK_MASON_FAIL'] = '1'
