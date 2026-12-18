@@ -96,7 +96,7 @@ jobs:
           PI_TEST_SUBAGENTS="$subagents_store/lib/node_modules" PI_TEST_BIN="$pi_store/bin/pi" \
             PI_TEST_MODULES="$pi_store/lib/pi/node_modules" \
             nix shell --inputs-from . nixpkgs#nodejs_24 nixpkgs#tmux --command \
-            node --test --test-concurrency=1 ../tools/pi/tests/{agent-progress,subagents}.test.mjs
+            node --test --test-concurrency=1 ../tools/pi/tests/{agent-progress,native-subagents,subagents}.test.mjs
           PI_TEST_SUBAGENTS="$subagents_store/lib/node_modules" \
             nix shell --inputs-from . nixpkgs#nodejs_22 --command \
             node ../tools/pi/tests/mutation-fingerprints.test.mjs
