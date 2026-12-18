@@ -158,7 +158,14 @@ return {
                 vim.wo[win][0].foldexpr = 'v:lua.vim.treesitter.foldexpr()'
                 vim.wo[win][0].foldlevel = 99
               end
-              vim.bo[buf].indentexpr = "v:lua.require'nvim-treesitter'.indentexpr()"
+              local indent = vim.bo[buf].indentexpr
+              if (ft == 'yaml' or ft == 'lua') and vim.api.nvim_buf_line_count(buf) >= 1000 and indent ~= '' then
+                if ft == 'yaml' then
+                  vim.bo[buf].indentexpr = [[getline(v:lnum) =~# '^\%(---\|\.\.\.\)\%(\s\|$\)' ? 0 : ]] .. indent
+                end
+              else
+                vim.bo[buf].indentexpr = "v:lua.require'nvim-treesitter'.indentexpr()"
+              end
             end
           end)
         end,
