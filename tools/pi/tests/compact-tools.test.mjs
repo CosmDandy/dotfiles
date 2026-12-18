@@ -109,14 +109,16 @@ try {
   assert.deepEqual(rows(transcript), [" codemode ×2 · No tool calls"]);
   const reads = Array.from({ length: 9 }, (_, i) => ({ id: "first/" + (i + 1), name: "read", status: "ok", args: JSON.stringify({ path: "item-" + i }) }));
   finish(scripts[0], "result", false, { calls: reads });
-  finish(scripts[1], "result", false, { calls: [{ ...reads[0], id: "second/1" }, { id: "second/2", name: "bash", status: "ok", args: '{"command":"pwd"}' }] });
+  finish(scripts[1], "result", false, { calls: [{ id: "second/2", name: "bash", status: "ok", args: '{"command":"pwd"}' }] });
+  assert.deepEqual(rows(transcript), [" codemode · 9 read", " codemode · pwd"]);
+  finish(scripts[1], "result", false, { calls: [{ ...reads[0], id: "second/1" }, { id: "second/2", name: "bash", status: "ok", args: '{"command":"fixture"}' }] });
   const groupHeader = " codemode ×2 · 10 read, 1 shell";
   assert.deepEqual(rows(transcript), [groupHeader]);
   const groupLine = transcript.render(100).find(line => plain(line));
   assert.equal(boldText(groupLine), "codemode");
   assert.ok(groupLine.includes(themes.theme.style(" ×2 · ", darkMetadata)));
   assert.equal(clickGroup().handled, true);
-  assert.match(body(transcript), /item-0.*item-8.*item-0.*shell · pwd/s);
+  assert.match(body(transcript), /item-0.*item-8.*item-0.*shell · fixture/s);
   assert.equal(rows(transcript).filter(line => line.includes("✓ read")).length, 10);
   assert.ok(rows(transcript, 22).every(line => visibleWidth(line) <= 22));
   rows(transcript);
@@ -188,7 +190,7 @@ try {
   assert.equal(liveAgentRows[0], " subagents · scout, reviewer");
   assert.match(liveAgentRows[1], /^ {5}scout {4}· Sol medium · fresh · 6\.2k tok$/);
   assert.match(liveAgentRows[2], /^ {3}● reviewer · Astra xhigh · fork · 8\.4k tok$/);
-  assert.match(liveAgentRows[3], /^ {5}└ shell · rg -n needle tools\/pi/);
+  assert.match(liveAgentRows[3], /^ {5}└ rg -n needle tools\/pi/);
   assert.doesNotMatch(body(agents), /RAW STDOUT|✓|✗|to expand/);
   const livePainted = agents.render(100).filter(line => plain(line));
   const success = themes.theme.style("scout", successStyle(themes.theme));
@@ -211,8 +213,8 @@ try {
     agents.invalidate();
     const [, scout, reviewer, command] = agents.render(100).filter(line => plain(line));
     const metadata = metadataStyle(theme);
-    assert.ok(command.includes(theme.fg("toolTitle", theme.bold("shell"))
-      + theme.style(" · rg -n needle tools/pi ; pwd", argumentStyle(theme))), `${appearance}: command preview uses the full Bash chain`);
+    assert.ok(command.includes(theme.fg("toolTitle", theme.bold("rg"))
+      + theme.style(" -n needle tools/pi ; pwd", argumentStyle(theme))), `${appearance}: command preview uses the full Bash chain`);
     assert.ok(command.endsWith(theme.style(" · +1 step", metadata)), `${appearance}: the hidden step count stays subdued and last`);
     assert.doesNotMatch(plain(reviewer), /\d+ s$/);
     const dot = theme.style(" · ", metadata);
@@ -352,8 +354,8 @@ try {
   events.emit("dotfiles:animation-tick", undefined);
   assert.ok(redraws > beforeHidden);
   events.emit("dotfiles:pane-hidden", false);
-  const shortPulse = tool("bash", { command: "sleep 1" }, "pulse-short");
-  const longPulse = tool("bash", { command: "printf 'a much longer command header for comparison'" }, "pulse-long");
+  const shortPulse = tool("bash", { command: "pause 1" }, "pulse-short");
+  const longPulse = tool("bash", { command: "printx 'a much longer command header for comparison'" }, "pulse-long");
   shortPulse.markExecutionStarted();
   longPulse.markExecutionStarted();
   const pulseFrame = component => component.render(100).join("\n").split(/ {2,}/)[0];
@@ -388,14 +390,14 @@ try {
   };
   for (const appearance of ["dark", "light"]) {
     themes.initTheme(appearance, false);
-    const command = "cd tools/pi; sleep 30";
+    const command = "cd tools/pi; pause 30";
     const direct = tool("bash", { command }, `separator-bash-${appearance}`);
     direct.setArgsComplete();
     direct.markExecutionStarted();
     const id = `separator-codemode-${appearance}`;
     const codemode = tool("codemode", { code: "text(1);" }, id);
     codemode.markExecutionStarted();
-    const calls = [command, "sleep 40"].map((command, index) => ({
+    const calls = [command, "pause 40"].map((command, index) => ({
       name: "bash", id: `${id}/${index}`, args: JSON.stringify({ command }), status: "running",
     }));
     codemode.updateResult({ content: [], details: { calls } }, true);
@@ -428,7 +430,7 @@ try {
   bash.setArgsComplete();
   bash.markExecutionStarted();
   assert.equal(rows(bash).length, 1, "a running command has a collapsed header");
-  assert.match(body(bash), /^ *shell · npm test ; echo done/);
+  assert.match(body(bash), /^ *npm test ; echo done/);
   assert.doesNotMatch(body(bash), /bash/);
   bash.setExpanded(true);
   assert.equal(timers.size, 1, "parallel visible tools share one timer");
@@ -440,25 +442,30 @@ try {
   assert.doesNotMatch(read.render(100).join(""), /[✓✕○]|\x1b\[48;/);
   assert.equal(timers.size, 1, "the other tool is still running");
   bash.updateResult({ content: [{ type: "text", text: "still running" }], details: undefined }, true);
-  assert.match(body(bash), /^ *shell · npm test/);
+  assert.match(body(bash), /^ *npm test/);
   assert.match(body(bash), /still running/);
   bash.setExpanded(false);
   assert.doesNotMatch(body(bash), /still running/, "manual expansion bypasses the live preview delay");
   finish(bash, "log line 1\nFAIL: expected 200, received 500", true);
   assert.equal(timers.size, 0);
-  assert.match(body(bash), /^ *shell · npm test ; echo done/);
+  assert.match(body(bash), /^ *npm test ; echo done/);
   const failedPreview = bash.render(100).join("");
   const failedStyle = failureStyle(themes.theme);
   assert.doesNotMatch(failedPreview, /\x1b\[48;/);
   assert.ok(failedPreview.includes(themes.theme.style("Failed", failedStyle)));
-  assert.ok(failedPreview.includes(prompt));
-  assert.ok(failedPreview.includes(themes.theme.style("npm test ; echo done", argumentStyle(themes.theme))));
+  assert.ok(failedPreview.includes(themes.theme.fg("toolTitle", themes.theme.bold("npm"))));
+  assert.ok(failedPreview.includes(themes.theme.style(" test ; echo done", argumentStyle(themes.theme))));
   assert.doesNotMatch(body(bash), /FAIL:|log line|bash/);
   assert.match(body(bash), /Failed/);
   const bashClick = bash.handleMouse({ type: "click", button: "left", x: 5, y: 1, width: 100, height: 3 });
   assert.equal(bashClick?.handled, true);
-  assert.match(body(bash), /^ *shell · npm test/);
+  assert.match(body(bash), /^ *npm test/);
   assert.match(body(bash), /^ {2}echo done/m);
+  assert.ok(bash.render(100).join("").includes(themes.highlightCode("npm test", "bash")[0]));
+  assert.doesNotMatch(body(bash), /log line 1|FAIL:/);
+  assert.equal(bash.commandOnly, true);
+  bash.handleMouse({ type: "click", button: "left", x: 5, y: 1, width: 100, height: 3 });
+  assert.equal(bash.commandOnly, false);
   for (const commandLine of ["npm test", "echo done"]) {
     assert.ok(bash.render(100).join("").includes(themes.theme.style(commandLine, failedStyle)));
   }
@@ -908,7 +915,7 @@ try {
   assert.match(body(trace), /1 read, 1 shell, 1 search · knowledge, 1 edit/);
   assert.doesNotMatch(body(trace), /const calls|src\/app/);
   trace.setExpanded(true);
-  assert.match(body(trace), /✓ read src\/app\.ts:2-31[\s\S]*… shell · printf "hello"[\s\S]*sleep 2[\s\S]*… search · knowledge Find deployment docs[\s\S]*✓ edit src\/settings\.ts[\s\S]*const calls/);
+  assert.match(body(trace), /✓ read src\/app\.ts:2-31[\s\S]*… printf "hello"[\s\S]*sleep 2[\s\S]*… search · knowledge Find deployment docs[\s\S]*✓ edit src\/settings\.ts[\s\S]*const calls/);
   assert.doesNotMatch(body(trace), /SECRET_OLD_TEXT|\x1b\[2J/);
   trace.setExpanded(false);
   now += 599;
@@ -917,19 +924,19 @@ try {
   now++;
   for (const tick of timers.values()) tick();
   const childFrame = prefix => trace.render(100).find(line => plain(line).includes(prefix));
-  const runningChild = childFrame('… shell · printf');
+  const runningChild = childFrame('… printf');
   assert.ok(runningChild && !childFrame('✓ read src/app.ts'), "only running children appear after the delay");
-  assert.equal(boldText(runningChild), "shell");
+  assert.equal(boldText(runningChild), "printf");
   assert.equal(boldText(childFrame('… search · knowledge')), "search · knowledge");
   now += 240;
   for (const tick of timers.values()) tick();
-  assert.notEqual(childFrame('… shell · printf'), runningChild);
-  assert.equal(plain(childFrame('… shell · printf')), plain(runningChild));
+  assert.notEqual(childFrame('… printf'), runningChild);
+  assert.equal(plain(childFrame('… printf')), plain(runningChild));
   assert.ok(!childFrame('✓ read src/app.ts'));
   const shortShell = { ...nestedBash, status: "ok", durationMs: 900 };
   trace.updateResult({ content: [], details: { calls: [nestedRead, shortShell, nestedSearch, nestedEdit] } }, true);
   assert.match(body(trace), /… search · knowledge/);
-  assert.doesNotMatch(body(trace), /shell · printf/, "a short successful shell disappears while the script is still running");
+  assert.doesNotMatch(body(trace), /printf/, "a short successful shell disappears while the script is still running");
   trace.updateResult({
     content: [{ type: "text", text: "Script completed\nWall time 10.5 seconds\nOutput:\n" }, { type: "text", text: "script answer" }],
     details: { calls: [nestedRead, shortShell, nestedEdit, nestedFailure, cancelled] }, durationMs: 10_500,
@@ -942,10 +949,10 @@ try {
   trace.setExpanded(true);
   assert.ok(childFrame('✗ search · codex').includes(themes.theme.style("✗", failedStyle)));
   assert.ok(childFrame('✗ search · codex').includes(themes.theme.style("search · codex", { ...failedStyle, bold: true })));
-  assert.ok(childFrame('⊘ shell').includes(themes.theme.fg("muted", "⊘")));
+  assert.ok(childFrame('⊘ sleep').includes(themes.theme.fg("muted", "⊘")));
   assert.ok(childFrame('✓ read').includes(themes.theme.style("✓", successStyle(themes.theme))));
   assert.match(rows(trace)[0], /1 search · codex · 1 failed · 1 cancelled +10\.5 s {3}$/);
-  assert.match(body(trace), /✓ read[\s\S]*✓ shell ·[\s\S]*✓ edit[\s\S]*Search failed[\s\S]*const calls[\s\S]*script answer/);
+  assert.match(body(trace), /✓ read[\s\S]*✓ printf[\s\S]*✓ edit[\s\S]*Search failed[\s\S]*const calls[\s\S]*script answer/);
   assert.doesNotMatch(body(trace), /Wall time|Output:/);
 
   const lateTrace = tool("codemode", { code: "text('late');" }, "late-trace");
@@ -955,7 +962,7 @@ try {
   for (const tick of timers.values()) tick();
   assert.equal(rows(lateTrace).length, 1);
   lateTrace.updateResult({ content: [], details: { calls: [nestedBash] } }, true);
-  assert.match(body(lateTrace), /… shell · printf/, "late children appear on their first update");
+  assert.match(body(lateTrace), /… printf/, "late children appear on their first update");
   finish(lateTrace, "");
 
   const crowded = tool("codemode", { code: "text('crowded');" }, "crowded-trace");
@@ -978,23 +985,26 @@ try {
   finish(crowded, "done", false, { calls: [missing, ...Array.from({ length: 9 }, (_, i) => ({
     ...nestedBash, args: JSON.stringify({ command: `printf shell-${i}` }), status: "ok", durationMs: 10_000,
   }))] });
-  assert.deepEqual(rows(crowded), [" codemode · 1 read, 9 shell · 1 failed"]);
+  assert.deepEqual(rows(crowded), [" codemode · printf shell-0 · printf shell-1 · +8 calls · 1 failed"]);
 
   const fast = tool("codemode", { code: "const value = 1;" }, "codemode-fast");
   fast.markExecutionStarted();
   finish(fast, "hidden output", false, { calls: [shortShell, { ...nestedBash, status: "ok" }, nestedRead] }, 950);
-  assert.deepEqual(rows(fast), [" codemode · 2 shell, 1 read"]);
+  assert.deepEqual(rows(fast), [" codemode · printf \"hello\" ; sleep 2 · +2 calls"]);
   assert.equal(fast.handleMouse({ type: "click", button: "left", x: 5, y: 1, width: 100, height: 2 })?.handled, true);
-  assert.match(body(fast), /✓ shell ·[\s\S]*sleep 2[\s\S]*✓ read src\/app\.ts[\s\S]*const value[\s\S]*hidden output/);
+  assert.match(body(fast), /✓ printf[\s\S]*sleep 2/);
+  assert.doesNotMatch(body(fast), /src\/app|const value|hidden output/);
+  assert.equal(fast.handleMouse({ type: "click", button: "left", x: 5, y: 1, width: 100, height: 2 })?.handled, true);
+  assert.match(body(fast), /✓ printf[\s\S]*sleep 2[\s\S]*✓ read src\/app\.ts[\s\S]*const value[\s\S]*hidden output/);
   fast.setExpanded(false);
-  assert.deepEqual(rows(fast), [" codemode · 2 shell, 1 read"]);
+  assert.deepEqual(rows(fast), [" codemode · printf \"hello\" ; sleep 2 · +2 calls"]);
 
   const slow = tool("codemode", { code: "await task();" }, "codemode-slow");
   const nestedChain = child("bash", JSON.stringify({ command: "set -e; printf alpha; printf beta; printf gamma" }),
     "ok", { durationMs: 10_000 });
   finish(slow, "done", false, { calls: [{ ...shortShell, durationMs: 9999 }, nestedChain] }, 10_100);
   assert.equal(rows(slow).length, 1);
-  assert.match(body(slow), /^ codemode · 2 shell +10\.1 s {3}$/);
+  assert.match(body(slow), /^ codemode · printf "hello" ; sleep 2 · \+1 call +10\.1 s {3}$/);
   slow.setExpanded(true);
   assert.match(body(slow), /sleep 2[\s\S]*printf gamma/);
 
@@ -1029,21 +1039,19 @@ try {
   const devops = tool("bash", {
     command: "kubectl --context homelab --namespace monitoring get pods --selector 'app in (grafana, prometheus)' -o wide",
   }, "devops-kube");
-  assert.doesNotMatch(body(devops), /DEVOPS/, "wait for complete shell arguments");
+  assert.doesNotMatch(body(devops), /^ *kubectl get/, "wait for complete shell arguments");
   devops.setArgsComplete();
   devops.markExecutionStarted();
-  assert.match(body(devops), /^ *DEVOPS$/m);
+  assert.match(body(devops), /^ *kubectl get pods -l /);
   devops.updateResult({ content: [{ type: "text", text: "partial pod list" }] }, true);
   assert.doesNotMatch(body(devops), /partial pod list/);
   finish(devops, "pod result", false, undefined, 520);
-  assert.match(body(devops), /^ *DEVOPS$/m);
-  assert.match(body(devops), /^ {2}shell · kubectl/m);
+  assert.deepEqual(rows(devops), [" kubectl get pods -l 'app in (grafana, prometheus)' · homelab/monitoring"]);
+  assert.match(rows(devops, 45)[0], /^ kubectl get pods/);
+  assert.ok(rows(devops, 45).every(row => visibleWidth(row) <= 45));
+  devops.setExpanded(true, true);
   assert.match(body(devops), /--context homelab --namespace monitoring/);
-  assert.match(body(devops), /\x27app in \(grafana, prometheus\)\x27 -o wide/);
-  assert.doesNotMatch(body(devops), /pod result/);
-  const narrowDevops = rows(devops, 45);
-  assert.ok(narrowDevops.some(row => row.includes("--namespace monitoring")));
-  assert.ok(narrowDevops.every(row => visibleWidth(row) <= 45));
+  assert.doesNotMatch(body(devops), /pod result|shell ·/);
   devops.setExpanded(true);
   assert.match(body(devops), /pod result/);
   for (const [index, command] of [
@@ -1054,7 +1062,7 @@ try {
   ].entries()) {
     const call = tool("bash", { command }, `devops-${index}`);
     finish(call, "output");
-    assert.match(body(call), /^ *DEVOPS\b/m);
+    assert.match(body(call), /^ (?:docker|ansible-playbook|terraform|talosctl|sudo|df|kubectl) /);
     assert.doesNotMatch(body(call), /output/);
   }
   for (const [index, command] of [
@@ -1062,7 +1070,8 @@ try {
   ].entries()) {
     const call = tool("bash", { command }, `ordinary-shell-${index}`);
     finish(call, "output");
-    assert.doesNotMatch(body(call), /DEVOPS/, "compound shell should keep its normal preview");
+    assert.doesNotMatch(body(call), /DEVOPS/);
+    if (command.includes("$(")) assert.match(body(call), /^ shell · df/);
   }
 
   function shellCase(command, id) {
@@ -1070,41 +1079,117 @@ try {
     finish(call, "done", false, undefined, 42);
     return call;
   }
+  for (const [command, expected] of [
+    ["docker compose --project-name demo -f /srv/demo/compose.prod.yaml up -d --wait --wait-timeout 60 api", "docker compose -f …/compose.prod.yaml up -d --wait api · demo"],
+    ["docker compose -f a.yml logs -f --tail 8 api", "docker compose -f a.yml logs -f --tail 8 api"],
+    ["docker run --rm -e API_TOKEN=secret app", "docker run --rm -e … app"],
+    ["docker --context lab system prune --force", "docker system prune --force · lab"],
+    ["ssh -o BatchMode=yes -T web 'journalctl -u nginx --since today --no-pager'", "ssh web › journalctl -u nginx --since today"],
+    ["ssh -i key host 'cd /srv && docker compose ps'", "ssh host › docker compose ps · guarded · cwd /srv"],
+    ["ssh host bash -s <<'SH'\nrm files\nSH", "ssh host › bash -s · heredoc"],
+    ["ssh -p 2222 user@web sudo ss -lntp", "ssh -p 2222 user@web › sudo ss -lntp"],
+    ["kubectl --token secret --context staging -n pay get pods --selector app=api -o wide", "kubectl get pods -l app=api -o wide · staging/pay"],
+    ["kubectl -n app logs -f nginx --tail=80", "kubectl logs -f nginx --tail=80 · app"],
+    ["kubectl -n app exec pod -- git -C /srv status", "kubectl exec pod -- git -C /srv status · app"],
+    ["kubectl apply -f /srv/payment/app.yaml --dry-run=server -n prod", "kubectl apply -f …/app.yaml --dry-run=server · prod"],
+    ["helm upgrade --install api ./chart -n dev --dry-run", "helm upgrade --install api ./chart --dry-run · dev"],
+    ["git -C repo --no-pager diff --stat -- path", "git diff --stat -- path · repo"],
+    ["git diff -- --no-pager -C", "git diff -- --no-pager -C"],
+    ["ansible-playbook -vv -i prod site.yml --check --diff", "ansible-playbook -i prod site.yml --check --diff"],
+    ["terraform -chdir=infra plan -var-file=vars -out=tfplan -input=false", "terraform plan -var-file=vars -out=tfplan · infra"],
+    ["curl -sS -m 5 -H 'Authorization: secret' https://example.com", "curl https://example.com"],
+    ["nix build ./nix#pi", "shell · nix build ./nix#pi"],
+  ]) {
+    const direct = shellCase(command, command);
+    assert.deepEqual(rows(direct), [" " + expected], command);
+    const nested = tool("codemode", { code: "await run();" }, command);
+    finish(nested, "hidden", false, { calls: [child("bash", JSON.stringify({ command }), "ok")] });
+    if (!expected.startsWith("shell ·")) assert.deepEqual(rows(nested, 140), [" codemode · " + expected], command);
+    for (const width of [1, 8, 24, 40, 80]) for (const item of [direct, nested]) {
+      assert.ok(rows(item, width).every(row => visibleWidth(row) <= width), command);
+      assert.doesNotMatch(rows(item, width).join(""), /secret|hidden/);
+    }
+  }
+  for (const command of ["vmstat 1 5", "iostat -xz 1", "pidstat -dur 1", "free -h", "sudo ss -lntp", "ip -br addr", "ip route get 192.0.2.1",
+    "dig +short example.org", "sudo tcpdump -ni eth0 port 53", "lsblk -f", "df -hi", "dmesg -T", "systemctl status nginx", "lsof -i :443",
+    "ps aux | head", "find . -type f", "rsync -a --delete --dry-run src/ dst/", "git status --short && ssh host uptime"]) {
+    const line = body(shellCase(command, command));
+    assert.equal(line.trim(), command.replace("ssh host uptime", "ssh host › uptime"));
+  }
+  for (const [command, expected] of [
+    ["docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' demo", "docker inspect demo"],
+    ["docker ps -a --format '{{.Names}}'", "docker ps -a"],
+    ["ssh -o BatchMode=yes web 'if true; then echo a; fi'", "ssh web › …"],
+    ["docker run -p 80:80 --name web -e KEY=secret nginx", "docker run -p 80:80 --name web -e … nginx"],
+    ["docker exec -u root -e KEY=secret web echo -e hello", "docker exec -u root -e … web echo -e hello"],
+    ["git -C repo status && git -C repo diff", "git status && git diff · repo"],
+    ["git status && kubectl -n prod delete pod api", "git status && kubectl delete pod api · prod"],
+    ["git --no-pager log --color=never --oneline -10", "git log --oneline -10"],
+    ["ansible-playbook deploy.yml --check --limit web", "ansible-playbook deploy.yml --check · web"],
+  ]) assert.equal(body(shellCase(command, command)).trim(), expected);
+  for (const flags of ["--dry-run --delete", "--delete --dry-run"]) {
+    const command = "rsync -a /path/to/important/files/ prod:/data/ " + flags;
+    const nested = tool("codemode", { code: "await run();" }, flags);
+    finish(nested, "hidden", false, { calls: [child("bash", JSON.stringify({ command }), "ok")] });
+    for (const item of [shellCase(command, command), nested]) {
+      assert.ok(rows(item, 80)[0].endsWith(flags));
+      assert.match(rows(item, 48)[0], /--dry-run/);
+    }
+  }
+  const mixed = tool("codemode", { code: "await run();" }, "mixed");
+  finish(mixed, "hidden", false, { calls: [child("bash", '{"command":"pwd"}', "ok"), child("bash", '{"command":"kubectl get pods...', "ok")] });
+  mixed.setExpanded(true, true);
+  assert.match(body(mixed), /pwd[\s\S]*kubectl get pods\.\.\./);
+  assert.doesNotMatch(body(mixed), /await run|hidden/);
+  const deploy = shellCase("cd /srv/demo && docker compose -f compose.yaml config -q && docker compose -f compose.yaml up -d api", "deploy");
+  assert.match(rows(deploy, 80)[0], /&& docker compose .*up -d api/);
+  const last = shellCase("git status && terraform validate && terraform plan && terraform apply tfplan", "last");
+  assert.match(rows(last, 80)[0], /&& terraform apply tfplan/);
+  assert.doesNotMatch(body(last), /git status && terraform apply/);
+  const pair = tool("codemode", { code: "await both()" }, "pair");
+  finish(pair, "result", false, { calls: ["git status", "docker compose ps"].map(command => child("bash", JSON.stringify({ command }), "ok")) });
+  assert.deepEqual(rows(pair, 80), [" codemode · git status · docker compose ps"]);
+  finish(pair, "result", false, { calls: ["git status", "git diff", "kubectl rollout restart deploy/api"].map(command => child("bash", JSON.stringify({ command }), "ok")) });
+  assert.match(rows(pair, 80)[0], /kubectl rollout restart deploy\/api/);
+  const check = tool("codemode", { code: "await check()" }, "dry-run");
+  finish(check, "result", false, { calls: [child("bash", JSON.stringify({ command: "helm upgrade --install api ./chart -f values.yaml --dry-run" }), "ok")] });
+  assert.match(rows(check, 80)[0], /helm upgrade .*--dry-run$/);
+  assert.match(rows(check, 61)[0], /helm upgrade .*--dry-run$/);
   const setupShell = shellCase("set -euo pipefail\ncd tools/pi\ngit status --short", "shell-setup");
-  assert.match(body(setupShell), /^\s*shell · git status --short · cwd tools\/pi$/);
+  assert.match(body(setupShell), /^\s*git status --short · cwd tools\/pi$/);
   assert.doesNotMatch(body(setupShell), /set -|cd tools/);
   setupShell.setExpanded(true);
   assert.match(body(setupShell), /set -euo pipefail[\s\S]*cd tools\/pi[\s\S]*git status --short/);
 
   const longDir = "/var/folders/" + "directory/".repeat(22) + "pi-smoke";
   const envShell = shellCase('PI_TEST_ROOT="' + longDir + '" uv run - < "' + longDir + '/smoke.py"', "shell-env");
-  assert.match(body(envShell), /shell · uv run - < "…\/.*smoke\.py" · env/);
+  assert.match(body(envShell), /uv run - < "…\/.*smoke\.py" · env/);
   assert.doesNotMatch(body(envShell), /PI_TEST_ROOT|directory\/directory\/directory/);
   const guarded = shellCase('dir="' + longDir + '"; test -f "$dir/smoke.py" && rm -r -- "$dir" && test ! -e "$dir"', "shell-guarded");
-  assert.match(body(guarded), /shell · rm -r -- "…\/.*pi-smoke"/);
+  assert.match(body(guarded), /rm -r -- "…\/.*pi-smoke"/);
   assert.match(body(guarded), /· guarded/);
   assert.doesNotMatch(body(guarded), /test -f|dir=/);
   const fallback = shellCase("test -f target && mv target saved || echo missing", "shell-boolean-fallback");
-  assert.match(body(fallback), /shell · test -f target && mv target saved · \+1 step$/);
+  assert.match(body(fallback), /test -f target && mv target saved · \+1 step$/);
   assert.doesNotMatch(body(fallback), /guarded/);
   const conditionalCwd = shellCase("test -d subdir && cd subdir; pwd", "shell-conditional-cwd");
-  assert.match(body(conditionalCwd), /shell · test -d subdir && cd subdir · \+1/);
+  assert.match(body(conditionalCwd), /test -d subdir && cd subdir · \+1/);
   assert.doesNotMatch(body(conditionalCwd), /guarded|cwd subdir/);
   assert.match(body(shellCase("set -- arg; printf '%s' \"$1\"", "shell-set-args")), /shell · set -- arg ; printf/);
 
   const badgeChain = shellCase("cd src; git status --short && git diff --stat", "badge-chain");
-  assert.deepEqual(rows(badgeChain, 60), [" shell · git status --short · +1 step"]);
+  assert.deepEqual(rows(badgeChain, 60), [" git status --short && git diff --stat"]);
   const longChain = shellCase("git status --short && git worktree list && git branch && git tag && git diff && git log && git show", "long-chain");
-  assert.deepEqual(rows(longChain, 72), [" shell · git status --short · +6 steps"]);
+  assert.deepEqual(rows(longChain, 72), [" git status --short · +6 steps"]);
   longChain.setExpanded(true);
-  assert.match(body(longChain), /git show/);
+  assert.match(body(longChain), /git\s+show/);
   const chain = shellCase("git status; git diff; git log; git branch", "shell-chain");
-  assert.match(body(chain), /shell · git status ; git diff · \+2 steps$/);
+  assert.match(body(chain), /git status ; git diff · \+2 steps$/);
   assert.doesNotMatch(body(chain), /git log|git branch|[✓✗]/);
   finish(chain, "done", false, undefined, 10_000);
   assert.match(body(chain), /git diff +10\.0 s · \+2 steps {3}$/);
   const pipeline = shellCase("rg -n needle src |\n head -n 5", "shell-pipe");
-  assert.match(body(pipeline), /shell · rg -n needle src \| head -n 5/);
+  assert.match(body(pipeline), /rg -n needle src \| head -n 5/);
   assert.doesNotMatch(body(pipeline), /match lines/);
   assert.match(body(shellCase("first |& second; third", "shell-stderr-pipe")), /first \|& second · \+1/);
   assert.match(body(shellCase("first || second", "shell-or")), /first \|\| second/);
@@ -1112,7 +1197,7 @@ try {
   assert.match(body(shellCase("show \\#not-comment | head # comment", "shell-comment")), /show \\#not-comment \| head/);
 
   const hdoc = shellCase("uv run - <<'PY' | head\nprint('do not render fake | head')\nPY\nprintf 'after'\n", "shell-heredoc");
-  assert.match(body(hdoc), /shell · uv run - \| head · heredoc · \+1 step$/);
+  assert.match(body(hdoc), /uv run - \| head · heredoc · \+1 step$/);
   assert.ok(hdoc.render(100).join("\n").includes(themes.theme.style(" · +1 step", darkMetadata)));
   assert.doesNotMatch(body(hdoc), /do not render|<<|after/);
   hdoc.setExpanded(true);
@@ -1133,7 +1218,7 @@ try {
   assert.match(body(nix), /shell · …\/.*bin\/pi --version/);
   assert.doesNotMatch(body(nix), /nix\/store|hash-package\/hash-package/);
   const relative = shellCase("cat ./" + "directory/".repeat(20) + "out.txt", "shell-relative-path");
-  assert.match(body(relative), /shell · cat …\/.*out\.txt/);
+  assert.match(body(relative), /cat …\/.*out\.txt/);
   for (const component of [envShell, guarded, chain, pipeline, hdoc, nix]) {
     for (const width of [1, 2, 8, 19, 32, 50, 70, 100]) {
       assert.ok(component.render(width).every(row => visibleWidth(row) <= width));
@@ -1156,7 +1241,7 @@ try {
   }
   now += 720;
   for (const tick of timers.values()) tick();
-  assert.match(body(fullTrace), /… shell · printf alpha \| head · env[\s\S]*… shell · printf beta && wc · env/);
+  assert.match(body(fullTrace), /… printf alpha \| head · env[\s\S]*… printf beta && wc · env/);
   assert.doesNotMatch(body(fullTrace), /TOKEN|xxxxx/);
   for (const width of [1, 2, 8, 55, 100]) {
     assert.ok(fullTrace.render(width).every(row => visibleWidth(row) <= Math.max(1, Math.floor(width * 0.7))),
@@ -1175,7 +1260,7 @@ try {
   await emit("agent_start");
   const restored = tool("codemode", { code: "await launch();" }, "restored");
   finish(restored, "done", false, { calls: [childResult("restored/?", "cancelled")] }, 36);
-  assert.deepEqual(rows(restored), [" codemode · 1 shell · 1 cancelled"]);
+  assert.deepEqual(rows(restored), [" codemode · printf beta && wc · env · 1 cancelled"]);
   restored.setExpanded(true);
   assert.match(body(restored), /TOKEN="x{18,}[\s\S]*printf beta && wc/);
   sessionEntries = [];
@@ -1204,9 +1289,13 @@ try {
   await emit("agent_start");
   const patchTrace = tool("codemode", { code: "await compare();" }, "patch");
   finish(patchTrace, "done", false, { calls: [patchCall] });
-  assert.deepEqual(rows(patchTrace), [" codemode · 1 shell"]);
+  assert.match(body(patchTrace), /^ codemode · git diff --no-index/);
+  assert.doesNotMatch(body(patchTrace), /failed/);
+  patchTrace.setExpanded(true, true);
+  assert.match(body(patchTrace), /cd \/tmp\/project && git diff/);
+  assert.doesNotMatch(body(patchTrace), /diff --git|exited with code|await compare/);
   patchTrace.setExpanded(true);
-  assert.match(body(patchTrace), /≠ shell ·[\s\S]*exit 1[\s\S]*diff --git/);
+  assert.match(body(patchTrace), /≠ cd[\s\S]*exit 1[\s\S]*diff --git/);
   assert.equal(patchCall.status, "error");
   assert.equal(patchCall.shellOutcome.exitCode, 1);
   sessionEntries = [];
@@ -1218,7 +1307,7 @@ try {
   ]) {
     const failed = tool("codemode", { code: "await run();" }, "bad");
     finish(failed, "done", false, { calls: [{ ...patchCall, id: "bad/1", args: JSON.stringify({ command }), error, shellOutcome: outcome }] });
-    assert.deepEqual(rows(failed), [" codemode · 1 shell · 1 failed"]);
+    assert.match(body(failed), /^ codemode · (?:git diff|cd \/tmp\/project|false).* · 1 failed$/);
   }
 
   const fallbackCommand = "set -e\nif true; then printf '%s' x; fi";
@@ -1251,7 +1340,7 @@ try {
   assert.doesNotMatch(body(docker), /Creating container/);
   now += 600;
   for (const tick of timers.values()) tick();
-  assert.match(body(docker), /DEVOPS[\s\S]*Creating container/);
+  assert.match(body(docker), /docker compose up -d[\s\S]*Creating container/);
   docker.updateResult({ content: [{ type: "text", text: "Creating container\nStarting container" }] }, true);
   assert.match(body(docker), /Starting container/);
   finish(docker, "Container started", false, undefined, 850);
@@ -1262,7 +1351,7 @@ try {
   }, "ssh-tail");
   ssh.setArgsComplete();
   ssh.markExecutionStarted();
-  assert.match(body(ssh), /^ *shell · ssh -o BatchMode=yes -o ConnectTimeout=5 -T lab\.example up\.\.\.$/);
+  assert.match(body(ssh), /^ *ssh lab\.example › uptime$/);
   const sshOutput = Array.from({ length: 12 }, (_, i) => `\x1b[32mremote line ${i + 1}\x1b[0m`).join("\n");
   const sshTail = [...Array.from({ length: 9 }, (_, i) => `remote line ${i + 4}`), "… 3 earlier lines"];
   ssh.updateResult({ content: [{ type: "text", text: sshOutput }] }, true);
@@ -1328,7 +1417,7 @@ try {
   ]) {
     const call = tool("bash", { command, timeout: limit });
     finish(call, "done", false, undefined, ms);
-    const title = command === "job" ? "shell · job" : "DEVOPS";
+    const title = command === "job" ? "shell · job" : command;
     assert.equal(rows(call)[0].trim().replace(/ +/g, " "), [title, expected].filter(Boolean).join(" "));
     call.setExpanded(true);
     assert.ok(body(call).includes("(timeout " + limit + " s)"));
@@ -1395,8 +1484,8 @@ try {
   assert.match(rows(timed, 80)[0], /echo \d+ \(timeout 30 s\) +10\.3 s {3}$/);
   const narrowTimed = rows(timed, 45).map(row => row.trim()).filter(Boolean);
   assert.equal(narrowTimed.length, 3);
-  assert.equal(narrowTimed[0], "shell · echo 12345678901234567890");
-  assert.match(narrowTimed[1], /^\(timeout 30 s\) +10\.3 s$/);
+  assert.equal(narrowTimed[0], "echo 12345678901234567890 (timeout 30 s)");
+  assert.equal(narrowTimed[1], "10.3 s");
   assert.equal(narrowTimed[2], "done");
   const unsafe = tool("bash", { command: "echo \x1b[31mred\x1b[0m\x07" });
   finish(unsafe, "output\x1b[2J\x07");
@@ -1445,10 +1534,10 @@ try {
     wide.setExpanded(true);
     const first = at(1600);
     const next = at(1640);
-    const firstCall = first.findIndex(line => plain(line).startsWith("  … shell"));
+    const firstCall = first.findIndex(line => plain(line).startsWith("  … printf"));
     const script = first.findIndex(line => plain(line).trim() === "Script");
     assert.ok(firstCall >= 0 && script - firstCall > 3, "the long child command wraps across several rows");
-    assert.equal(boldText(first[firstCall]), "shell");
+    assert.equal(boldText(first[firstCall]), "printf");
     const crest = line => {
       const separatorColumn = plain(line).indexOf(" · ");
       const colors = redColumns(line).map((value, column) => separatorColumn >= 0 && column === separatorColumn + 1 ? undefined : value).slice(4);
@@ -1488,7 +1577,7 @@ try {
     assert.match(rows(narrowFailure, 18)[0], /Failed/);
     for (const [command, preview] of [
       ["for item in one; do\n  false\ndone", "for item in one; do"],
-      ["kubectl get pods", "shell · kubectl get pods"],
+      ["kubectl get pods", " get pods"],
     ]) {
       const call = tool("bash", { command });
       finish(call, "command failed", true);
@@ -1510,7 +1599,7 @@ try {
       : { fg: rgbColor(89, 102, 106), dim: false };
     slow.setExpanded(false);
     slow.invalidate();
-    assert.ok(slow.render(100).join("\n").includes(themes.theme.style("2 shell", argumentStyle(themes.theme))));
+    assert.ok(slow.render(100).join("\n").includes(themes.theme.style(' "hello" ; sleep 2', argumentStyle(themes.theme))));
     read.setExpanded(false);
     assert.ok(read.render(100).join("\n").includes(themes.theme.style(":2-31", closedStyle)));
     read.setExpanded(true);

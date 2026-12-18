@@ -12,6 +12,7 @@ import { registerSubagentChat } from "../subagents/chat-card.ts";
 import { editScopeLanguage, readEditSnapshot, resolveEditScopes } from "./edit-scopes.ts";
 import type { DiffScopeLabels } from "./edit-scopes.ts";
 import { stripToolControls, toolStatusStyle } from "../tool-status.ts";
+import { commandPreview, type CommandPreview } from "../command-preview.ts";
 
 const pulseInterval = 120;
 const expandedPulseInterval = 40;
@@ -211,43 +212,16 @@ function shellSearch(command: unknown): ShellSearch | undefined {
   return undefined;
 }
 
-const devopsPrograms = new Set([
-  "docker", "docker-compose", "ansible", "ansible-playbook", "ansible-inventory", "terraform", "tofu",
-  "kubectl", "helm", "talosctl", "top", "htop", "free", "df", "ss", "journalctl",
-]);
-const groupedOptions = new Set([
-  "--context", "--namespace", "--kubeconfig", "--nodes", "--endpoints", "--selector", "--output",
-  "--inventory", "--limit", "--project-name", "--file", "--unit", "--since", "--until", "-n", "-o", "-f", "-i", "-u",
-]);
 
 function shellProgram(command: string): string | undefined {
   const word = /^[ \t]*(?:sudo[ \t]+)?([\w./-]+)(?=[ \t]|\\\r?\n|$)/.exec(command.trimEnd())?.[1];
   return word && basename(word);
 }
 
-function simpleShellWords(command: string): string[] | undefined {
-  // Preserve shell spelling without evaluating expansions or interpreting compound commands.
-  const gap = /(?:[ \t]+|\\\r?\n)*/y;
-  const word = /(?:[^\s'"\\|;&<>()`#]+|'[^']*'|"(?:[^"\\`$]|\$(?!\()|\\[^\r\n])*"|\\[^\r\n])+/y;
-  const words: string[] = [];
-  let index = 0;
-  while (index < command.length) {
-    gap.lastIndex = index;
-    gap.exec(command);
-    if (gap.lastIndex === command.length) break;
-    if (words.length && gap.lastIndex === index) return undefined;
-    word.lastIndex = gap.lastIndex;
-    const token = word.exec(command);
-    if (!token) return undefined;
-    words.push(token[0]);
-    index = word.lastIndex;
-  }
-  return words;
-}
 
 type ShellLink = ";" | "&&" | "||" | "|" | "|&";
 type ShellStep = { link: ShellLink; words: string[]; redirected: boolean };
-type BashPreview = { steps: { link: ShellLink; text: string; head: string }[]; badges: string[] };
+type BashPreview = { steps: ({ link: ShellLink; text: string; head: string } & Partial<CommandPreview>)[]; badges: string[] };
 
 const compoundShellWords = /^(?:\{|\}|!|\[\[|\]\]|if|then|elif|else|fi|for|while|until|select|case|esac|do|done|function|coproc|time)$/;
 
@@ -364,7 +338,7 @@ function shellSetup(words: string[]): boolean {
   return true;
 }
 
-function bashPreview(command: string): BashPreview | undefined {
+function bashPreview(command: string, remote = false): BashPreview | undefined {
   const parsed = scanShellSteps(command);
   if (!parsed) return;
   const { steps, heredoc } = parsed;
@@ -408,52 +382,76 @@ function bashPreview(command: string): BashPreview | undefined {
       shortened ||= text !== word;
       return text;
     });
+    const detail = commandPreview(display, remote ? undefined : source => {
+      const nested = bashPreview(source, true);
+      if (!nested) return;
+      const [first, ...rest] = nested.steps;
+      if (rest.some(step => step.scope)) return;
+      const tail = rest.map(step => " " + step.link + " " + step.text).join("");
+      const scope = [first.scope, ...nested.badges].filter(Boolean).join(" · ");
+      return { text: first.text + tail, brief: (first.brief ?? first.text) + tail, scope, priority: first.priority, change: first.change };
+    }, words.slice(start));
     const path = display.findIndex(word => /^['"]?…\//.test(word));
-    return { link, text: display.join(" "), head: display.slice(0, path < 0 ? 1 : path + 1).join(" ") };
+    return { link, text: display.join(" "), head: display.slice(0, path < 0 ? 1 : path + 1).join(" "), ...detail };
   });
   const badges = [guarded && "guarded", cwd && "cwd " + cwd, heredoc && "heredoc", env && "env", setup && !cwd && "setup"].filter((item): item is string => Boolean(item));
-  if (summarized.length === 1 && !badges.length && !shortened && !command.includes("\n")) return;
+  if (!remote && !summarized[0].brief && summarized.length === 1 && !badges.length && !shortened && !command.includes("\n")) return;
   return { steps: summarized, badges };
 }
 
-function bashPreviewLine(preview: BashPreview, width: number): { text: string; more: string } {
-  const [first, second] = preview.steps;
-  const link = second?.link === ";" ? " ; " : " " + second?.link + " ";
-  const guarded = preview.badges.includes("guarded") ? width >= 22 ? " · guarded" : " · ?" : "";
-  const extra = (shown: number) => {
-    const count = preview.steps.length - shown;
-    return count > 0 ? ` · +${count} ${count === 1 ? "step" : "steps"}` : "";
-  };
-  const firstWidth = visibleWidth(first.text);
-  const one = Math.min(firstWidth, Math.max(8, visibleWidth(first.head))) + guarded.length;
-  const pairWidth = second ? firstWidth + link.length + visibleWidth(second.text) : 0;
-  const pair = second && pairWidth + guarded.length + extra(2).length <= width;
-  const more = pair ? extra(2) : one + extra(1).length <= width ? extra(1) : "";
-  let badges = guarded;
-  for (const badge of preview.badges) {
-    if (badge === "guarded") continue;
-    const next = badges + " · " + badge;
-    if (visibleWidth(next) + (pair ? pairWidth : firstWidth) + more.length <= width) badges = next;
-  }
-  const available = Math.max(0, width - visibleWidth(badges) - more.length);
-  if (!pair) return { text: truncateToWidth(truncateToWidth(first.text, available) + badges, width - more.length), more };
-  return { text: first.text + link + second.text + badges, more };
+function fitCommand(text: string, width: number, priority?: string[]) {
+  const clipped = truncateToWidth(text, width);
+  if (!priority?.length || clipped === text || priority.every(flag => clipped.includes(" " + flag))) return clipped;
+  const offset = text.indexOf(" " + priority[0]);
+  if (offset < 0) return clipped;
+  const mode = priority.find(flag => /^(?:--dry-run|--check|-C|-n)/.test(flag));
+  const choices = [text.slice(offset), " " + priority.join(" "), " " + (mode ?? priority[0])];
+  const keep = choices.find(suffix => visibleWidth(suffix) + 6 <= width);
+  return keep ? truncateToWidth(text.slice(0, offset), width - visibleWidth(keep), "…") + keep : clipped;
 }
 
-function devopsCommandLines(words: string[], width: number): string[] {
-  const lines: string[] = [];
-  const prefix = shellLabel + shellSeparator.trimEnd();
-  let line = prefix;
-  for (let i = 0; i < words.length; i++) {
-    const word = words[i];
-    const group = groupedOptions.has(word) && words[i + 1] && !words[i + 1].startsWith("-") ? `${word} ${words[++i]}` : word;
-    if (visibleWidth(line + " " + group) > width && line !== prefix) {
-      lines.push(line);
-      line = " ";
-    }
-    line += " " + group;
+function bashPreviewLine(preview: BashPreview, width: number) {
+  const { steps } = preview;
+  const first = steps[0];
+  const important = steps.findLastIndex(step => step.change);
+  const second = steps[Math.max(1, important)];
+  const link = important > 1 ? " " + steps[1].link + " … " + second.link + " " : " " + second?.link + " ";
+  const guarded = preview.badges.includes("guarded") ? width >= 22 ? " · guarded" : " · ?" : "";
+  const extra = (shown: number) => {
+    const count = steps.length - shown;
+    return count > 0 ? ` · +${count} ${count === 1 ? "step" : "steps"}` : "";
+  };
+  const room = width - guarded.length;
+  const before = first.scope && first.scope !== second?.scope ? " · " + first.scope : "";
+  const after = second?.scope ? " · " + second.scope : "";
+  const joined = second && first.text + before + link + second.text;
+  const brief = second && (first.brief ?? first.text) + before + link + (second.brief ?? second.text);
+  const pair = joined && [joined, brief].find(value => visibleWidth(value + after) + extra(2).length <= room);
+  const focus = !pair && important > 0;
+  const step = focus ? second : first;
+  const prefix = focus ? "… " + step.link + " " : "";
+  const more = pair ? extra(2) : Math.max(8, visibleWidth(step.head)) + extra(1).length + prefix.length <= room ? extra(1) : "";
+  const available = Math.max(0, room - more.length - prefix.length);
+  const scoped = step.scope ? visibleWidth(step.scope) + 3 : 0;
+  const compact = step.brief && (visibleWidth(step.text) > available || scoped && visibleWidth(step.text) + scoped > available
+    && !step.brief.includes("…") && visibleWidth(step.brief) + scoped <= available);
+  const text = pair || prefix + fitCommand(compact && step.brief ? step.brief : step.text, available, step.priority);
+  let badges = guarded;
+  for (const badge of [pair ? second.scope : step.scope, ...preview.badges]) {
+    if (!badge || badge === "guarded") continue;
+    const next = badges + " · " + badge;
+    if (visibleWidth(text) + visibleWidth(next) + more.length <= width) badges = next;
   }
-  return [...lines, line];
+  return { text, badges, more };
+}
+
+function commandLine(preview: BashPreview, width: number, theme: Theme) {
+  const { text, badges, more } = bashPreviewLine(preview, Math.max(0, width));
+  const prefix = /^… (?:&&|\|\||;|\|&?) /.exec(text)?.[0] ?? "";
+  const title = text.slice(prefix.length).split(" ", 1)[0];
+  const line = quietMetadata(theme, prefix) + theme.fg("toolTitle", theme.bold(title))
+    + theme.style(text.slice(prefix.length + title.length), { fg: argumentColor(theme) });
+  return { line: truncateToWidth(line + quietMetadata(theme, badges), Math.max(0, width - more.length)), more, title };
 }
 
 function elapsedLabel(durationMs: number | undefined, limit?: number): string {
@@ -918,8 +916,13 @@ function subagentToolPreview(name: string, args: string | undefined, target: str
       else {
         const command = bashInput(raw).command;
         const summary = bashPreview(command);
-        if (summary) {
-          ({ text: preview, more } = bashPreviewLine(summary, Math.max(0, room)));
+        if (summary?.steps[0].brief) {
+          const { line, more } = commandLine(summary, width, theme);
+          return line + quietMetadata(theme, more);
+        } else if (summary) {
+          const result = bashPreviewLine(summary, Math.max(0, room));
+          preview = result.text + result.badges;
+          more = result.more;
         } else {
           const lines = command.split("\n");
           more = bashExtraLines(lines.length, room);
@@ -946,8 +949,23 @@ function diffFound(command: string | undefined, outcome: CodemodeCall["shellOutc
   return program === "git" && action === "diff" && args.slice(0, end < 0 ? args.length : end).includes("--no-index");
 }
 
+function commandActivity(commands: BashPreview[], total: number, width: number, theme: Theme) {
+  const extra = (shown: number) => total > shown ? " · +" + (total - shown) + (total - shown === 1 ? " call" : " calls") : "";
+  const focus = commands.findLast(command => command.steps.some(step => step.change));
+  if (commands.length > 1) {
+    const pair = [commands[0], focus && focus !== commands[0] ? focus : commands[1]].map(preview => {
+      const { line, more } = commandLine(preview, width, theme);
+      return line + quietMetadata(theme, more);
+    }).join(quietMetadata(theme, " · ")) + quietMetadata(theme, extra(2));
+    if (visibleWidth(pair) <= width) return pair;
+  }
+  const suffix = width >= extra(1).length + 8 ? extra(1) : "";
+  const { line, more } = commandLine(focus ?? commands[0], width - suffix.length, theme);
+  return line + quietMetadata(theme, more + suffix);
+}
+
 function codemodeSummary(calls: readonly CodemodeCall[], partial: boolean, started: boolean, theme: Theme,
-  differences?: Set<CodemodeCall>, failure?: string, width = Infinity) {
+  differences?: Set<CodemodeCall>, failure?: string, width = Infinity, commands?: BashPreview[]) {
   const counts = new Map<string, number>();
   let errors = 0, cancelled = 0;
   for (const call of calls) {
@@ -964,16 +982,19 @@ function codemodeSummary(calls: readonly CodemodeCall[], partial: boolean, start
     showCancelled ? quietMetadata(theme, `${cancelled} cancelled`) : ""].filter(Boolean).join(quietMetadata(theme, " · "));
   const detail = failure ?? activity;
   const room = width - (status ? visibleWidth(status) + 3 : 0);
-  const summary = room > 3 && detail ? theme.style(room < Infinity ? truncateToWidth(detail, room, "…") : detail, { fg: argumentColor(theme) }) : "";
+  const summary = commands?.length && failure === undefined && room > 3 ? commandActivity(commands, calls.length, room, theme)
+    : room > 3 && detail ? theme.style(room < Infinity ? truncateToWidth(detail, room, "…") : detail, { fg: argumentColor(theme) }) : "";
   const parts = failure !== undefined ? [status, summary] : [summary, status];
   return { text: parts.filter(Boolean).join(quietMetadata(theme, " · ")), status };
 }
 
-function codemodeCallLines(call: CodemodeCall, theme: Theme, padding: string, width: number, expanded: boolean, elapsed: number | undefined, bash?: BashInput, difference = false): string[] {
-  const title = clean(codemodeLabel(call.name));
-  const summary = bash && !expanded && storedBashPreview(bash);
+function codemodeCallLines(call: CodemodeCall, theme: Theme, padding: string, width: number, expanded: boolean, elapsed: number | undefined, bash?: BashInput, difference = false, commandOnly = false): string[] {
+  const parsed = bash && storedBashPreview(bash);
+  const semantic = parsed?.steps[0].brief;
+  const summary = !expanded && parsed;
   const bashLines = bash && !expanded && !summary ? bash.command.split("\n") : undefined;
   const target = summary ? "" : bash ? bashLines?.[0] ?? bash.command : codemodeTarget(call, expanded);
+  const title = semantic ? (expanded ? target : semantic).split(/\s/, 1)[0] : clean(codemodeLabel(call.name));
   const failed = call.status === "error" && !difference;
   const status = difference ? theme.fg("muted", "≠") : call.status === "ok" ? theme.style("✓", toolStatusStyle(theme, "success"))
     : failed ? theme.style("✗", toolStatusStyle(theme, "error"))
@@ -986,14 +1007,16 @@ function codemodeCallLines(call: CodemodeCall, theme: Theme, padding: string, wi
   const room = Math.max(1, width - prefixWidth);
   const suffix = meta && room > visibleWidth(title) + meta.length ? quietMetadata(theme, " " + meta, expanded) : "";
   const limit = Math.max(1, room - visibleWidth(suffix));
-  const separator = call.name === "bash" ? shellSeparator : " ";
+  const separator = semantic ? "" : call.name === "bash" ? shellSeparator : " ";
   const targetRoom = limit - visibleWidth(title) - separator.length;
-  const preview = summary && bashPreviewLine(summary, Math.max(0, targetRoom));
-  const more = preview ? preview.more : bashLines ? bashExtraLines(bashLines.length, targetRoom) : "";
-  const display = preview ? preview.text : !expanded && targetRoom > 0 && (call.name === "read" || call.name === "edit" || call.name === "write")
+  const compact = summary && semantic && commandLine(summary, limit, theme);
+  const preview = summary && !compact && bashPreviewLine(summary, Math.max(0, targetRoom));
+  const more = compact ? compact.more : preview ? preview.more : bashLines ? bashExtraLines(bashLines.length, targetRoom) : "";
+  const display = semantic ? target.slice(title.length) : preview ? preview.text + preview.badges : !expanded && targetRoom > 0 && (call.name === "read" || call.name === "edit" || call.name === "write")
     ? shortenPath(target, "", 0, targetRoom) : target;
   const label = failed ? theme.style(title, toolStatusStyle(theme, "error", true)) : theme.style(title, { fg: "toolTitle", bold: true });
-  const heading = label + (display ? failed ? theme.style(separator + display, toolStatusStyle(theme, "error"))
+  const heading = commandOnly && bash ? highlighted(bash.command, "bash", text => theme.fg("toolOutput", text))
+    : compact ? compact.line : label + (display ? failed ? theme.style(separator + display, toolStatusStyle(theme, "error"))
     : theme.style(separator + display, { fg: expanded ? theme.colors.toolOutput : argumentColor(theme) }) : "");
   const short = expanded ? heading : truncateToWidth(heading, limit - more.length);
   const rows = expanded ? wrapTextWithAnsi(short, limit) : [short];
@@ -1010,7 +1033,7 @@ function codemodeCallLines(call: CodemodeCall, theme: Theme, padding: string, wi
   }
   rows[rows.length - 1] += suffix + (more ? quietMetadata(theme, more) : "");
   const lines = rows.map((row, i) => truncateToWidth((i === 0 ? prefix : " ".repeat(prefixWidth)) + row, width));
-  if (expanded && call.error) {
+  if (expanded && !commandOnly && call.error) {
     const error = clean(call.error);
     const log = difference ? theme.fg("toolOutput", error) : theme.style(error, toolStatusStyle(theme, "error"));
     lines.push(...indentedLines(log, padding + "  ", width));
@@ -1282,6 +1305,7 @@ export default function compactTools(pi: ExtensionAPI) {
       renderShell: "self",
       renderCall(args, theme, context) {
         const expanded = context.expanded;
+        context.state.commandView = bash || codemode;
         if (bash && (!expanded || context.isError)) delete context.state.bashLayout;
         const running = context.isPartial && context.executionStarted && interactive && active;
         const smooth = expanded && codemode;
@@ -1339,9 +1363,8 @@ export default function compactTools(pi: ExtensionAPI) {
         }
         const command = shell?.input.command ?? "";
         const complete = context.argsComplete || context.executionStarted || !context.isPartial;
-        const program = bash ? shellProgram(command) : undefined;
-        const devops = !expanded && complete && program && devopsPrograms.has(program) ? simpleShellWords(command.trimEnd()) : undefined;
-        const shellSummary = !expanded && complete && shell && !devops ? storedBashPreview(shell.input) : undefined;
+        const shellSummary = complete && shell ? storedBashPreview(shell.input) : undefined;
+        const semantic = shellSummary?.steps[0].brief;
         const elapsedMs = context.isPartial ? liveMs : context.durationMs;
         const failed = bash && context.isError && !context.isPartial;
         const previewText = (text: string) => theme.style(text, { fg: argumentColor(theme) });
@@ -1366,7 +1389,9 @@ export default function compactTools(pi: ExtensionAPI) {
           if (!expanded && failed && !difference && !meta && status) {
             return [truncateToWidth(padding + theme.style(status, toolStatusStyle(theme, "error", true)), compactToolWidth(width))];
           }
-          const titleLimit = expanded && codemode ? width : compactToolWidth(width);
+          const previews: BashPreview[] | undefined = codemode ? context.state.commands : shellSummary ? [shellSummary] : undefined;
+          const detail = !expanded && previews?.some(preview => preview.steps.some(step => step.change || step.scope || step.brief && step.brief !== step.text));
+          const titleLimit = expanded && codemode ? width : detail ? Math.max(compactToolWidth(width), Math.min(76, available)) : compactToolWidth(width);
           const titleWidth = meta ? Math.min(titleLimit, available - visibleWidth(meta) - 1) : expanded ? width : titleLimit;
           const animate = (text: string, boldLength = 0) => running
             ? runningPulse(text, theme, pulseStep, codemode && theme.appearance === "light", boldLength, smooth ? visibleWidth(text) : undefined) : text;
@@ -1391,31 +1416,32 @@ export default function compactTools(pi: ExtensionAPI) {
             const room = titleWidth - visibleWidth(title) - 3;
             const reason = expanded ? "" : context.state.scriptFailure ?? "";
             const summary = codemodeSummary(calls ?? [], context.isPartial, context.executionStarted, theme,
-              context.state.differences, context.isError ? reason : undefined, room);
+              context.state.differences, context.isError ? reason : undefined, room,
+              !expanded && !context.isPartial ? previews : undefined);
             if (summary.status && room < 8) return paint([withMeta(truncateToWidth(padding + summary.status, titleWidth))]);
             const text = theme.style("· ", { fg: argumentColor(theme) }) + summary.text;
             const left = truncateToWidth(title + (room > 0 ? " " + (summary.status ? text : animate(text)) : ""), titleWidth);
             return paint([withMeta(left)]);
           }
-          if (devops) {
-            const devopsLabel = "DEVOPS";
-            const title = theme.fg("toolTitle", theme.bold(devopsLabel));
-            const header = truncateToWidth(withMeta(padding + truncateToWidth(animate(title, devopsLabel.length), Math.max(0, titleWidth - padding.length))), width);
-            const lines = devopsCommandLines(devops.map(word => shellDisplayWord(word)), Math.max(1, width - padding.length - 1));
-            const script = lines.map(previewText).join("\n");
-            return [header, ...indentedLines(script, padding, width)];
-          }
           if (bash) {
+            if (!expanded && semantic && shellSummary) {
+              const search = outcome ? " · " + outcome : "";
+              const scope = searchScope ? " · " + searchScope : "";
+              const count = titleWidth - visibleWidth(scope + search) >= 12 ? search : "";
+              const { line, more, title } = commandLine(shellSummary, titleWidth - padding.length - visibleWidth(count && scope + count), theme);
+              const header = padding + animate(line, title.length) + (count ? previewText(scope) : "");
+              return [truncateToWidth(withCount(header, count || more), width)];
+            }
             const lines = command.split("\n");
             const source = expanded ? command : lines[0];
             const shell = !expanded ? previewText(source)
-              : failed && !difference ? source.split("\n").map(line => theme.style(line, toolStatusStyle(theme, "error"))).join("\n")
+              : failed && !difference && !context.state.commandOnly ? source.split("\n").map(line => theme.style(line, toolStatusStyle(theme, "error"))).join("\n")
               : context.isPartial && !context.argsComplete ? source
               : highlighted(source, "bash", text => theme.fg("toolOutput", text));
             const [first, ...rest] = shell.split("\n");
             const title = source ? first : previewText("…");
             const prompt = (room: number) => {
-              if (room <= padding.length + shellLabel.length + shellSeparator.length) return "";
+              if (semantic || room <= padding.length + shellLabel.length + shellSeparator.length) return "";
               if (expanded && failed && !difference) return theme.style(shellLabel, toolStatusStyle(theme, "error", true))
                 + theme.style(shellSeparator, toolStatusStyle(theme, "error"));
               return theme.fg("toolTitle", theme.bold(shellLabel)) + previewText(shellSeparator);
@@ -1444,7 +1470,7 @@ export default function compactTools(pi: ExtensionAPI) {
             const prefix = padding + prompt(room);
             const commandRoom = Math.max(0, room - visibleWidth(prefix));
             const preview = shellSummary && bashPreviewLine(shellSummary, commandRoom);
-            const text = preview ? previewText(preview.text) : truncateToWidth(title, commandRoom);
+            const text = preview ? previewText(preview.text + preview.badges) : truncateToWidth(title, commandRoom);
             const header = prefix + animate(text) + (count ? previewText(scope) : "");
             return paint([truncateToWidth(withCount(header, count || (preview ? preview.more : more)), width)]);
           }
@@ -1482,7 +1508,7 @@ export default function compactTools(pi: ExtensionAPI) {
       renderResult(result, { expanded, isPartial }, theme, context) {
         const startedAt = context.state.pulseStartedAt;
         context.state.foldConsecutive = !isPartial && !context.isError && (context.durationMs ?? 0) < minToolTimingMs &&
-          (bash || list || mcp || service || toolName === "read" || toolName === "write" || toolName === "tool_search" || codemode);
+          (bash && !context.state.bashInput?.input.summary?.steps[0].brief || list || mcp || service || toolName === "read" || toolName === "write" || toolName === "tool_search" || codemode);
         if (context.state.foldConsecutive) context.state.groupStyle = metadataStyle(theme);
         if (progress && !context.isError && !isPartial) {
           const reports = (result.details as { reports?: ProgressReport[] } | undefined)?.reports;
@@ -1494,10 +1520,19 @@ export default function compactTools(pi: ExtensionAPI) {
           context.state.groupSummary = (group: CodemodeCall[]) => codemodeSummary(group, false, true, theme).text;
           if (calls.some(call => call.status !== "ok" || (call.durationMs ?? 0) >= minToolTimingMs)) context.state.foldConsecutive = false;
           const inputs = nestedBashInputs(calls, context.toolCallId, codemodeBash.get(context.toolCallId));
+          const commands: BashPreview[] = [];
+          if (!isPartial) for (const input of inputs.values()) {
+            const summary = storedBashPreview(input);
+            if (summary?.steps[0].brief) commands.push(summary);
+          }
+          context.state.commands = commands;
+          if (commands.length) context.state.foldConsecutive = false;
+          const commandOnly = expanded && context.state.commandOnly;
           const differences = new Set(calls.filter(call => call.status === "error" &&
             diffFound(inputs.get(call)?.command, call.shellOutcome, call.error)));
           context.state.differences = differences;
-          const source = expanded && typeof context.args?.code === "string" ? clean(context.args.code) : "";
+          const shellCalls = commandOnly ? calls.filter(call => call.name === "bash") : undefined;
+          const source = expanded && !shellCalls?.length && typeof context.args?.code === "string" ? clean(context.args.code) : "";
           const padding = " ".repeat(context.outputPad);
           const scriptLines = (width: number) => indentedLines(highlighted(source, "javascript", text => theme.fg("toolOutput", text)), padding + " ", width);
           const liveScript = source && isPartial ? finishedComponent(context.state, "script:open", [theme.colors, padding, source], scriptLines) : undefined;
@@ -1509,16 +1544,16 @@ export default function compactTools(pi: ExtensionAPI) {
             const message = error?.type === "text" ? clean(error.text) : "";
             context.state.scriptFailure = message.split("Script error:\n").at(-1)!.trim().split("\n", 1)[0].replace(/\s+/g, " ");
           }
-          const output = !isPartial && expanded ? content.map(block =>
+          const output = !isPartial && !commandOnly && expanded ? content.map(block =>
             block.type === "text" ? shellLog(block.text)
               : block.type === "image" ? `[image: ${clean(block.mimeType)}]` : `[${clean(block.type)}]`).join("\n") : "";
           const render = (available: number, group = false) => {
             const width = expanded ? available : compactToolWidth(available);
             const elapsed = isPartial && interactive && active && typeof startedAt === "number" ? Math.max(0, Date.now() - startedAt) : undefined;
             const live = elapsed !== undefined && elapsed >= codemodePreviewDelayMs;
-            const eligible = expanded || group ? calls : live ? calls.filter(call => call.status === "running") : [];
+            const eligible = shellCalls ?? (expanded || group ? calls : live ? calls.filter(call => call.status === "running") : []);
             const shown = expanded || group ? eligible : eligible.slice(0, codemodePreviewRows);
-            const lines = shown.flatMap(call => codemodeCallLines(call, theme, padding, width, expanded, elapsed, inputs.get(call), differences.has(call)));
+            const lines = shown.flatMap(call => codemodeCallLines(call, theme, padding, width, expanded, elapsed, inputs.get(call), differences.has(call), commandOnly));
             const section = (label: string, rows: string[]) => {
               if (lines.length) lines.push("");
               lines.push(truncateToWidth(padding + " " + quietMetadata(theme, label, true), width), ...rows);
@@ -1536,7 +1571,7 @@ export default function compactTools(pi: ExtensionAPI) {
             return expandedRows(lines, expanded, width, theme);
           };
           if (isPartial) return cacheLines(render);
-          const normal = finishedComponent(context.state, expanded ? "result:open" : "result:closed",
+          const normal = finishedComponent(context.state, commandOnly ? "result:command" : expanded ? "result:open" : "result:closed",
             [theme.colors, result.content, result.details, padding, context.isError, source], render);
           if (expanded || !context.state.foldConsecutive) return normal;
           const grouped = cacheLines(width => render(width, true));
@@ -1555,6 +1590,7 @@ export default function compactTools(pi: ExtensionAPI) {
           const expected = `Command timed out after ${context.args?.timeout} seconds`;
           context.state.bashTimedOut = tail === expected || tail.startsWith(expected + ". The shell exited with code ");
         }
+        if (bash && context.state.commandOnly) return new Text("", 0, 0);
         const search = bash && !isPartial && !context.isError && context.state.outcome === undefined
           ? shellSearch(context.args?.command) : undefined;
         const command = context.args?.command;

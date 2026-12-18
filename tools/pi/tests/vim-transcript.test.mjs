@@ -791,13 +791,13 @@ test('opening a tool at the end of the fullscreen transcript reveals the start o
   const socket = `pi-tool-open-${process.pid}`;
   const tmux = (...args) => execFileSync('tmux', ['-f', '/dev/null', '-L', socket, ...args], { encoding: 'utf8' });
   const text = text => ({ type: 'text', text });
-  const header = 'printf tool-opening-fixture';
+  const header = 'status --short';
   const session = writeSession(directory, [
     { role: 'user', content: [text(Array.from({ length: 55 }, (_, i) => `Before ${i + 1}`).join('\n\n'))] },
     { role: 'assistant', api: 'openai-responses', provider: 'openai', model: 'gpt-5', stopReason: 'toolUse',
       usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2,
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
-      content: [{ type: 'toolCall', id: 'tool-open', name: 'bash', arguments: { command: header } }] },
+      content: [{ type: 'toolCall', id: 'tool-open', name: 'bash', arguments: { command: "git --no-pager " + header } }] },
     { role: 'toolResult', toolCallId: 'tool-open', toolName: 'bash', isError: false,
       content: [text(Array.from({ length: 80 }, (_, i) => `output-row-${i + 1}`).join('\n'))] },
   ]);
@@ -827,16 +827,28 @@ test('opening a tool at the end of the fullscreen transcript reveals the start o
     pane = tmux('new-session', '-d', '-P', '-F', '#{pane_id}', '-c', directory, '-x', '100', '-y', '36',
       '-e', `PI_CODING_AGENT_DIR=${agent}`, process.env.PI_TEST_BIN,
       '--offline', '--no-extensions', '-e', extension, '--no-skills', '--no-mcp', '--tui-mode', 'fullscreen', '--session', session).trim();
-    const collapsed = frame => frame.includes(header) && frame.includes('↑1 ↓1') && !frame.includes('output-row-');
+    const collapsed = frame => frame.includes('git ' + header) && frame.includes('↑1 ↓1') && !frame.includes('output-row-');
+    const commandOnly = frame => frame.includes('git --no-pager ' + header) && !frame.includes('output-row-');
     await waitFor(collapsed);
     await delay(200); // The startup warnings can change the scroll offset after the first frame.
     clickHeader(await waitFor(collapsed));
+    clickHeader(await waitFor(commandOnly));
     const opened = await waitFor(showsStart);
     assert.doesNotMatch(opened, /output-row-80/);
     clickHeader(opened);
     await waitFor(collapsed);
+    tmux('send-keys', '-t', pane, 'C-o');
+    await waitFor(frame => frame.includes('output-row-80'));
+    tmux('send-keys', '-t', pane, 'C-o');
+    await waitFor(collapsed);
     tmux('send-keys', '-t', pane, 'Escape');
     await waitFor(frame => frame.includes('NORMAL'));
+    tmux('send-keys', '-t', pane, 'Right');
+    await waitFor(commandOnly);
+    tmux('send-keys', '-t', pane, 'Right');
+    await waitFor(showsStart);
+    tmux('send-keys', '-t', pane, 'Left');
+    await waitFor(collapsed);
     tmux('send-keys', '-t', pane, 'Enter');
     const keyed = await waitFor(showsStart);
     assert.doesNotMatch(keyed, /output-row-80/);

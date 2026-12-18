@@ -1,0 +1,92 @@
+--- a/packages/coding-agent/src/modes/interactive/components/tool-execution.ts
++++ b/packages/coding-agent/src/modes/interactive/components/tool-execution.ts
+@@ -169,7 +169,7 @@
+ 	private createResultRegion(component: Component): MouseRegion {
+ 		return new MouseRegion(component, (event) => {
+ 			if (!this.result || event.type !== "click" || event.button !== "left") return undefined;
+-			this.setExpanded(!this.expanded);
++			this.setExpanded(!this.expanded || this.commandOnly, !this.expanded);
+ 			return { handled: true };
+ 		});
+ 	}
+@@ -227,8 +227,13 @@
+ 		return this.hideComponent;
+ 	}
+ 
+-	setExpanded(expanded: boolean): void {
+-		this.expanded = expanded;
++	get commandOnly(): boolean {
++		return this.rendererState.commandOnly === true;
++	}
++
++	setExpanded(expanded: boolean, commandOnly = false): void {
++		this.expanded = expanded;
++		this.rendererState.commandOnly = expanded && commandOnly && !!this.rendererState.commandView;
+ 		this.updateDisplay();
+ 	}
+ 
+@@ -431,7 +436,7 @@
+ 		}
+ 		this.imageSpacers = [];
+ 
+-		if (this.result && !this.resultHidden) {
++		if (this.result && !this.resultHidden && !this.commandOnly) {
+ 			const imageBlocks = this.result.content.filter((c) => c.type === "image");
+ 			const caps = getCapabilities();
+ 			for (const img of imageBlocks) {
+--- a/packages/coding-agent/src/modes/interactive/vim-transcript.ts
++++ b/packages/coding-agent/src/modes/interactive/vim-transcript.ts
+@@ -35,7 +35,8 @@
+ }
+ interface Detail {
+ 	block: Block;
+-	wasExpanded?: boolean;
++	wasExpanded?: boolean;
++	wasCommandOnly?: boolean;
+ 	text?: VimText;
+ 	point?: VimPoint;
+ 	anchor?: VimPoint;
+@@ -346,7 +347,8 @@
+ 	private closeDetail(): void {
+ 		const detail = this.detail;
+ 		if (!detail) return;
+-		if (isTool(detail.block)) detail.block.setExpanded(detail.wasExpanded ?? false);
++		if (detail.block instanceof ToolExecutionComponent) detail.block.setExpanded(detail.wasExpanded ?? false, detail.wasCommandOnly);
++		else if (isTool(detail.block)) detail.block.setExpanded(detail.wasExpanded ?? false);
+ 		this.detail = undefined;
+ 	}
+ 
+@@ -390,7 +392,7 @@
+ 		if (event.type !== "click" || event.button !== "left" || this.mode) return super.handleMouse(event);
+ 		const row = (this.chatRow() ?? 0) + event.y;
+ 		const tool = this.positions().find((item) => row >= item.row && row < item.row + item.lines.length)?.block;
+-		const wasCollapsed = isTool(tool) && !tool.isExpanded;
++		const wasCollapsed = isTool(tool) && (!tool.isExpanded || tool instanceof ToolExecutionComponent && tool.commandOnly);
+ 		const result = super.handleMouse(event);
+ 		if (result && wasCollapsed && tool.isExpanded) this.anchorOpening(tool);
+ 		return result;
+@@ -500,7 +502,11 @@
+ 				this.copyText(text.text(detail.anchor ?? point, point, !detail.anchor || detail.linewise));
+ 				detail.anchor = undefined;
+ 			} else if (key("escape") && detail.anchor) detail.anchor = undefined;
+-			else if (key("escape") || key("return") || key("left")) {
++			else if (key("right") && item.block instanceof ToolExecutionComponent && item.block.commandOnly && !detail.anchor) {
++				item.block.setExpanded(true);
++				this.anchorOpening(item.block);
++				this.revealPending = true;
++			} else if (key("escape") || key("return") || key("left")) {
+ 				this.closeDetail();
+ 				this.revealPending = true;
+ 			}
+@@ -519,7 +525,10 @@
+ 			this.detail = { block: item.block, linewise: false };
+ 			if (isTool(item.block)) {
+ 				this.detail.wasExpanded = item.block.isExpanded;
+-				item.block.setExpanded(true);
++				if (item.block instanceof ToolExecutionComponent) {
++					this.detail.wasCommandOnly = item.block.commandOnly;
++					item.block.setExpanded(true, key("right") && !item.block.isExpanded);
++				} else item.block.setExpanded(true);
+ 				this.anchorOpening(item.block);
+ 			}
+ 			this.revealPending = true;

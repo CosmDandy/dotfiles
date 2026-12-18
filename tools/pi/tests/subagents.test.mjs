@@ -216,7 +216,7 @@ export default pi => {
   assert.equal(basicChild.model, "other");
   assert.equal(basicChild.reasoning, "medium");
   prompt("/run scout child_fresh_sentinel");
-  await waitFor(() => /^ subagents · scout *$/m.test(frame()) && /^ {5}└ shell · sleep 3\s*;/m.test(frame()), "aligned inline slash shell preview");
+  await waitFor(() => /^ subagents · scout *$/m.test(frame()) && /^ {5}└ sleep 3\s*;/m.test(frame()), "aligned inline slash shell preview");
   await waitFor(() => requests().some(r => r.key === "child_fresh_sentinel" && r.result) && /^ subagents · child_fresh_sentinel · scout 40 tok *$/m.test(frame()), "fresh run with default virtual model");
   prompt("/run code-reviewer[model=probe/main] child_specialist_sentinel");
   await waitFor(() => requests().some(r => r.key === "child_specialist_sentinel" && r.result) && /^ subagents · child_specialist_sentinel · code-reviewer 40 tok *$/m.test(frame()), "specialist with no tool allowlist");
@@ -225,12 +225,12 @@ export default pi => {
   prompt("/run scout[model=probe/outside] child_outside_sentinel");
   await waitFor(() => frame().includes("outside the configured subagent model scope"), "model-scope rejection");
   prompt("parallel_probe");
-  await waitFor(() => /^ subagents · scout, reviewer *$/m.test(frame()) && /└ shell · .*foreground_ stdout/.test(frame()), "parallel live card and command preview");
+  await waitFor(() => /^ subagents · scout, reviewer *$/m.test(frame()) && /└ .*foreground_ stdout/.test(frame()), "parallel live card and command preview");
   await waitFor(() => /^ {5}Review second batch\b/m.test(frame()) && /^ {3}● Scan first batch\b/m.test(frame())
-    && /└ shell · .*foreground_ stdout/.test(frame()), "only the running child has a dot");
+    && /└ .*foreground_ stdout/.test(frame()), "only the running child has a dot");
   await waitFor(() => frame().includes("DONE parallel_probe") && /^ subagents · Scan first batch · scout 40 tok, Review second batch · reviewer 20 tok *$/m.test(frame()), "parallel result with final token counts and titles");
   prompt("background_card_probe");
-  const liveCard = () => /^ {5}└ shell · sleep 12\s*;.*$/m.test(frame());
+  const liveCard = () => /^ {5}└ sleep 12\s*;.*$/m.test(frame());
   await waitFor(liveCard, "background shell preview after the parent returned");
   assert.match(frame(), /DONE background_card_probe/);
   assert.match(frame(), /scout .*medium.*fresh.*tok/);

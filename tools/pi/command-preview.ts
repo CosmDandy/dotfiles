@@ -1,0 +1,214 @@
+import { basename } from "node:path";
+
+export type CommandPreview = { text: string; brief: string; scope: string; priority?: string[]; change?: boolean };
+
+const programs = new Set(`
+  git gh glab docker docker-compose podman nerdctl crictl ctr buildctl skopeo
+  kubectl helm kustomize kubectx kubens minikube kind k3s talosctl etcdctl
+  terraform tofu terragrunt ansible ansible-playbook ansible-inventory ansible-galaxy
+  ansible-config ansible-doc ansible-vault ansible-lint packer vagrant
+  sh bash zsh dash fish env export unset type command which whereis pwd cd test true false
+  echo printf read source alias history man info help apropos whatis date cal time sleep watch timeout
+  uname hostname hostnamectl uptime whoami who w id groups last lastlog loginctl timedatectl localectl
+  ls tree stat file find fd locate realpath readlink dirname basename du df ncdu lsblk blkid
+  mkdir mktemp touch cp mv rm rmdir ln install truncate shred dd sync rename chmod chown chgrp umask
+  getfacl setfacl lsattr chattr getent useradd usermod userdel groupadd groupdel passwd su chroot
+  cat tac head tail less more wc nl cut paste join sort uniq tr tee comm cmp diff patch split fold fmt
+  column expand unexpand strings od hexdump xxd base64 cksum md5sum sha1sum sha256sum sha512sum
+  grep egrep fgrep rg ag sed awk gawk mawk jq yq xargs parallel tar zip unzip gzip gunzip zcat
+  zgrep zless bzip2 bunzip2 xz unxz zstd unzstd rsync scp sftp ssh ssh-add ssh-keygen ssh-keyscan
+  ps pstree pgrep pkill kill killall top htop btop atop nice renice taskset jobs bg fg nohup disown
+  lsof fuser strace ltrace perf bpftrace trace-cmd dmesg journalctl systemctl systemd-analyze systemd-cgls
+  systemd-cgtop systemd-run service init reboot shutdown poweroff logger logrotate crontab at
+  free vmstat iostat mpstat pidstat sar slabtop numastat nproc lscpu lsmem lsmod modinfo modprobe
+  lspci lsusb dmidecode sensors sysctl ulimit prlimit lsns nsenter unshare udevadm auditctl ausearch
+  findmnt mount umount mountpoint losetup swapoff swapon iotop ioping fio smartctl nvme lsscsi
+  fdisk sfdisk parted partprobe mkfs fsck tune2fs resize2fs xfs_info xfs_growfs mdadm dmsetup
+  pvs vgs lvs pvdisplay vgdisplay lvdisplay lvextend lvcreate zfs zpool btrfs
+  ip ss netstat route arp ifconfig iw iwconfig ethtool bridge tc nmcli networkctl resolvectl
+  systemd-resolve dig host nslookup drill whois ping ping6 arping tracepath traceroute mtr
+  curl wget nc ncat netcat socat telnet openssl tcpdump tshark ngrep nmap iperf iperf3 iftop nload
+  conntrack nft iptables ip6tables iptables-save iptables-restore firewall-cmd ufw wg wg-quick
+  tailscale zerotier-cli virsh qm pct cloud-init apt apt-get apt-cache dpkg dpkg-query rpm yum dnf
+  pacman apk snap flatpak make cmake ninja gcc clang python python3 perl ruby node bun deno uv
+  pip pip3 go cargo rustc npm npx pnpm yarn tmux screen vim nvim nano gpg sqlite3 psql
+  mysql redis-cli pg_isready nginx apachectl haproxy promtool amtool logcli
+`.trim().split(/\s+/));
+
+function option(words: string[], i: number, names: string[]): [string, number] | undefined {
+  const word = words[i];
+  for (const name of names) {
+    if (word === name && words[i + 1] && words[i + 1] !== "--") return [words[i + 1], i + 1];
+    if (word.startsWith(name + "=")) return [word.slice(name.length + 1), i];
+    if (name.length === 2 && word.startsWith(name) && word.length > 2) return [word.slice(2), i];
+  }
+}
+
+function ssh(words: string[], prefix: string[], remote: (command: string) => CommandPreview | undefined): CommandPreview | undefined {
+  let i = 0;
+  for (; i < words.length && words[i].startsWith("-"); i++) {
+    const word = words[i];
+    if (word === "--") { i++; break; }
+    if (/^-[46AaCfGgKkMNnqsTtVvXxYy]+$/.test(word)) {
+      if (!/^-[qTtv]+$/.test(word)) prefix.push(word);
+      continue;
+    }
+    const arg = option(words, i, ["-o", "-i", "-F", "-S", "-J", "-l", "-p", "-L", "-R", "-D", "-W", "-O"]);
+    if (!arg) return;
+    if (!/^-[oiFS]/.test(word) || /^['"]?(?:HostName|Port|User|ProxyJump|RemoteCommand|LocalForward|RemoteForward)[= ]/i.test(arg[0])) {
+      prefix.push(...words.slice(i, arg[1] + 1));
+    }
+    i = arg[1];
+  }
+  if (!words[i] || /[<>]/.test(words[i])) return;
+  prefix.push(words[i++]);
+  const host = prefix.join(" ");
+  if (host.includes("\n")) return;
+  if (i === words.length) return { text: host, brief: host, scope: "" };
+  const raw = words.slice(i).join(" ");
+  const opaque = { text: host + " › …", brief: host + " › …", scope: "" };
+  if (words.slice(i).some(word => /^(?:\d*|&)[<>]/.test(word))) return opaque;
+  const literal = /^'[^']*'$/.test(raw) || /^"[^"$\\\x60]*"$/.test(raw);
+  if (!literal && /['"$\\]/.test(raw)) return opaque;
+  const detail = remote(literal ? raw.slice(1, -1) : raw);
+  if (!detail) return opaque;
+  return { ...detail, text: host + " › " + detail.text, brief: host + " › " + detail.brief };
+}
+
+function fileLabel(path: string) {
+  const quote = /^(['"])(.*)\1$/.exec(path);
+  const value = quote?.[2] ?? path;
+  const name = basename(value);
+  if (!name || name === value) return path;
+  const label = "…/" + name;
+  return quote ? quote[1] + label + quote[1] : label;
+}
+
+const changes = new Set("apply create delete replace patch scale restart drain up down start stop kill rm rmi prune push run exec build pull reset rebase merge commit switch checkout restore destroy upgrade install".split(" "));
+const important = /^--(?:dry-run(?:=[\w-]+)?|check|force|delete|build|destroy|auto-approve|hard|install|prune)$/;
+
+export function commandPreview(words: string[], remote?: (command: string) => CommandPreview | undefined, raw?: string[]): CommandPreview | undefined {
+  let i = 0;
+  if (words[i] === "sudo") {
+    i++;
+    while (words[i] === "-n" || words[i] === "-E" || words[i] === "-u" && words[i + 1]) i += words[i] === "-u" ? 2 : 1;
+  }
+  const program = basename(words[i] ?? "");
+  if (!programs.has(program)) return;
+  const prefix = [...words.slice(0, i), program];
+  if (program === "ssh") return remote && ssh((raw ?? words).slice(i + 1), prefix, remote);
+  const search = program === "rg" || program === "grep";
+  const kube = program === "kubectl", helm = program === "helm", git = program === "git";
+  const docker = program === "docker" || program === "podman";
+  const terraform = program === "terraform" || program === "tofu";
+  const ansible = ["ansible", "ansible-playbook", "ansible-inventory"].includes(program);
+  const systemd = program === "journalctl" || program === "systemctl";
+  let compose = program === "docker-compose";
+  const text = [...prefix], brief = [...prefix];
+  const priority: string[] = [];
+  let context = "", scope = "", action = "";
+  for (i++; i < words.length; i++) {
+    const word = words[i];
+    if (word === "--" || (docker || compose) && ["exec", "run"].includes(action) && !word.startsWith("-")) {
+      text.push(...words.slice(i));
+      brief.push(...words.slice(i));
+      break;
+    }
+    if (important.test(word) || compose && action === "up" && word === "-d" || ansible && word === "-C" || program === "rsync" && word === "-n") priority.push(word);
+    if ((git || search || systemd || program === "ls" || program === "ip") && word === "--color=never") continue;
+    if (!action && docker && !compose && word === "compose") {
+      text.push(word);
+      brief.push(word);
+      compose = true;
+      continue;
+    }
+    const connection = !action && docker && !compose && option(words, i, ["--host", "-H", "--config"])
+      || !action && compose && option(words, i, ["--ansi", "--progress", "--parallel"]);
+    if (connection) {
+      if (!compose) text.push(...words.slice(i, connection[1] + 1));
+      i = connection[1];
+      continue;
+    }
+    const cluster = (kube || docker && !action && !compose) && option(words, i, ["--context"])
+      || helm && option(words, i, ["--kube-context"]);
+    if (cluster) { [context, i] = cluster; continue; }
+    const target = (kube || helm) && option(words, i, ["--namespace", "-n"])
+      || compose && !action && option(words, i, ["--project-name", "-p"])
+      || ansible && option(words, i, ["--limit", "-l"])
+      || terraform && !action && option(words, i, ["-chdir"])
+      || git && !action && option(words, i, ["-C"]);
+    if (target) {
+      if (git && scope) return;
+      [scope, i] = target;
+      continue;
+    }
+    const runtime = (docker || compose) && ["run", "exec"].includes(action);
+    const parameter = runtime && option(words, i, ["-p", "--publish", "-v", "--volume", "--mount", "-w", "--workdir", "-u", "--user", "--name",
+      "--network", "--net", "--entrypoint", "--env-file", "-l", "--label", "-h", "--hostname", "--platform", "--restart", "--pull", "--add-host",
+      "--cap-add", "--cap-drop", "--device", "--security-opt", "--cpus", "-m", "--memory", "--gpus", "--userns", "--pid", "--ulimit", "--tmpfs"]);
+    if (parameter) {
+      text.push(...words.slice(i, parameter[1] + 1));
+      if (brief.at(-1) !== "…") brief.push("…");
+      i = parameter[1];
+      continue;
+    }
+    const secret = (docker || compose) && option(words, i, action === "login" ? ["--password", "-p"] : ["--password", "--env", "-e", "--build-arg"])
+      || helm && option(words, i, ["--set", "--set-string", "--kube-token", "--password"])
+      || program === "curl" && option(words, i, ["--data", "--data-raw", "--data-binary", "--json", "-d", "--cookie", "-b"]);
+    if (secret) {
+      const flag = word.startsWith("--") ? word.split("=")[0] : word.slice(0, 2);
+      text.push(flag, "…");
+      brief.push(flag, "…");
+      i = secret[1];
+      continue;
+    }
+    const format = (docker || compose) && ["ps", "inspect", "ls", "images", "stats", "info", "version", "events"].includes(action)
+      && option(words, i, action === "inspect" ? ["--format", "-f"] : ["--format"]);
+    if (format) { i = format[1]; continue; }
+    const hidden = kube && option(words, i, ["--request-timeout", "--cache-dir", "--token", "--client-key", "--client-certificate"])
+      || compose && action === "up" && option(words, i, ["--wait-timeout"])
+      || git && !action && option(words, i, ["-c", "--config-env"])
+      || ansible && option(words, i, ["--private-key", "--key-file", "--ssh-common-args", "--vault-password-file", "--extra-vars", "-e"])
+      || terraform && option(words, i, ["-var"])
+      || program === "curl" && option(words, i, ["--connect-timeout", "--max-time", "-m", "--header", "-H", "--user", "-u", "--proxy-user", "--oauth2-bearer"]);
+    if (hidden) { i = hidden[1]; continue; }
+    if (kube && word === "--no-headers" || compose && ["--no-ansi", "--no-color", "--quiet-pull"].includes(word)
+      || (systemd || git && !action) && word === "--no-pager" || systemd && word === "--no-legend"
+      || terraform && ["-no-color", "-input=false"].includes(word) || ansible && /^-v+$/.test(word)
+      || program === "curl" && /^(?:-[sS]+|--silent|--show-error)$/.test(word)) continue;
+    const file = compose && !action && option(words, i, ["--file", "-f"])
+      || kube && option(words, i, action === "logs" ? ["--kubeconfig"] : ["--filename", "-f", "--kubeconfig"])
+      || helm && option(words, i, ["--values", "-f", "--kubeconfig"])
+      || ansible && option(words, i, ["--inventory", "--inventory-file", "-i"])
+      || terraform && option(words, i, ["-var-file", "-out"]);
+    if (file) {
+      const flag = word.startsWith("--") || terraform ? word.split("=")[0] : word.slice(0, 2);
+      const value = fileLabel(file[0]);
+      text.push(flag + (word.includes("=") && file[1] === i ? "=" : " ") + value);
+      if (brief.at(-1) !== "…") brief.push("…");
+      i = file[1];
+      continue;
+    }
+    const selector = kube && option(words, i, ["--selector", "-l"]);
+    if (selector) {
+      text.push("-l", selector[0]);
+      brief.push("-l", selector[0]);
+      i = selector[1];
+      continue;
+    }
+    const optional = (kube || systemd) && option(words, i, ["-o", "--output"])
+      || search && option(words, i, ["--glob", "--iglob", "--exclude-dir", "--exclude", "--include", ...(program === "rg" ? ["-g"] : [])])
+      || ansible && option(words, i, ["--tags", "-t"]) || compose && !action && option(words, i, ["--env-file", "--project-directory", "--profile"]);
+    if (optional) {
+      text.push(...words.slice(i, optional[1] + 1));
+      if (!kube && !systemd && brief.at(-1) !== "…") brief.push("…");
+      i = optional[1];
+      continue;
+    }
+    if (!word.startsWith("-") && (!action || kube && action === "rollout" || docker && ["container", "system", "image", "volume", "network"].includes(action))) action = word;
+    text.push(word);
+    brief.push(word);
+  }
+  return { text: text.join(" "), brief: brief.join(" "), scope: [context, scope].filter(Boolean).join("/"),
+    priority, change: (docker || compose || git || kube || helm || terraform || systemd) && changes.has(action) };
+}

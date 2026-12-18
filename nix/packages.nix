@@ -40,6 +40,7 @@ let
                   ../tools/pi/patches/scrollbar-cache.patch
                   ../tools/pi/patches/bash-snapshot.patch
                   ../tools/pi/patches/tool-delta.patch
+                  ../tools/pi/patches/command-view.patch
                 ];
               }
             );
