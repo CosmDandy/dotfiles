@@ -2,6 +2,10 @@
 # `TERM_BG_DEBUG=1` shows the reply.
 _term_is_light() {
     _TERM_BG_LAST_RESP=""
+    case ${DP_TERM_BG:-} in
+        light) return 0 ;;
+        dark) return 1 ;;
+    esac
     [[ -t 1 ]] || { [[ -n "$TERM_BG_DEBUG" ]] && print -u2 "term-bg: stdout не tty"; return 2; }
     local q=$'\e]11;?\e\\'
     local old c resp=""

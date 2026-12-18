@@ -17,6 +17,10 @@ k9s() {
                     fi ;;
             esac ;;
     esac
-    ln -sf "solarized-${theme}.yaml" "$skindir/solarized.yaml" 2>/dev/null
+    local -A skin
+    if ! zmodload -F zsh/stat b:zstat || ! zstat -L -H skin +link "$skindir/solarized.yaml" 2>/dev/null ||
+       [[ $skin[link] != "solarized-${theme}.yaml" ]]; then
+        ln -sf "solarized-${theme}.yaml" "$skindir/solarized.yaml" 2>/dev/null
+    fi
     command k9s "$@"
 }
