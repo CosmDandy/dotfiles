@@ -518,40 +518,6 @@ if (($+commands[fzf])); then
         return 0    # container, nobody said otherwise: dark
     }
 
-    # Probe the terminal only on explicit request, outside startup and picker pipelines.
-    _term_bg_probe() {
-        emulate -L zsh
-        local old reply
-        # NOTE: Open `/dev/tty` to check for a controlling terminal; the group catches zsh's
-        # redirection error.
-        { old=$(stty -g < /dev/tty) } 2>/dev/null || return 2
-        {
-            stty raw -echo < /dev/tty
-            print -n '\e]11;?\e\\' > /dev/tty
-            # NOTE: Stop at the OSC ST terminator instead of waiting for timeout.
-            IFS= read -r -s -t 0.2 -d '\' reply < /dev/tty
-            # NOTE: Retry/drain a late OSC reply so it cannot become the next program's input.
-            [[ $reply == *rgb:* ]] || IFS= read -r -s -t 0.3 -d '\' reply < /dev/tty
-            if [[ $reply != *rgb:* ]]; then
-                local junk
-                while IFS= read -r -s -t 0.02 -k 1 junk < /dev/tty; do :; done
-            fi
-        } always {
-            # Restore tty settings even if the read is interrupted.
-            stty "$old" < /dev/tty
-        }
-        [[ $reply == *rgb:* ]] || return 2
-        local -a ch
-        ch=(${(s:/:)${reply#*rgb:}})
-        (( $#ch == 3 )) || return 2
-        # rgb:RRRR/GGGG/BBBB — 16 bits per channel, the high byte decides
-        local hex=${ch[1]:0:2}${ch[2]:0:2}${ch[3]:0:2}
-        # NOTE: Use plain globs: `emulate -L zsh` does not enable `EXTENDED_GLOB`.
-        [[ $hex == ?????? && $hex != *[^0-9a-fA-F]* ]] || return 2
-        local -i r=16#${hex:0:2} g=16#${hex:2:2} b=16#${hex:4:2}
-        (( (r * 299 + g * 587 + b * 114) / 1000 < 128 ))
-    }
-
     # Applied once at startup and again whenever `term-theme` is run. Per-fzf
     # -launch was the first design and it cost two defects: a late answer landed
     # in the next program's input, and holding the tty inside a pipeline stopped
@@ -579,24 +545,6 @@ if (($+commands[fzf])); then
         export FZF_DEFAULT_OPTS="$_FZF_BASE_OPTS $theme"
     }
     _fzf_theme_apply
-
-    # Re-detect and repaint without restarting the shell. With no argument it
-    # asks the terminal (the only source a container has); `term-theme light`
-    # and `term-theme dark` set it outright.
-    term-theme() {
-        emulate -L zsh
-        case $1 in
-            light|dark) export DP_TERM_BG=$1 ;;
-            '')  _term_bg_probe && export DP_TERM_BG=dark || export DP_TERM_BG=light ;;
-            *)   print -u2 "term-theme: light | dark | (пусто — спросить терминал)"; return 1 ;;
-        esac
-        # NOTE: the cache is updated too, or every shell started in the next
-        # five minutes would still read the old answer off disk.
-        local cache=${XDG_CACHE_HOME:-$HOME/.cache}/zsh/term-bg
-        _zsh_cache_write "$cache" print -r -- "$DP_TERM_BG" 2>/dev/null
-        _fzf_theme_apply
-        print -r -- "theme: $DP_TERM_BG"
-    }
 fi
 
 # NOTE: Initialize Atuin before restoring its overwritten bindings; Ctrl-R is unavailable until
