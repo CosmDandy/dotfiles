@@ -125,16 +125,17 @@ for _, count in ipairs({ 999, 1000 }) do
 	end
 	search()
 	Snacks.picker.lines = lines
+	local ctx = { filter = { current_buf = buf } }
+	assert(opts.finder and vim.tbl_count(opts) == 1)
 	if count == 999 then
-		assert(opts == nil)
+		assert(vim.deep_equal(opts.finder(opts, ctx), source(opts, ctx)))
 	else
-		assert(opts.buf == buf and opts.finder and vim.tbl_count(opts) == 2)
 		vim.cmd("new")
 		local function original()
 			return source({ buf = buf })
 		end
 		local function changed()
-			return opts.finder(opts)
+			return opts.finder(opts, ctx)
 		end
 		local old, new = original(), changed()
 		assert(#old == count and #new == count and old[1].highlights)
@@ -172,5 +173,15 @@ for _, count in ipairs({ 999, 1000 }) do
 			api.nvim_win_set_cursor(0, { 1, 0 })
 		end
 		assert(vim.treesitter.highlighter.active[buf] == highlighter)
+		local current = buffer("lua", 999)
+		api.nvim_buf_delete(buf, { force = true })
+		api.nvim_buf_set_lines(current, 0, 1, false, { 'local word = "мир"' })
+		local resumed = Snacks.picker.resume()
+		assert(vim.wait(2000, function()
+			return resumed.shown and not resumed:is_active() and #resumed:items() == 1
+		end))
+		local item = resumed:items()[1]
+		assert(item.buf == current and item.highlights)
+		resumed:close()
 	end
 end

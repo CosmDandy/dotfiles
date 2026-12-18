@@ -1,7 +1,11 @@
-local function plain_lines(opts)
+local function buffer_lines(opts, ctx)
+  local buf = ctx.filter.current_buf
+  if vim.api.nvim_buf_line_count(buf) < 1000 then
+    return require('snacks.picker.source.lines').lines(opts, ctx)
+  end
   local items = {}
-  for lnum, line in ipairs(vim.api.nvim_buf_get_lines(opts.buf, 0, -1, false)) do
-    items[lnum] = { buf = opts.buf, text = line, pos = { lnum, (line:find '%S' or 1) - 1 } }
+  for lnum, line in ipairs(vim.api.nvim_buf_get_lines(buf, 0, -1, false)) do
+    items[lnum] = { buf = buf, text = line, pos = { lnum, (line:find '%S' or 1) - 1 } }
   end
   return items
 end
@@ -191,12 +195,7 @@ return {
     {
       '<leader>/',
       function()
-        local buf = vim.api.nvim_get_current_buf()
-        if vim.api.nvim_buf_line_count(buf) >= 1000 then
-          Snacks.picker.lines { buf = buf, finder = plain_lines }
-        else
-          Snacks.picker.lines()
-        end
+        Snacks.picker.lines { finder = buffer_lines }
       end,
       desc = '[/] Search in buffer',
     },
