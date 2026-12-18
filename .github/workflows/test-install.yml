@@ -26,7 +26,9 @@ jobs:
       - name: Check prebuilt image compatibility and provisioning policy
         run: python3 container/tests/image-policy.py
       - name: Check zsh cache permissions
-        run: zsh -f tools/zsh/cache-permissions.test.zsh
+        run: |
+          zsh -f tools/zsh/cache-permissions.test.zsh
+          zsh -f tools/zsh/devpod-cache.test.zsh
       - name: Check DevPod delivery policy
         run: |
           zsh tools/devpod/auto-secrets.test.zsh
@@ -34,7 +36,9 @@ jobs:
           zsh tools/devpod/itsaplan-secret.test.zsh
           zsh tools/devpod/gitlab-host.test.zsh
       - name: Check host selection and updates
-        run: python3 tools/update/upd.test.py
+        run: |
+          python3 tools/update/upd.test.py
+          python3 tools/orbstack/apply.test.py
       - name: Syntax-check all shell scripts
         run: |
           fail=0
