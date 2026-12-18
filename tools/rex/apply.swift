@@ -17,6 +17,10 @@ func apply(to domain: CFString) throws {
 
     let user = kCFPreferencesCurrentUser
     let host = kCFPreferencesAnyHost
+    let activity = "Workspace.programActivityStatusPreferences"
+    if let statuses = desired[activity] as? [String: Any] {
+        desired[activity] = try JSONSerialization.data(withJSONObject: statuses, options: [.sortedKeys])
+    }
     let key = "Workspace.customThemes"
     var existing: [Theme] = []
     if let value = CFPreferencesCopyValue(key as CFString, domain, user, host) {

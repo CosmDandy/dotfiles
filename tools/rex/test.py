@@ -30,6 +30,9 @@ class RexPreferences(unittest.TestCase):
         self.apply()
         values = self.read()
         self.assertEqual(json.loads(values.pop(KEY)), THEMES)
+        activity = 'Workspace.programActivityStatusPreferences'
+        self.assertIsInstance(values[activity], bytes)
+        values[activity] = json.loads(values[activity])
         self.assertEqual(values, SETTINGS)
         for key in values:
             self.assertIs(type(values[key]), type(SETTINGS[key]), key)

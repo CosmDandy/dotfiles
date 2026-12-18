@@ -9,11 +9,46 @@
   "Workspace.experiments.isAdvancedAppearanceEnabled": false,
   "Workspace.experiments.usesNewQuickSwitcher": true,
   "Workspace.floatingTaskbarCorner": "top-right",
-  "Workspace.focusFollowsMouse": false,
+  "Workspace.focusFollowsMouse": true,
   "Workspace.lightThemeID": "custom-622BE2EB-1003-455C-B84A-203E20E8D1B7",
   "Workspace.notificationPosition": "bottom-right",
   "Workspace.paneDensity": "comfortable",
   "Workspace.paneHeaderVisibility": "onHover",
+  "Workspace.playsProgramActivitySounds": true,
+  "Workspace.programActivityStatusPreferences": {
+    "blocked": {
+      "showsNotification": true,
+      "sound": "attention",
+      "badgesDockIcon": true,
+      "isEnabled": true,
+      "playsSound": true,
+      "showsInTabs": true
+    },
+    "error": {
+      "showsNotification": true,
+      "sound": "error",
+      "badgesDockIcon": true,
+      "isEnabled": true,
+      "playsSound": true,
+      "showsInTabs": true
+    },
+    "working": {
+      "showsNotification": false,
+      "sound": "loading",
+      "badgesDockIcon": false,
+      "isEnabled": true,
+      "playsSound": false,
+      "showsInTabs": true
+    },
+    "done": {
+      "showsNotification": true,
+      "sound": "success",
+      "badgesDockIcon": false,
+      "isEnabled": true,
+      "playsSound": false,
+      "showsInTabs": true
+    }
+  },
   "Workspace.quickTerminalDisplay": "primary",
   "Workspace.quickTerminalHidesDuringScreenSharing": false,
   "Workspace.quickTerminalPaneDensity": "comfortable",
@@ -23,7 +58,11 @@
   "Workspace.quickTerminalToolbarBehavior": "onHover",
   "Workspace.shellIconTheme": "default",
   "Workspace.showsActivePaneBorder": true,
+  "Workspace.showsIdleProgramsInActivity": false,
   "Workspace.showsPaneHeaders": false,
+  "Workspace.showsProgramActivityDockBadge": true,
+  "Workspace.showsProgramActivityNotifications": true,
+  "Workspace.showsProgramStatusInTabs": true,
   "Workspace.showsWindowOnLaunch": true,
   "Workspace.sidebarCollapsed": false,
   "Workspace.sidebarPosition": "left",
