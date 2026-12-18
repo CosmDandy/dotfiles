@@ -116,16 +116,16 @@ in
   # Launchd agents, applied by darwin-rebuild switch. nix-darwin labels them
   # org.nixos.*.
   launchd.user.agents = {
-    rex-titles.serviceConfig = {
+    rex-activity.serviceConfig = {
       ProgramArguments = [
         "/opt/homebrew/bin/rex"
         "--autostart=false"
         "do"
-        "${../tools/rex/titles.lua}"
+        "${../tools/rex/activity.lua}"
         "--all"
       ];
       KeepAlive.PathState."/Users/${user}/Library/Application Support/rex/server.sock" = true;
-      StandardErrorPath = "/Users/${user}/Library/Logs/rex-titles.log";
+      StandardErrorPath = "/Users/${user}/Library/Logs/rex-activity.log";
     };
 
     # DISABLED 2026-11-18, see the backup block at the top. To re-enable: uncomment both agents,

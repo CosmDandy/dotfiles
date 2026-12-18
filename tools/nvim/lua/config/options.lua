@@ -29,6 +29,8 @@ vim.opt.cursorline = true
 vim.opt.scrolloff = 10
 vim.opt.sidescrolloff = 10
 vim.opt.termguicolors = true
+vim.opt.title = true
+vim.opt.titlestring = [[nvim%{empty(expand('%')) || &filetype ==# 'oil' ? '' : ' · ' . expand('%:t')}]]
 vim.opt.linebreak = true
 vim.opt.ttimeoutlen = 10
 

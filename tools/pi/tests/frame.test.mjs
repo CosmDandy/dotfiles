@@ -3,7 +3,6 @@ import { stripVTControlCharacters } from "node:util";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import fs from "node:fs";
 import { registerHooks, syncBuiltinESMExports } from "node:module";
-import { spawn } from "node:child_process";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -122,12 +121,11 @@ const assistant = (overrides = {}) => ({
   usage: { output: 320, reasoning: 200 }, stopReason: "stop", ...overrides,
 });
 const sessionFile = join(agentDir, "cache", "statusline", "sessions", `${process.pid}.json`);
-const ownSession = () => JSON.parse(readFileSync(sessionFile, "utf8"));
 const activeEdge = /^ ╭─+╮ $/;
 async function start() {
   now = 10_000;
   await emit("agent_start");
-  assert.equal(ownSession().state, "running");
+  assert.equal(existsSync(sessionFile), false);
   assert.match(top(), activeEdge);
   await emit("before_provider_request");
   assert.match(top(), activeEdge);
@@ -247,11 +245,6 @@ try {
   statuses.clear();
   await delay(150);
   assert.equal(workingVisible, false);
-  assert.equal(ownSession().state, "idle");
-  await emit("ui_prompt_start");
-  assert.equal(ownSession().state, "waiting");
-  await emit("ui_prompt_end");
-  assert.equal(ownSession().state, "idle");
   assert.equal(hiddenThinkingLabel, "", "collapsed reasoning has no label");
   assert.equal(footer.render(151).length, 1);
   const cachedRibbon = footer.render(151);
@@ -585,7 +578,6 @@ try {
   assert.match(renderTiming(true), /wait 28,2 s · gen 1,1 s · tools 0,6 s · other 0,1 s/);
   assert.match(renderTiming(true), /bash 0,2 s · other tools 0,2 s · overlap 0,2 s/);
   assert.doesNotMatch(top(), /error/);
-  assert.equal(ownSession().state, "idle");
 
   await start();
   now = 39_999;
@@ -773,8 +765,6 @@ try {
   }
   // Only working runtimes count: two including self, never an idle window.
   await start();
-  const peer = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"]);
-  const peerFile = join(agentDir, "cache", "statusline", "sessions", `${peer.pid}.json`);
   const reset = Math.floor(new Date().getTime() / 1000) + 3600;
   const getBranch = ctx.sessionManager.getBranch;
   try {
@@ -784,31 +774,15 @@ try {
       "x-codex-primary-used-percent": "22", "x-codex-primary-window-minutes": "300", "x-codex-primary-reset-at": String(reset),
       "x-codex-secondary-used-percent": "9", "x-codex-secondary-window-minutes": "10080", "x-codex-secondary-reset-at": String(reset + 604800),
     } });
-    const now = new Date().getTime();
-    for (const [state, at, window, visible] of [
-      ["running", now, "3", false], ["idle", now, "3", true], ["waiting", now, "3", true],
-      ["waiting", now, undefined, false], ["idle", now - 90001, "3", false],
-    ]) {
-      writeFileSync(peerFile, JSON.stringify({ pid: peer.pid, at, state, window }));
-      await emit("thinking_level_select");
-      await delay(150);
-      const ribbon = plain(footer.render(151)[0]);
-      assert.match(ribbon, /GPT-6.1 SOL/);
-      if (visible) assert.match(ribbon, /◎ 20% · ○ 3 · .*22%.* · .*9%/);
-      else assert.doesNotMatch(ribbon, /[◉○] \d+/);
-    }
-    const exited = new Promise(resolve => peer.once("exit", resolve));
-    peer.kill();
-    await exited;
-    writeFileSync(peerFile, JSON.stringify({ pid: peer.pid, at: now, state: "waiting", window: "3" }));
     await emit("thinking_level_select");
     await delay(150);
-    assert.doesNotMatch(plain(footer.render(151)[0]), /[◉○] \d+/);
+    const ribbon = plain(footer.render(151)[0]);
+    assert.match(ribbon, /GPT-6.1 SOL/);
+    assert.match(ribbon, /◎ 20% · .*22%.* · .*9%/);
+    assert.doesNotMatch(ribbon, /[◉○] \d+/);
   } finally {
     sessionName = undefined;
     ctx.sessionManager.getBranch = getBranch;
-    peer.kill();
-    rmSync(peerFile, { force: true });
   }
   await emit("agent_settled", { aborted: false });
   effort = "high";
@@ -982,86 +956,11 @@ try {
   console.log("STOCK PI (fixture data):\n" + [...stockEditor.render(100), ...stockFooter.render(100)].map(plain).join("\n"));
   console.log("CUSTOM PI (same context):\n" + [...editor.render(100), ...footer.render(100)].map(plain).join("\n"));
   await emit("session_shutdown");
-  const tmuxBin = join(agentDir, "bin", "tmux");
-  const probe = join(testHome, "probe");
-  writeFileSync(tmuxBin, '#!/bin/sh\ncat "$HOME/probe"\n', { mode: 0o700 });
-  async function waitForWindow(expected) {
-    const deadline = new Date().getTime() + 3000;
-    while (ownSession().window !== expected && new Date().getTime() < deadline) await delay(20);
-    assert.equal(ownSession().window, expected);
-  }
-  process.env.PATH = join(agentDir, "bin") + ":" + savedEnv.PATH;
-  process.env.TMUX = "fixture";
-  process.env.TMUX_PANE = "%42";
-  const unfocused = "@42 0 %42 attached,UTF-8 0\n@43 0 %43 attached,focused,UTF-8 0\n";
-  writeFileSync(probe, "@42 3\n" + unfocused);
-  await modeEvent("session_start");
-  const registry = globalThis[Symbol.for("@agegr/pi-web/session-liveness/v1")];
-  let children = 0, wakePending = false;
-  registry.register({ name: "pi-subagents", sessionId: "another-session", isActive: () => true });
-  registry.register({ name: "pi-subagents", sessionId: "frame-test", isActive: () => children > 0 || wakePending });
-  await emit("session_start");
-  await emit("agent_start");
-  await emit("message_end", { message: assistant() });
-  await emit("agent_settled", { aborted: false });
-  await waitForWindow("3");
-  children = 2;
-  mountFleetSummary(["2 active agents · ↓/← to inspect"]);
-  assert.match(fleetFrame().join("\n"), /2 agents ↓/);
-  events.emit("subagent:async-started", { id: "delegation" });
-  await delay(0);
-  assert.equal(ownSession().state, "running", "slash launch from an idle parent");
-  assert.equal(ownSession().window, undefined);
-  await emit("agent_start");
-  await emit("message_end", { message: assistant() });
-  await emit("agent_settled", { aborted: false });
-  assert.equal(ownSession().state, "running", "launch acknowledgment is not the final reply");
-  children--;
-  await emit("agent_start");
-  await emit("message_end", { message: assistant() });
-  await emit("agent_settled", { aborted: false });
-  assert.equal(ownSession().state, "running", "partial report still has a live sibling");
-  children--; wakePending = true;
-  await emit("ui_prompt_end");
-  assert.equal(ownSession().state, "running", "the last child finished but its wake is still pending");
-  await delay(120);
-  assert.equal(ownSession().window, undefined);
-  await emit("agent_start");
-  wakePending = false;
-  await emit("message_end", { message: assistant({ content: [] }) });
-  await emit("agent_settled", { aborted: false });
-  await delay(120);
-  assert.equal(ownSession().window, undefined, "silent settlement has no report to read");
-  await emit("agent_start");
-  await emit("agent_settled", { aborted: true });
-  assert.equal(ownSession().window, undefined);
-  await emit("agent_start");
-  await emit("message_end", { message: assistant() });
-  await emit("agent_settled", { aborted: false });
-  assert.equal(ownSession().state, "idle");
-  mountFleetSummary(["Async runs 1/10 · ↓ 0 tokens · ↓/← to inspect"]);
-  assert.doesNotMatch(fleetFrame().join("\n"), /agents? ↓|Async runs/);
-  await waitForWindow("3");
-  await modeEvent("session_shutdown", { reason: "reload" });
-  assert.equal(globalThis[Symbol.for("@agegr/pi-web/session-liveness/v1")], undefined);
-  writeFileSync(probe, "@42 0\n" + unfocused);
-  await waitForWindow("0");
-  assert.doesNotMatch(fleetFrame().join("\n"), /agents? ↓|Async runs/, "unread completion does not restore the idle count");
-  fleetCtx.ui.setWidget(fleetWidget, undefined);
-  writeFileSync(probe, "@42 0\n@42 0 %42 attached,focused,UTF-8 0\n");
-  await waitForWindow(undefined);
-  await emit("ui_prompt_start");
-  await waitForWindow("0");
-  writeFileSync(probe, "@42 7\n@42 0 %42 attached,focused,UTF-8 0\n");
-  await waitForWindow("7");
-  await emit("ui_prompt_end");
-  assert.equal(ownSession().window, undefined);
-  await emit("session_shutdown");
   ctx.mode = "rpc";
   await emit("session_start");
   await emit("agent_start");
   assert.equal(existsSync(sessionFile), false, "noninteractive Pi must not publish a live session");
-  console.log("PASS: Pi loader/editor/renderer, shared limits, attention windows, unread completion and focus acknowledgment, timings, narrow widths and cleanup");
+  console.log("PASS: Pi loader/editor/renderer, shared limits, no session heartbeat, timings, narrow widths and cleanup");
 } finally {
   await emit("session_shutdown");
   assert.equal(existsSync(join(agentDir, "cache", "statusline", "sessions", `${process.pid}.json`)), false);

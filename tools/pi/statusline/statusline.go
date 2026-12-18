@@ -56,7 +56,8 @@ const (
 	trendLag    = 900  // how far back the deviation is compared against for the trend
 	trendMinSec = 300  // smaller shifts are noise
 	weekSeconds = 7 * 24 * 3600
-	weekWarnSec = 16 * 3600 // One day minus eight hours of sleep.
+	weekWarnSec = 8 * 3600
+	weekRedSec  = 16 * 3600 // One day minus eight hours of sleep.
 	limitWindow = 900       // rate averaging window, sec
 	idleWindow  = 300       // silence longer than this means spending stopped
 	// Reject five-hour resets more than one window plus a tolerance ahead.
@@ -261,10 +262,14 @@ func fmtDev(s int64) string {
 	if s < 60 {
 		return "0м"
 	}
-	if s >= 3600 {
-		return fmt.Sprintf("%s%dч%02dм", sign, s/3600, (s%3600)/60)
+	return sign + fmtMinutes(s/60)
+}
+
+func fmtMinutes(minutes int64) string {
+	if minutes >= 60 {
+		return fmt.Sprintf("%dч%02dм", minutes/60, minutes%60)
 	}
-	return fmt.Sprintf("%s%dм", sign, s/60)
+	return fmt.Sprintf("%dм", minutes)
 }
 
 func usageColor(pct, yellowAt, redAt int64) string {
@@ -546,23 +551,26 @@ func computeLimits(g glyphSet, now int64, wantETA bool, fields statuslineFields,
 	weekSeg := ""
 	if fields.weekPct != nil {
 		used := *fields.weekPct
-		color, deficit := dim, ""
+		color, detail := dim, ""
 		if fields.weekReset != nil {
 			untilReset := *fields.weekReset - now
 			elapsed := weekSeconds - untilReset
 			if elapsed >= 0 && untilReset > 0 {
 				// Convert overspend against the linear budget into hours of that budget.
 				over := used*weekSeconds/100 - float64(elapsed)
-				if over > 0 {
+				if used >= 100 {
+					color = danger
+					detail = " " + g.refresh + " " + fmtMinutes((untilReset+59)/60)
+				} else if over >= min(weekWarnSec, float64(untilReset)/4) {
 					color = warn
-					if over > weekWarnSec {
+					if over >= min(weekRedSec, float64(untilReset)/2) {
 						color = danger
 					}
-					deficit = " " + fmtDev(-int64(over))
+					detail = " " + fmtDev(-int64(over))
 				}
 			}
 		}
-		weekSeg = color + g.week + " " + strconv.FormatInt(int64(used), 10) + "%" + deficit + reset
+		weekSeg = color + g.week + " " + strconv.FormatInt(int64(used), 10) + "%" + detail + reset
 	}
 
 	segs := fiveSeg
@@ -693,11 +701,6 @@ func runStatusline(args []string) {
 		}
 	}
 
-	badgeSeg := ""
-	if badge := attentionBadge(); badge != "" {
-		badgeSeg = yellow + badge + reset
-	}
-
 	styleSeg := ""
 	if fields.styleName != "default" {
 		styleSeg = gray + "⊙ " + fields.styleName + reset
@@ -709,10 +712,10 @@ func runStatusline(args []string) {
 	if !segments {
 		left = add(left, ctxSeg)
 	}
-	right := badgeSeg
+	right := ""
 	if cols >= 100 {
 		left = add(left, styleSeg)
-		right = add(cacheSeg, right)
+		right = cacheSeg
 	}
 	if segments {
 		_ = json.NewEncoder(os.Stdout).Encode([3]string{left, right, limits})

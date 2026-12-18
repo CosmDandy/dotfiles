@@ -123,8 +123,7 @@ relative speedup is what carries over, not the absolute millisecond count.
 ## Switching things over
 
 `tools/claude/settings.json` uses `wrapper.sh <subcommand>` for the opsctx
-and bashhint hooks and the status line. The shared tmux config uses
-`pi-statusline --tmux-badges` instead of the legacy `pane-title` subcommand.
+and bashhint hooks and the status line. The shared tmux config no longer sets terminal titles.
 The replaced scripts are gone — see the original switch for the 70/70 parity run that
 gated it (71/71 after a follow-up fix added a regression case — see git
 log). `wrapper.sh` execs `./claude-cli` next to itself and exits 0

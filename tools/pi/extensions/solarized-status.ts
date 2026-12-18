@@ -1,12 +1,11 @@
 import { CustomEditor, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Marked, mixColors, rgbColor, Text, truncateToWidth, visibleWidth, wrapTextWithAnsi, type StackEntry, type TuiMouseEvent } from "@earendil-works/pi-tui";
 import { execFile, spawn } from "node:child_process";
-import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { fleetFooterEvent, type FleetFooterUpdate } from "../subagents/fleet-footer.ts";
-import { subagentLivenessEvent } from "../subagents/session-liveness.ts";
 
 const agentColors: Record<string, ReturnType<typeof rgbColor>[]> = {
   A10: [rgbColor(137, 111, 112), rgbColor(146, 122, 118)],
@@ -228,35 +227,11 @@ export default function (pi: ExtensionAPI) {
   let refresh: ((snapshot?: { provider: string; windows: ObservedLimits }) => void) | undefined;
   let redraw: (() => void) | undefined;
   let busy = false;
-  let waitingForUser = false;
-  let subagentsLive: (() => boolean) | undefined;
-  let awaitingReport = false, parentReplied = false;
-  pi.events.on(subagentLivenessEvent, probe => { subagentsLive = probe as () => boolean; });
-  let doneAt: number | undefined;
-  let unreadWindow: string | undefined;
-  let checkPane: (() => void) | undefined;
-  let sessionTimer: ReturnType<typeof setInterval> | undefined, paneTimer: ReturnType<typeof setInterval> | undefined;
+  let paneTimer: ReturnType<typeof setInterval> | undefined;
+  let refreshTimer: ReturnType<typeof setInterval> | undefined;
   let hidden = false, activeCards = false;
   pi.events.on("dotfiles:active-chat-cards", value => { activeCards = value === true; });
-  const sessionsDir = join(root, "cache", "statusline", "sessions");
-  const sessionFile = join(sessionsDir, `${process.pid}.json`);
   let sessionContext: ExtensionContext | undefined;
-  function publishSession(live = subagentsLive?.() === true) {
-    if (sessionContext?.mode !== "tui") return;
-    if (live) {
-      awaitingReport = true;
-      doneAt = undefined;
-      if (!waitingForUser) unreadWindow = undefined;
-    }
-    writeFileSync(sessionFile + ".tmp", JSON.stringify({
-      pid: process.pid, at: Date.now(),
-      state: waitingForUser ? "waiting" : busy || live ? "running" : "idle",
-      window: unreadWindow,
-    }), { mode: 0o600 });
-    renameSync(sessionFile + ".tmp", sessionFile);
-  }
-  // Slash launches can start while the parent is idle; sample after the package handles the event.
-  pi.events.on("subagent:async-started", () => queueMicrotask(() => publishSession()));
   let generatingSince: number | undefined;
   let stream: { firstOutput?: number; firstText?: number; lastText?: number; textChunks: number; toolCall: boolean } = { textChunks: 0, toolCall: false };
   let lastResponse: {
@@ -603,37 +578,23 @@ export default function (pi: ExtensionAPI) {
     error = false;
     interrupted = false;
     activeTools.clear();
-    waitingForUser = false;
     sessionContext = ctx;
     const pane = process.env.TMUX && process.env.TMUX_PANE;
     if (ctx.mode === "tui" && pane && /^%\d+$/.test(pane)) {
       let checking = false;
       // Card visibility survives footer replacement, including switching to the stock footer.
-      checkPane = () => {
-        if (checking || (!doneAt && !waitingForUser && !busy && generatingSince === undefined && !activeCards && !hidden)) return;
+      const checkPane = () => {
+        if (checking || (!busy && generatingSince === undefined && !activeCards && !hidden)) return;
         checking = true;
-        const checkedDone = doneAt;
-        execFile("tmux", ["display-message", "-p", "-t", pane, "#{window_id} #{window_index}",
-          ";", "list-clients", "-F", "#{window_id} #{window_zoomed_flag} #{pane_id} #{client_flags} #{pane_in_mode}"],
+        execFile("tmux", ["display-message", "-p", "-t", pane, "#{window_id}",
+          ";", "list-clients", "-F", "#{window_id} #{window_zoomed_flag} #{pane_id}"],
         { timeout: 800 }, (error, stdout) => {
           checking = false;
           if (sessionContext !== ctx) return;
           const [target, ...rows] = stdout.trimEnd().split("\n");
-          const window = /^(@\d+) (\d+)$/.exec(target);
-          const clients = rows.map(row => /^(@\d+) ([01]) (%\d+) (\S+) ([01])$/.exec(row));
-          if (!error && window && (waitingForUser || (checkedDone && doneAt === checkedDone))) {
-            const seen = clients.some(client => client && client[3] === pane &&
-              client[4].split(",").includes("focused") && client[5] === "0");
-            if (seen) doneAt = undefined;
-            const nextWindow = waitingForUser || !seen ? window[2] : undefined;
-            if (unreadWindow !== nextWindow) {
-              unreadWindow = nextWindow;
-              publishSession();
-              refresh?.();
-            }
-          }
-          const nextHidden = !error && window !== null && clients.every(client => client &&
-            (client[1] !== window[1] || (client[2] === "1" && client[3] !== pane)));
+          const clients = rows.map(row => /^(@\d+) ([01]) (%\d+)$/.exec(row));
+          const nextHidden = !error && /^@\d+$/.test(target) && clients.every(client => client &&
+            (client[1] !== target || (client[2] === "1" && client[3] !== pane)));
           if (hidden === nextHidden) return;
           hidden = nextHidden;
           pi.events.emit("dotfiles:pane-hidden", hidden);
@@ -645,10 +606,8 @@ export default function (pi: ExtensionAPI) {
     }
     if (ctx.mode === "tui") {
       ctx.ui.setHiddenThinkingLabel("");
-      mkdirSync(sessionsDir, { recursive: true, mode: 0o700 });
-      publishSession();
-      sessionTimer = setInterval(() => { publishSession(); refresh?.(); }, 15000);
-      sessionTimer.unref();
+      refreshTimer = setInterval(() => refresh?.(), 15000);
+      refreshTimer.unref();
     }
     install(ctx);
   });
@@ -656,11 +615,7 @@ export default function (pi: ExtensionAPI) {
   pi.on("agent_start", () => {
     startTiming();
     busy = true;
-    doneAt = undefined;
-    if (!waitingForUser) unreadWindow = undefined;
     breathStart = performance.now();
-    parentReplied = false;
-    publishSession();
     error = false;
     interrupted = false;
     redraw?.();
@@ -671,10 +626,6 @@ export default function (pi: ExtensionAPI) {
     redraw?.();
   });
   pi.on("message_start", event => {
-    if (event.message.role === "custom" && event.message.customType === "subagent-notify") {
-      awaitingReport = true;
-      parentReplied = false;
-    }
     if (event.message.role !== "assistant") return;
     // Provider timestamps include server wait before the stream's start event.
     const beforeStart = Math.max(0, Date.now() - event.message.timestamp);
@@ -722,14 +673,6 @@ export default function (pi: ExtensionAPI) {
     generatingSince = undefined;
     interrupted = event.aborted;
     activeTools.clear();
-    const live = subagentsLive?.() === true;
-    if (!live && !event.aborted && (!awaitingReport || parentReplied)) {
-      if (checkPane) doneAt = Date.now();
-      awaitingReport = false;
-    }
-    publishSession(live);
-    // Fullscreen Pi consumes terminal focus sequences before extension input listeners.
-    checkPane?.();
     redraw?.();
   });
   function publishLimits(provider: string, model: string | undefined, next: ParsedLimits, diagnostic: object) {
@@ -775,7 +718,6 @@ export default function (pi: ExtensionAPI) {
       }
       generatingSince = undefined;
       const failed = message.stopReason === "error" || message.stopReason === "aborted";
-      parentReplied = message.stopReason === "stop" && message.content.some(part => part.type === "text" && part.text.trim() !== "");
       if (message.stopReason === "error") error = true;
       if (elapsed !== undefined && elapsed > 0) {
         const reasoning = message.usage.reasoning;
@@ -801,26 +743,10 @@ export default function (pi: ExtensionAPI) {
     redraw?.();
   });
   pi.on("turn_end", () => refresh?.());
-  pi.on("ui_prompt_start", () => {
-    waitingForUser = true;
-    publishSession();
-    checkPane?.();
-  });
-  pi.on("ui_prompt_end", () => {
-    waitingForUser = false;
-    if (!doneAt) unreadWindow = undefined;
-    publishSession();
-    refresh?.();
-  });
   pi.on("session_shutdown", () => {
-    clearInterval(sessionTimer);
+    clearInterval(refreshTimer);
     clearInterval(paneTimer);
-    hidden = activeCards = awaitingReport = parentReplied = false;
-    subagentsLive = undefined;
-    doneAt = undefined;
-    unreadWindow = undefined;
-    checkPane = undefined;
-    if (sessionContext?.mode === "tui") rmSync(sessionFile, { force: true });
+    hidden = activeCards = false;
     sessionContext = undefined;
   });
   pi.on("session_compact", () => refresh?.());

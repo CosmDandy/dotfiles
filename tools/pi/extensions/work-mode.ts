@@ -5,7 +5,6 @@ import { pathToFileURL } from "node:url";
 import { getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { fleetFooterContext } from "../subagents/fleet-footer.ts";
 import { bindProgress, registerProgressReader } from "../agents/progress.ts";
-import { registerTuiLiveness } from "../subagents/session-liveness.ts";
 
 const childTools = ["read", "grep", "find", "ls", "bash", "edit", "write", "contact_supervisor", "report_progress"];
 const launchDenied = "Enable Agents with Option+G before launching a subagent.";
@@ -43,7 +42,6 @@ export default async function (pi: ExtensionAPI) {
     existsSync(entry) ? (await load(join(packageDir, "src", "api", "capability-ceiling.js"))).registerSubagentCapabilityCeiling : undefined;
 
   if (registerCeiling) {
-    registerTuiLiveness(pi);
     registerProgressReader(pi);
     agentTools.add("agent_progress");
     const { default: registerSubagents } = await load(entry);

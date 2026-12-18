@@ -1,0 +1,241 @@
+import base64
+import json
+import os
+import re
+from pathlib import Path
+import subprocess as sp
+import shlex
+import tempfile
+import time
+
+script = Path(__file__).with_name('activity.lua').read_text()
+env = {k: v for k, v in os.environ.items() if not k.startswith('REX_')}
+
+
+def wait(check):
+    deadline = time.monotonic() + 6
+    while time.monotonic() < deadline:
+        assert server.poll() is None
+        if watcher:
+            assert watcher.poll() is None
+        if check():
+            return
+        time.sleep(.05)
+    raise AssertionError((labels(), log.read_text() if log.exists() else 'no events'))
+
+
+def call(*args):
+    return sp.check_output([*cli, *args], env=env, text=True, timeout=5).strip()
+
+
+def labels():
+    view = json.loads(call('session', 'inspect', sid, '--json'))
+    return [view['label'], *(window['label'].replace('\u2063', '') for window in view['windows'])]
+
+
+def status(block, state, app='pi', key='', title='', msg='', progress=None):
+    report = f'app={app}:state={state}' + (f':id={key}' if key else '')
+    for k, value in [('title', title), ('msg', msg)]:
+        if value:
+            report += ':' + k + '=' + base64.b64encode(value.encode()).decode()
+    if progress is not None:
+        report += f':progress={progress}'
+    call('send', '-b', block, f"printf '\\033]7501;{report}\\007'")
+    call('send-key', '-b', block, 'enter')
+
+
+with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
+    env['HOME'] = tmp
+    log = Path(tmp, 'events')
+    endpoint = 'unix://' + tmp + '/server.sock'
+    cli = ['rex', '-S', endpoint, '--autostart=false']
+    server = sp.Popen(['rex', 'server', 'run', '--config', tmp + '/none', '--listen', endpoint,
+                       '--state-dir', tmp + '/state', '--restore=false', '--log-level', 'warn'], env=env)
+    watcher = None
+    try:
+        wait(lambda: Path(tmp, 'server.sock').exists())
+        shell = ['--json', '--shell=none', '--', '/bin/zsh', '-f']
+        created = json.loads(call('new', 'dotfiles', *shell))
+        sid = created['session_id']
+        first = created['initial_windows'][0]['block_ids'][0]
+        second = json.loads(call('window', 'new', '-s', sid, 'Review', *shell))['block_ids'][0]
+        fixture = '''
+local call = rex.call
+local function log(line)
+    local f = assert(io.open(rex.args.file, 'a'))
+    f:write(line .. '\\n')
+    f:close()
+end
+rex.call = function(method, args)
+    if method == 'client.list' then
+        local function client(id,session)
+            return {client_id=id,info={kind='app',platform='macos'},connection_state='connected',session_ids={session}}
+        end
+        return {clients={{connection_state='connected'},client('here',rex.args.sid),client('other','unrelated')}}
+    elseif method == 'client.perform' then
+        assert(args.action == 'client.tab.unread' and args.args.unread == true)
+        assert(args.client_id == 'here' and args.session_id == rex.args.sid)
+        log(args.args.block_id)
+        return {}
+    end
+    return call(method,args)
+end
+rex.after(0,function() log('ready') end)
+'''
+        gallery = Path(__file__).with_name('demo.zsh').read_text()
+        scenes = re.findall(r"^\s*'([a-z0-9]+)\|([^|]+)\|[^']+'$", gallery, re.M)
+        assert len(dict(scenes)) == 38 and not {'claude', 'codex'} & dict(scenes).keys()
+        checks = '''
+for _, scene in ipairs(rex.args.scenes) do
+    local item = { app = scene[1], state = 'working', msg = '', title = '' }
+    item.started = os.time() - 2
+    for i, symbol in ipairs({ "⠋", "⠙", "⠸", "⠴", "⠦", "⠇" }) do
+        phase = i
+        assert(caption({}, nil, item, 24) == scene[2] .. ' ' .. symbol .. marker, scene[1])
+    end
+    item.progress = 65
+    assert(caption({}, nil, item, 24) == scene[2] .. ' · 65%' .. marker, scene[1])
+    item.started = os.time() - 70
+    local minutes = ({nix=true, terraform=true, ansible=true, scp=true, rsync=true})[scene[1]]
+    assert(caption({}, nil, item, 24) == scene[2] .. ' · 65%' .. (minutes and ' · 1m' or '') .. marker, scene[1])
+    item.progress, item.state = nil, 'done'
+    assert(caption({}, nil, item, 24) == scene[2] .. marker, scene[1])
+end
+for app, key in pairs({ docker = 'build', glab = 'ci', gh = 'ci' }) do
+    local item = { app = app, key = key, state = 'working', started = os.time() - 65, msg = '', title = '' }
+    assert(caption({}, nil, item, 24):find(' · 1m', 1, true))
+end
+'''
+        watcher = sp.Popen([*cli, 'do', '-e', fixture + script + checks, '--all', '--fail-fast',
+                            '--args', json.dumps({'file': str(log), 'sid': sid, 'scenes': scenes})], env=env)
+        wait(lambda: log.exists() and 'ready' in log.read_text())
+        status(second, 'blocked')
+        status(second, 'error')
+        wait(lambda: labels()[2] == '✗ Review')
+        status(second, 'blocked')
+        wait(lambda: labels()[2] == 'Review')
+        status(first, 'working', msg='Fix auth')
+        wait(lambda: labels()[1].startswith('pi · Fix auth '))
+        frame = labels()[1]
+        wait(lambda: labels()[1].startswith('pi · Fix auth ') and labels()[1] != frame)
+        status(first, 'done')
+        wait(lambda: labels()[1] == 'pi')
+        status(first, 'done')
+        status(first, 'working', 'shell', 'short')
+        status(first, 'done', 'shell', 'short')
+        status(first, 'working', 'glab', 'ci', progress=65)
+        wait(lambda: labels()[1] == 'GitLab · 65%')
+        status(first, 'blocked', 'glab', 'ci')
+        wait(lambda: labels()[1] == 'GitLab')
+        status(first, 'error', 'glab', 'ci')
+        wait(lambda: labels()[1] == '✗ GitLab')
+        call('focus', '-s', sid, first)
+        status(second, 'done')
+        wait(lambda: len(log.read_text().splitlines()) >= 5)
+        wait(lambda: labels()[1] != '✗ GitLab')
+        wait(lambda: labels()[2] == 'Review')
+        assert labels()[0] == 'dotfiles'
+        assert json.loads(call('session', 'inspect', sid, '--json'))['windows'][1]['label'] == 'Review'
+        assert log.read_text().splitlines() == ['ready', first, first, first, second], log.read_text()
+        status(first, 'working', 'ansible', 'command', msg='Play 1 · Task 3/8 · setup')
+        wait(lambda: labels()[1] == 'Ansible · 3/8')
+        status(first, 'done', 'ansible', 'command')
+        wait(lambda: labels()[1] == 'Ansible')
+        wait(lambda: labels()[1] != 'Ansible')
+        status(first, 'done', 'glab', 'ci')
+        wait(lambda: labels()[1] == 'GitLab')
+        status(first, 'idle', 'glab', 'ci')
+        status(first, 'idle', 'shell', 'location', title='backend · feat/auth')
+        wait(lambda: labels()[1] == 'backend · feat/auth')
+        status(first, 'idle', 'ssh', 'connection', title='PROD · db-01')
+        wait(lambda: labels()[1] == '⚠ PROD · db-01')
+        status(first, 'idle', 'shell', 'location', title='backend')
+        status(first, 'idle', 'ssh', 'connection', title='dev-01')
+        wait(lambda: labels()[1] == '󰒋 dev-01')
+        status(first, 'working', 'ansible', 'command', msg='Play 1 · Task 3/8 · setup')
+        wait(lambda: labels()[1] == '󰒋 dev-01 · Ansible · 3/8')
+        status(first, 'error', 'docker', 'command')
+        wait(lambda: labels()[1] == '󰒋 dev-01 · ✗ Docker')
+        status(first, 'idle', 'docker', 'command')
+        status(first, 'idle', 'ssh', 'connection')
+        wait(lambda: labels()[1] == 'backend')
+        root = Path(__file__).resolve().parents[2]
+        def execute(command):
+            call('send', '-b', first, command)
+            call('send-key', '-b', first, 'enter')
+        repo = Path(tmp, 'project')
+        sp.run(['git', 'init', '-q', '-b', 'feat/test', repo], check=True)
+        execute(f'cd {repo}; source {shlex.quote(str(root / "tools/zsh/conf.d/terminal-context.zsh"))}')
+        wait(lambda: labels()[1] == 'project · feat/test')
+        execute('ACTIVITY_PROD_HOSTS=db-01; _terminal_connection "ssh -p 2222 user@db-01"; sleep 2')
+        wait(lambda: labels()[1] == '⚠ PROD · db-01')
+        wait(lambda: labels()[1] == 'project · feat/test')
+        watcher.terminate()
+        watcher.wait(timeout=5)
+        watcher = sp.Popen(watcher.args, env=env)
+        execute('git symbolic-ref HEAD refs/heads/main')
+        wait(lambda: labels()[1] == 'project')
+        execute('git symbolic-ref HEAD refs/heads/feat/test')
+        wait(lambda: labels()[1] == 'project · feat/test')
+        execute(f'nvim -u NONE -i NONE -c "luafile {root}/tools/nvim/lua/config/options.lua" main.go')
+        wait(lambda: labels()[1] == 'nvim · main.go')
+        execute(':tabnew')
+        wait(lambda: labels()[1] == 'nvim')
+        execute(':tabclose')
+        wait(lambda: labels()[1] == 'nvim · main.go')
+        execute(':setfiletype oil')
+        wait(lambda: labels()[1] == 'nvim')
+        execute(':qa!')
+        wait(lambda: labels()[1] == 'project · feat/test')
+        print('PASS: native Rex events, focus, deduplication, timers, SSH, Git, Neovim, manual labels and restoration')
+        Path(tmp, '.dotfiles').symlink_to(root)
+        socket = tmp + '/tmux.sock'
+        def mux(*args):
+            return sp.check_output(['tmux', '-S', socket, *args], env=env, text=True, timeout=4).strip()
+        def send(pane, command):
+            mux('send-keys', '-t', pane, command, 'Enter')
+        execute(f'HOME={tmp} tmux -S {socket} -f {root}/tools/tmux/.tmux.conf new-session "/bin/zsh -f"')
+        wait(lambda: labels()[1] == 'tmux')
+        try:
+            mux('new-window', '-d', '/bin/zsh -f')
+            wait(lambda: mux('list-panes', '-a', '-F', '#{pane_pipe}').splitlines() == ['1', '1'])
+            send('%0', f'source {root}/tools/zsh/conf.d/terminal-context.zsh')
+            wait(lambda: labels()[1] == 'project · feat/test')
+            assert mux('show-environment', '-g', 'PI_PROGRAM_STATUS') == 'PI_PROGRAM_STATUS=1'
+            mux('split-window', '-d', '/bin/zsh -f')
+            send('%2', r"printf '\033]7501;app=terraform:state=working\007'")
+            mux('select-pane', '-t', '%2')
+            wait(lambda: labels()[1].startswith('Terraform'))
+            mux('select-pane', '-t', '%0')
+            wait(lambda: labels()[1] == 'project · feat/test')
+            send('%1', r"printf '\033]7501;app=pi:state=blocked\033\\'")
+            wait(lambda: log.read_text().splitlines()[-1] == first)
+            assert labels()[1] == 'project · feat/test'
+            mux('select-window', '-t', ':2')
+            wait(lambda: labels()[1] == 'pi')
+            mux('select-window', '-t', ':1')
+            wait(lambda: labels()[1] == 'project · feat/test')
+            send('%0', f'source {root}/tools/zsh/conf.d/activity.zsh; nix() {{ sleep 3; }}; activity nix build')
+            wait(lambda: labels()[1].startswith('Nix'))
+            mux('select-window', '-t', ':2')
+            wait(lambda: labels()[1] == 'pi')
+            mux('detach-client', '-s', mux('display-message', '-p', '#{session_id}'))
+            wait(lambda: labels()[1] == 'project · feat/test')
+            before = log.read_text()
+            assert not mux('list-clients')
+            send('%1', r"printf '\033]7501;app=pi:state=error\007'; tmux wait-for -S emitted")
+            mux('wait-for', 'emitted')
+            wait(lambda: mux('display-message', '-pt', '%0', '#{pane_current_command}') == 'zsh')
+            execute(f'HOME={tmp} tmux -S {socket} attach')
+            wait(lambda: labels()[1] == 'tmux')
+            send('%1', r"printf '\033]7501;app=pi:state=working\007'")
+            wait(lambda: labels()[1].startswith('pi '))
+            assert log.read_text() == before
+            print('PASS: tmux visible and hidden windows, splits, detach and reattach without replay')
+        finally:
+            mux('kill-server')
+    finally:
+        for process in [watcher, server]:
+            if process and process.poll() is None:
+                process.terminate()
+                process.wait(timeout=5)

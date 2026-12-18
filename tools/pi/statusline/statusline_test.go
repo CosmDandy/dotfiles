@@ -8,29 +8,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 )
 
 func renderStatus(t *testing.T, payload string, columns string, args ...string) string {
 	t.Helper()
-	return renderWindow(t, "", payload, columns, args...)
-}
-
-func renderWindow(t *testing.T, window, payload, columns string, args ...string) string {
-	t.Helper()
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	if window != "" {
-		dir := filepath.Join(home, ".pi", "agent", "cache", "statusline", "sessions")
-		if err := os.MkdirAll(dir, 0700); err != nil {
-			t.Fatal(err)
-		}
-		pid := os.Getpid()
-		body := fmt.Sprintf(`{"pid":%d,"at":%d,"state":"waiting","window":%q}`, pid, time.Now().UnixMilli(), window)
-		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("%d.json", pid)), []byte(body), 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
+	t.Setenv("HOME", t.TempDir())
 	t.Setenv("TMPDIR", t.TempDir())
 	t.Setenv("COLUMNS", columns)
 	t.Setenv("CLAUDE_STATUSLINE_GLYPHS", "ascii")
@@ -91,9 +73,9 @@ func TestEffortIsColoredLowercaseWithoutIcons(t *testing.T) {
 }
 
 func TestRibbonLayout(t *testing.T) {
-	out := renderWindow(t, "3", `{"model":{"display_name":"GPT-6.1 SOL"},"effort":{"level":"medium"},"thinking":{"enabled":true},"context_window":{"used_percentage":24},"cost":{"total_cost_usd":12.34},"rate_limits":{"five_hour":{"used_percentage":42,"resets_at":1003600},"seven_day":{"used_percentage":20,"resets_at":1500000}}}`, "151")
+	out := renderStatus(t, `{"model":{"display_name":"GPT-6.1 SOL"},"effort":{"level":"medium"},"thinking":{"enabled":true},"context_window":{"used_percentage":24},"cost":{"total_cost_usd":12.34},"rate_limits":{"five_hour":{"used_percentage":42,"resets_at":1003600},"seven_day":{"used_percentage":20,"resets_at":1500000}}}`, "151")
 	plain := ansiRe.ReplaceAllString(out, "")
-	if !strings.HasPrefix(plain, "GPT-6.1 SOL · medium · 24%") || !strings.Contains(plain, "○ 3 · 5h 42%") || !strings.Contains(plain, "7d 20%") {
+	if !strings.HasPrefix(plain, "GPT-6.1 SOL · medium · 24%") || !strings.Contains(plain, "5h 42%") || !strings.Contains(plain, "7d 20%") {
 		t.Fatal(plain)
 	}
 	for _, forbidden := range []string{"$", "you lose", "░", "█", "*", "\n", "identity"} {
@@ -107,12 +89,12 @@ func TestRibbonLayout(t *testing.T) {
 }
 
 func TestRibbonSegments(t *testing.T) {
-	out := renderWindow(t, "3", `{"context_window":{"current_usage":{"input_tokens":80,"cache_read_input_tokens":20}},"rate_limits":{"five_hour":{"used_percentage":42},"seven_day":{"used_percentage":20}}}`, "151", "--segments")
+	out := renderStatus(t, `{"context_window":{"current_usage":{"input_tokens":80,"cache_read_input_tokens":20}},"rate_limits":{"five_hour":{"used_percentage":42},"seven_day":{"used_percentage":20}}}`, "151", "--segments")
 	var segments [3]string
 	if err := json.Unmarshal([]byte(out), &segments); err != nil {
 		t.Fatal(err)
 	}
-	for i, want := range []string{"Pi", "◎ 20% · ○ 3", "5h 42% · 7d 20%"} {
+	for i, want := range []string{"Pi", "◎ 20%", "5h 42% · 7d 20%"} {
 		if got := ansiRe.ReplaceAllString(segments[i], ""); got != want {
 			t.Errorf("segment %d: got %q, want %q", i, got, want)
 		}
@@ -145,22 +127,33 @@ func TestWeeklyBudget(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
 		used       float64
-		elapsed    int64
+		untilReset int64
 		color, end string
 	}{
 		{"under budget", 49, 84 * 3600, dim, ""},
 		{"on schedule", 50, 84 * 3600, dim, ""},
-		{"exactly 16h over", 50, 68 * 3600, warn, " -16ч00м"},
-		{"fractional percent crosses threshold", 50.1, 68 * 3600, danger, " -16ч10м"},
-		{"fractional overspend", 1.13, 6800, warn, " 0м"},
-		{"deficit without countdown", 32, 31*3600 + 41*60, danger, " -22ч04м"},
-		{"large deficit", 75, 100*3600 + 48*60, danger, " -25ч12м"},
-		{"nearly exhausted", 99.9, 120 * 3600, danger, " -47ч49м"},
-		{"first hour", 75, 3600, danger, " -125ч00м"},
-		{"already exhausted", 100, 120 * 3600, danger, " -48ч00м"},
+		{"small deficit", 47, 91*3600 + 20*60 + 24, dim, ""},
+		{"below 8h", 50, 92*3600 - 1, dim, ""},
+		{"exactly 8h", 50, 92 * 3600, warn, " -8ч00м"},
+		{"below 16h", 50, 100*3600 - 1, warn, " -15ч59м"},
+		{"exactly 16h", 50, 100 * 3600, danger, " -16ч00м"},
+		{"fractional percent crosses threshold", 50.1, 92 * 3600, warn, " -8ч10м"},
+		{"fractional overspend", 1.13, weekSeconds - 6800, dim, ""},
+		{"below quarter", 96.25, 8*3600 + 24*60 - 1, dim, ""},
+		{"exactly quarter", 96.25, 8*3600 + 24*60, warn, " -2ч06м"},
+		{"below half", 96.25, 12*3600 + 36*60 - 1, warn, " -6ч17м"},
+		{"exactly half", 96.25, 12*3600 + 36*60, danger, " -6ч18м"},
+		{"five hours left", 98, 5 * 3600, warn, " -1ч38м"},
+		{"large deficit", 75, 67*3600 + 12*60, danger, " -25ч12м"},
+		{"nearly exhausted", 99.9, 48 * 3600, danger, " -47ч49м"},
+		{"first hour", 75, 167 * 3600, danger, " -125ч00м"},
+		{"exhausted", 100, 3*3600 + 20*60, danger, " reset 3ч20м"},
+		{"last seconds", 100, 12, danger, " reset 1м"},
+		{"expired", 100, 0, dim, ""},
+		{"invalid reset", 100, weekSeconds + 1, dim, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			out := renderStatus(t, fmt.Sprintf(`{"rate_limits":{"seven_day":{"used_percentage":%.2f,"resets_at":%d}}}`, tc.used, now+weekSeconds-tc.elapsed), "100")
+			out := renderStatus(t, fmt.Sprintf(`{"rate_limits":{"seven_day":{"used_percentage":%.2f,"resets_at":%d}}}`, tc.used, now+tc.untilReset), "100")
 			want := fmt.Sprintf("%s7d %d%%%s%s", tc.color, int(tc.used), tc.end, reset)
 			if !strings.Contains(out, want) {
 				t.Fatalf("missing %q in %q", want, out)
@@ -183,11 +176,11 @@ func TestExhaustedLimitUsesRefresh(t *testing.T) {
 	}
 }
 
-func TestNarrowRibbonKeepsIdentityAndSessions(t *testing.T) {
+func TestNarrowRibbonKeepsIdentity(t *testing.T) {
 	for _, width := range []string{"40", "60", "80", "100"} {
-		out := renderWindow(t, "3", `{"model":{"display_name":"GPT"},"effort":{"level":"high"},"context_window":{"used_percentage":24}}`, width)
+		out := renderStatus(t, `{"model":{"display_name":"GPT"},"effort":{"level":"high"},"context_window":{"used_percentage":24}}`, width)
 		plain := ansiRe.ReplaceAllString(out, "")
-		if !strings.HasPrefix(plain, "GPT · high · 24%") || !strings.Contains(plain, "○ 3") || strings.Contains(plain, "○ 0") {
+		if !strings.HasPrefix(plain, "GPT · high · 24%") || strings.Contains(plain, "○") {
 			t.Fatal(width, plain)
 		}
 	}
