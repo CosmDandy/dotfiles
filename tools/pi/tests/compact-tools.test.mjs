@@ -88,6 +88,7 @@ try {
     return c;
   });
   assert.deepEqual(rows(transcript), [" read ×3"]);
+  assert.equal(boldText(transcript.render(100).find(line => plain(line))), "read");
   const clickGroup = () => transcript.handleMouse({ type: "click", button: "left", x: 2, y: 1, screenX: 2, screenY: 1, width: 100, height: 2 });
   assert.equal(clickGroup().handled, true);
   assert.match(body(transcript), /^ read ×3.*one.*two.*three/s);
@@ -113,6 +114,7 @@ try {
   finish(scripts[1], "result", false, { calls: [{ ...reads[0], id: "second/1" }, { id: "second/2", name: "bash", status: "ok", args: '{"command":"pwd"}' }] });
   const groupHeader = " codemode ×2 · 10 read, 1 shell";
   assert.deepEqual(rows(transcript), [groupHeader]);
+  assert.equal(boldText(transcript.render(100).find(line => plain(line))), "codemode");
   assert.equal(clickGroup().handled, true);
   assert.match(body(transcript), /item-0.*item-8.*item-0.*shell · pwd/s);
   assert.equal(rows(transcript).filter(line => line.includes("✓ read")).length, 10);

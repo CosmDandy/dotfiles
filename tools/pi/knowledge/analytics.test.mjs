@@ -80,7 +80,7 @@ try {
     logPath: join(dir, 'mcp.log'),
     loadConfig: () => ({errors: [], servers: [{...entry, source:'fixture', config:{...entry.config, enabled:true}}]}),
   })({
-    on: (name, handler) => hooks.set(name, handler), registerCommand() {}, registerToolRenderer() {},
+    on: (name, handler) => hooks.set(name, handler), registerCommand() {}, registerToolRenderer() {}, registerPendingNamespace() {},
     getMcpServers: () => [], registerTool() {}, getAllTools: () => [], getActiveTools: () => [], setActiveTools() {},
   });
   const watchdog = setTimeout(() => { throw Error('MCP handshake timed out'); }, 5000);

@@ -32,6 +32,8 @@ jq -e --slurpfile defaults "$defaults" '
       then map(if . == "openai-codex/sol-medium" then "openai-codex/gpt-6.2-sol" else . end)
       else map(select(. != "openai-codex/sol-medium")) end
     else . end
+  | if .subagents.modelScope.allow == ["openai-codex/gpt-6.2-sol", "openai-codex/gpt-6.2-astra"]
+    then .subagents.modelScope.allow = $managed.modelScope.allow else . end
   | if .enabledModels == ["openai-codex/gpt-6.2-sol:xhigh", "openai-codex/sol-medium:medium", "openai-codex/gpt-6.2-astra:xhigh"]
     then del(.enabledModels) else . end
   | if .defaultProvider == "openai-codex" and .defaultModel == "sol-medium"

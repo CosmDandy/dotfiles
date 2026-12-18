@@ -14,6 +14,7 @@ test("includes the idle timeout and terminal progress in a fresh profile", () =>
   const settings = JSON.parse(readFileSync(defaultsPath));
   assert.equal(settings.httpIdleTimeoutMs, 90000);
   assert.equal(settings.terminal.showTerminalProgress, true);
+  assert.ok(settings.subagents.modelScope.allow.includes("litellm/gpt-6.3-astra"));
 });
 
 test("upgrades the old managed agent tool lists, preserving other settings", t => {
@@ -32,6 +33,7 @@ test("upgrades the old managed agent tool lists, preserving other settings", t =
     httpIdleTimeoutMs: 30000,
     compaction: { enabled: false, modelOverrides: { "openai-codex/gpt-6.2-sol": { reserveTokens: 200000 }, custom: { reserveTokens: 400, keepRecentTokens: 600 } } },
     subagents: {
+      modelScope: { allow: ["openai-codex/gpt-6.2-sol", "openai-codex/gpt-6.2-astra"] },
       agentOverrides: {
         scout: { tools: [...legacyTools, "bash"], thinking: "low" },
         reviewer: { tools: legacyTools },

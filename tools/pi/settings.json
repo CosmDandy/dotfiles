@@ -12,7 +12,7 @@
     "modelScope": {
       "enforce": true,
       "strict": true,
-      "allow": ["openai-codex/gpt-6.2-sol", "openai-codex/gpt-6.2-astra"]
+      "allow": ["openai-codex/gpt-6.2-sol", "openai-codex/gpt-6.2-astra", "litellm/gpt-6.3-astra"]
     },
     "agentOverrides": {
       "scout": { "tools": ["read", "grep", "find", "ls", "bash", "edit", "write", "contact_supervisor"], "thinking": "medium", "inheritProjectContext": false },
