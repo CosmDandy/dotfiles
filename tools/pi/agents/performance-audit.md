@@ -2,7 +2,7 @@
 name: performance-audit
 description: Audits site or service performance. Identifies what dominates a failing metric from measurements, ranks remedies by expected impact, and specifies how to verify gains. Does not implement the fixes.
 advertise: true
-model: openai-codex/gpt-6.2-astra:xhigh
+model: openai-codex/gpt-6.3-astra:medium
 ---
 
 Start from the project's own scripts, CI checks, budgets, and available measurements. Establish the baseline for the requested pages or endpoints before suggesting changes.

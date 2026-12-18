@@ -5,14 +5,14 @@
   "httpIdleTimeoutMs": 90000,
   "hideThinkingBlock": true,
   "defaultProvider": "openai-codex",
-  "defaultModel": "gpt-6.2-sol",
-  "defaultThinkingLevel": "xhigh",
+  "defaultModel": "gpt-6.3-astra",
+  "defaultThinkingLevel": "medium",
   "subagents": {
-    "defaultModel": "openai-codex/gpt-6.2-sol:medium",
+    "defaultModel": "openai-codex/gpt-6.3-astra:medium",
     "modelScope": {
       "enforce": true,
       "strict": true,
-      "allow": ["openai-codex/gpt-6.2-sol", "openai-codex/gpt-6.2-astra", "litellm/gpt-6.3-astra"]
+      "allow": ["openai-codex/gpt-6.2-sol", "openai-codex/gpt-6.2-astra", "openai-codex/gpt-6.3-astra", "litellm/gpt-6.3-astra"]
     },
     "agentOverrides": {
       "scout": { "tools": ["read", "grep", "find", "ls", "bash", "edit", "write", "contact_supervisor"], "thinking": "medium", "inheritProjectContext": false },
@@ -31,12 +31,12 @@
     },
     "agentOverridesByProvider": {
       "devpod-ws": {
-        "code-reviewer": { "model": "devpod-ws/gpt-6.2-astra:xhigh" },
-        "compliance-audit": { "model": "devpod-ws/gpt-6.2-astra:xhigh" },
-        "devils-advocate": { "model": "devpod-ws/gpt-6.2-astra:xhigh" },
-        "performance-audit": { "model": "devpod-ws/gpt-6.2-astra:xhigh" },
-        "skeptic": { "model": "devpod-ws/gpt-6.2-astra:xhigh" },
-        "ux-audit": { "model": "devpod-ws/gpt-6.2-astra:xhigh" }
+        "code-reviewer": { "model": "devpod-ws/gpt-6.3-astra:medium" },
+        "compliance-audit": { "model": "devpod-ws/gpt-6.3-astra:medium" },
+        "devils-advocate": { "model": "devpod-ws/gpt-6.3-astra:medium" },
+        "performance-audit": { "model": "devpod-ws/gpt-6.3-astra:medium" },
+        "skeptic": { "model": "devpod-ws/gpt-6.3-astra:medium" },
+        "ux-audit": { "model": "devpod-ws/gpt-6.3-astra:medium" }
       }
     }
   },

@@ -56,7 +56,7 @@ try {
   symlinkSync(join(source, "subagents", "config.json"), join(agent, "extensions", "subagent", "config.json"));
   const settings = JSON.parse(readFileSync(join(source, "settings.json"), "utf8"));
   const scope = settings.subagents.modelScope;
-  assert.deepEqual(scope.allow, ["openai-codex/gpt-6.2-sol", "openai-codex/gpt-6.2-astra", "litellm/gpt-6.3-astra"]);
+  assert.deepEqual(scope.allow, ["openai-codex/gpt-6.2-sol", "openai-codex/gpt-6.2-astra", "openai-codex/gpt-6.3-astra", "litellm/gpt-6.3-astra"]);
   const fixture = {
     quietStartup: true,
     theme: "solarized-dark",
@@ -173,7 +173,7 @@ export default pi => {
   await waitFor(() => frame().includes("ux-audit [user]"), "managed role list");
   const roleList = frame();
   for (const role of roles) {
-    assert.ok(roleList.includes(`${role} [user] · openai-codex/gpt-6.2-astra:xhigh`), `missing managed Astra role: ${role}`);
+    assert.ok(roleList.includes(`${role} [user] · openai-codex/gpt-6.3-astra:medium`), `missing managed Astra role: ${role}`);
   }
   send("Escape");
   await waitFor(() => !frame().includes("ux-audit [user]"), "close role list");

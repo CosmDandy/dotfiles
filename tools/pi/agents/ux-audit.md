@@ -2,7 +2,7 @@
 name: ux-audit
 description: Independently audits rendered UX and UI at phone, tablet, and desktop widths. Walks the user's main flow and reports friction or breakage with screenshots. Use before presenting visual work or after layout, component, or form changes.
 advertise: true
-model: openai-codex/gpt-6.2-astra:xhigh
+model: openai-codex/gpt-6.3-astra:medium
 ---
 
 Assess the experience as a first-time visitor. Judge visual behavior from rendered pages, not from source alone.

@@ -21,8 +21,14 @@ jq -e --slurpfile defaults "$defaults" '
          else .
          end)) as $subagents
   | .subagents = $subagents
-  | if .subagents.defaultModel == "openai-codex/sol-medium:medium"
-    then .subagents.defaultModel = $managed.defaultModel else . end
+  | if (.subagents.defaultModel | IN("openai-codex/sol-medium:medium", "openai-codex/gpt-6.2-sol:medium"))
+    then .subagents.defaultModel = $managed.defaultModel
+    elif .subagents.defaultModel == "devpod-ws/gpt-6.2-sol:medium"
+    then .subagents.defaultModel = "devpod-ws/gpt-6.3-astra:medium" else . end
+  | reduce ($managed.agentOverridesByProvider["devpod-ws"] | keys[]) as $role (.;
+      if .subagents.agentOverridesByProvider["devpod-ws"][$role].model == "devpod-ws/gpt-6.2-astra:xhigh"
+      then .subagents.agentOverridesByProvider["devpod-ws"][$role].model = $managed.agentOverridesByProvider["devpod-ws"][$role].model
+      else . end)
   | if (.subagents.defaultExtensions | type) == "array"
     then .subagents.defaultExtensions -= ["~/.pi/agent/extensions/sol-medium.ts"]
     | if .subagents.defaultExtensions == [] then del(.subagents.defaultExtensions) else . end
@@ -33,11 +39,16 @@ jq -e --slurpfile defaults "$defaults" '
       else map(select(. != "openai-codex/sol-medium")) end
     else . end
   | if .subagents.modelScope.allow == ["openai-codex/gpt-6.2-sol", "openai-codex/gpt-6.2-astra"]
-    then .subagents.modelScope.allow = $managed.modelScope.allow else . end
+    or .subagents.modelScope.allow == ["openai-codex/gpt-6.2-sol", "openai-codex/gpt-6.2-astra", "litellm/gpt-6.3-astra"]
+    then .subagents.modelScope.allow = $managed.modelScope.allow
+    elif .subagents.modelScope.allow == ["openai-codex/gpt-6.2-sol"] and .subagents.defaultModel == $managed.defaultModel
+    then .subagents.modelScope.allow += ["openai-codex/gpt-6.3-astra"]
+    elif .subagents.modelScope.allow == ["devpod-ws/gpt-6.2-sol", "devpod-ws/gpt-6.2-astra"]
+    then .subagents.modelScope.allow += ["devpod-ws/gpt-6.3-astra"] else . end
   | if .enabledModels == ["openai-codex/gpt-6.2-sol:xhigh", "openai-codex/sol-medium:medium", "openai-codex/gpt-6.2-astra:xhigh"]
     then del(.enabledModels) else . end
-  | if .defaultProvider == "openai-codex" and .defaultModel == "sol-medium"
-    then .defaultModel = "gpt-6.2-sol" else . end
+  | if (.defaultProvider | IN("openai-codex", "litellm", "devpod-ws")) and (.defaultModel | IN("sol-medium", "gpt-6.2-sol"))
+    then .defaultModel = $defaults[0].defaultModel | .defaultThinkingLevel = $defaults[0].defaultThinkingLevel else . end
   | .httpIdleTimeoutMs = $defaults[0].httpIdleTimeoutMs
   | if (.compaction.modelOverrides | type) == "object" then
       # Remove only the old managed reserves; this settings file may also be opened by stock Pi.

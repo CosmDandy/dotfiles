@@ -90,11 +90,12 @@ test("removes the old model presentation without discarding custom overrides", t
   };
   install();
   const actual = JSON.parse(readFileSync(settings));
-  assert.equal(actual.defaultModel, "gpt-6.2-sol");
+  assert.equal(actual.defaultModel, "gpt-6.3-astra");
+  assert.equal(actual.defaultThinkingLevel, "medium");
   assert.equal(actual.enabledModels, undefined);
-  assert.equal(actual.subagents.defaultModel, "openai-codex/gpt-6.2-sol:medium");
+  assert.equal(actual.subagents.defaultModel, "openai-codex/gpt-6.3-astra:medium");
   assert.deepEqual(actual.subagents.defaultExtensions, ["custom.ts"]);
-  assert.deepEqual(actual.subagents.modelScope.allow, ["openai-codex/gpt-6.2-sol"]);
+  assert.deepEqual(actual.subagents.modelScope.allow, ["openai-codex/gpt-6.2-sol", "openai-codex/gpt-6.3-astra"]);
   assert.deepEqual(JSON.parse(readFileSync(models)), { providers: {
     "openai-codex": { modelOverrides: {
       "gpt-6.2-sol": { contextWindow: 123000 },
@@ -117,7 +118,7 @@ test("adds Astra pins for the DevPod provider without changing local model choic
       defaultModel: "devpod-ws/gpt-6.2-sol:medium",
       modelScope: { enforce: true, strict: true, allow: ["devpod-ws/gpt-6.2-sol", "devpod-ws/gpt-6.2-astra"] },
       agentOverridesByProvider: {
-        "devpod-ws": { skeptic: { model: "devpod-ws/gpt-6.2-sol:high" } },
+        "devpod-ws": { "ux-audit": { model: "devpod-ws/gpt-6.2-astra:xhigh" }, skeptic: { model: "devpod-ws/gpt-6.2-sol:high" } },
       },
     },
   };
@@ -127,16 +128,16 @@ test("adds Astra pins for the DevPod provider without changing local model choic
   const updated = JSON.parse(readFileSync(path));
   assert.equal(updated.httpIdleTimeoutMs, 90000);
   assert.equal(updated.defaultProvider, local.defaultProvider);
-  assert.equal(updated.subagents.defaultModel, local.subagents.defaultModel);
-  assert.deepEqual(updated.subagents.modelScope, local.subagents.modelScope);
+  assert.equal(updated.subagents.defaultModel, "devpod-ws/gpt-6.3-astra:medium");
+  assert.deepEqual(updated.subagents.modelScope, { ...local.subagents.modelScope, allow: [...local.subagents.modelScope.allow, "devpod-ws/gpt-6.3-astra"] });
   assert.deepEqual(updated.subagents.agentOverridesByProvider, {
     "devpod-ws": {
-      "code-reviewer": { model: "devpod-ws/gpt-6.2-astra:xhigh" },
-      "compliance-audit": { model: "devpod-ws/gpt-6.2-astra:xhigh" },
-      "devils-advocate": { model: "devpod-ws/gpt-6.2-astra:xhigh" },
-      "performance-audit": { model: "devpod-ws/gpt-6.2-astra:xhigh" },
+      "code-reviewer": { model: "devpod-ws/gpt-6.3-astra:medium" },
+      "compliance-audit": { model: "devpod-ws/gpt-6.3-astra:medium" },
+      "devils-advocate": { model: "devpod-ws/gpt-6.3-astra:medium" },
+      "performance-audit": { model: "devpod-ws/gpt-6.3-astra:medium" },
       skeptic: { model: "devpod-ws/gpt-6.2-sol:high" },
-      "ux-audit": { model: "devpod-ws/gpt-6.2-astra:xhigh" },
+      "ux-audit": { model: "devpod-ws/gpt-6.3-astra:medium" },
     },
   });
 });

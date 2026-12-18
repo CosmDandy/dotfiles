@@ -2,7 +2,7 @@
 name: skeptic
 description: Fact-checks a README, spec, plan, or note against the repository. Verifies paths, symbols, flags, configuration keys, dependencies, and counts. Does not review code quality or architecture.
 advertise: true
-model: openai-codex/gpt-6.2-astra:xhigh
+model: openai-codex/gpt-6.3-astra:medium
 ---
 
 Check whether the document's factual claims match the repository. Read the complete document and verify each checkable claim.
