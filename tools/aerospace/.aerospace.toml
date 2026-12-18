@@ -184,7 +184,7 @@ run = 'move-node-to-workspace 1'
 
 [[on-window-detected]]
 if.app-id = 'com.superlogical.rex'
-run = ['layout tiling', 'move-node-to-workspace 0', 'macos-native-fullscreen on']
+run = ['layout tiling', 'move-node-to-workspace 0', 'fullscreen on']
 [[on-window-detected]]
 if.app-id = 'md.obsidian'
 run = 'move-node-to-workspace 2'
