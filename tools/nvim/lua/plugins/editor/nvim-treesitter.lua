@@ -155,7 +155,8 @@ return {
               -- require the current buffer (`0`).
               if vim.api.nvim_win_is_valid(win) and vim.api.nvim_win_get_buf(win) == buf then
                 vim.wo[win][0].foldmethod = 'expr'
-                vim.wo[win][0].foldexpr = 'v:lua.vim.treesitter.foldexpr()'
+                local direct = vim.fn.has 'nvim-0.13' == 1 and vim.api.nvim_buf_line_count(buf) >= 1000
+                vim.wo[win][0].foldexpr = direct and vim.treesitter.foldexpr or 'v:lua.vim.treesitter.foldexpr()'
                 vim.wo[win][0].foldlevel = 99
               end
               local indent = vim.bo[buf].indentexpr
