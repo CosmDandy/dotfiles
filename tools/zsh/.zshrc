@@ -182,6 +182,14 @@ typeset -g _comp_fresh=0
 }
 
 autoload -Uz compinit
+_compdump_identity() {
+    local -A info
+    zmodload -F zsh/stat b:zstat || return 1
+    zstat -L -H info -F '%s.%N' -r "$@" || return 1
+    (( ${info[uid]%% *} == EUID && info[nlink] == 1 &&
+       (${info[mode]%% *} & 8#170022) == 8#100000 )) || return 1
+    REPLY="$info[device]:$info[inode]:$info[size]:$info[mtime]:$info[ctime]"
+}
 # NOTE: Queue `compinit` first, ahead of completion consumers. `(#q…)` requires `EXTENDED_GLOB`
 # here.
 _compinit_run() {
@@ -195,15 +203,30 @@ _compinit_run() {
     # without an operand — the condition is then false ALWAYS, including when
     # the left side of || is true.
     local -a stale=($dump(#qN.mh+24))
-    local mask=$(umask)
+    local mask=$(umask) REPLY before fd
     {
         umask 077
-        if [[ ! -f $dump ]] || (( $#stale )) || (( _comp_fresh )); then
-            compinit -d "$dump"     # missing / older than a day / a new file appeared
+        if [[ ! -e $dump && ! -L $dump ]]; then
+            compinit -d "$dump"
+            return $?
+        fi
+        _compdump_identity -- "$dump" || return 1
+        if (( $#stale )); then
+            before=$REPLY
+            zmodload -F zsh/system b:sysopen || return 1
+            sysopen -r -o nofollow,nonblock -u fd "$dump" || return 1
+            compinit -d "$dump" || return $?
+            if _compdump_identity -f "$fd" && [[ $REPLY == "$before" ]] &&
+               _compdump_identity -- "$dump" && [[ $REPLY == "$before" ]]; then
+                command touch -cm /dev/fd/$fd || true
+            fi
+        elif (( _comp_fresh )); then
+            compinit -d "$dump"
         else
             compinit -C -d "$dump"
         fi
     } always {
+        [[ -z ${fd:-} ]] || exec {fd}<&-
         umask "$mask"
         unset _comp_fresh
     }
