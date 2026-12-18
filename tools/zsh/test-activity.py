@@ -3,9 +3,12 @@ import os
 from pathlib import Path
 import pty
 import re
+import select
 import shutil
 import subprocess as sp
+import sys
 import tempfile
+import time
 
 root = Path(__file__).resolve().parents[2]
 env = {k: v for k, v in os.environ.items() if not k.startswith(('REX_', 'ANSIBLE_'))}
@@ -128,6 +131,52 @@ fi
         print('PASS: GitLab jobs fixture, progress and failure')
 assert sp.run(cmd + ['false'], env=env, capture_output=True).stderr == b''
 print('PASS: terminal-only reports, clean stdout, exit codes and cancellation')
+
+if shutil.which('tmux'):
+    with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
+        socket = tmp + '/server.sock'
+        cli = ['tmux', '-S', socket, '-f', '/dev/null']
+        fixture = dict(PATH=env['PATH'], HOME=tmp, SHELL='/bin/sh', TERM='xterm-256color')
+        clients = []
+        def mux(*args):
+            return sp.check_output(cli + list(args), env=fixture, cwd=tmp, timeout=5).strip()
+        mux('new-session', '-d', '-s', 'one', 'sleep 60')
+        try:
+            mux('new-session', '-d', '-s', 'two', 'sleep 60')
+            for session in ('one', 'one', 'two'):
+                master, slave = pty.openpty()
+                try:
+                    client = sp.Popen(cli + ['attach', '-t', session], env=fixture, cwd=tmp,
+                                      stdin=slave, stdout=slave, stderr=slave)
+                    clients.append((client, master))
+                finally:
+                    os.close(slave)
+            deadline = time.monotonic() + 6
+            while len(mux('list-clients').splitlines()) != 3:
+                assert time.monotonic() < deadline
+                time.sleep(.05)
+            pid = mux('display-message', '-p', '#{pid}')
+            for pane in (0, 1):
+                states = [b'blocked', b'error', b'clear']
+                packets = b''.join(b'\x1b]7501;app=pi:state=' + state + b'\x07' for state in states)
+                sp.run([sys.executable, '-S', root / 'tools/tmux/activity.py', f'%{pane}', socket],
+                       input=packets, env=fixture, cwd=tmp, check=True, timeout=5)
+                for index, (_, master) in enumerate(clients):
+                    raw = b''
+                    while select.select([master], [], [], .05)[0]:
+                        raw += os.read(master, 65536)
+                    scope = b'm' + pid + b'p' + str(pane).encode()
+                    if (index == 2) == (pane == 1):
+                        assert b'id=focus:app=tmux:state=idle:title=' + base64.b64encode(scope) in raw, raw
+                        assert re.findall(rb'id=' + scope + rb'/main:app=pi:state=(\w+)', raw) == states, raw
+                    else:
+                        assert b'\x1b]7501;' not in raw, raw
+            print('PASS: isolated tmux, two sessions, three clients and ordered blocked/error/clear')
+        finally:
+            mux('kill-server')
+            for client, master in clients:
+                os.close(master)
+                client.wait(timeout=5)
 
 if shutil.which('ansible-playbook'):
     with tempfile.TemporaryDirectory() as tmp:
