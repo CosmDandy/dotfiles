@@ -3,62 +3,14 @@ return {
     'nvim-treesitter/nvim-treesitter',
     branch = 'main',
     lazy = false,
-    build = ':TSUpdate',
     -- Keep textobject queries for mini.ai.
     dependencies = {
       { 'nvim-treesitter/nvim-treesitter-textobjects', branch = 'main' },
     },
     config = function()
-      local ts = require 'nvim-treesitter'
-
-      local ensure = {
-        'python',
-        'sql',
-        'json',
-        'csv',
-        'bash',
-        'html',
-        'css',
-        'javascript',
-        'typescript',
-        'tsx',
-        'diff',
-        'lua',
-        'luadoc',
-        'markdown',
-        'markdown_inline',
-        'gitignore',
-        'rust',
-        'dockerfile',
-        'yaml',
-        'hcl',
-        'terraform',
-        'jinja',
-        'toml',
-        'ini',
-        'xml',
-        'regex',
-        'vim',
-        'vimdoc',
-        'go',
-        'gomod',
-        'gosum',
-        'gowork',
-        'gotmpl',
-        'helm',
-        'jsonnet',
-        'nix',
-        'gitcommit',
-        'git_rebase',
-      }
-      -- NOTE: Wait for parser installation headlessly so image builds and activation do not
-      -- exit mid-compile.
-      pcall(function()
-        local handle = ts.install(ensure)
-        if handle and #vim.api.nvim_list_uis() == 0 then
-          handle:wait(600000)
-        end
-      end)
+      vim.api.nvim_create_user_command('TSInstallMissing', function()
+        require('plugins.treesitter').install()
+      end, { desc = 'Install missing configured Treesitter parsers' })
 
       -- NOTE: Map filetypes whose names differ from the installed Jinja parser.
       pcall(vim.treesitter.language.register, 'jinja', { 'jinja2', 'htmldjango' })
