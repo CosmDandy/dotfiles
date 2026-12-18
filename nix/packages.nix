@@ -26,6 +26,12 @@ let
                   ../tools/pi/patches/update-notice.patch
                   ../tools/pi/patches/jump-to-latest.patch
                   ../tools/pi/knowledge/analytics.patch
+                  ../tools/pi/patches/autocomplete-freshness.patch
+                  ../tools/pi/patches/editor-layout.patch
+                  ../tools/pi/patches/boundary-projection.patch
+                  ../tools/pi/patches/session-truncation.patch
+                  ../tools/pi/patches/session-list.patch
+                  ../tools/pi/patches/tool-discovery.patch
                 ];
               }
             );
