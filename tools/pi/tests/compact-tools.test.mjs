@@ -1577,28 +1577,30 @@ try {
     launches.subscribe(observe);
     let viewport = { scrollTop: 0, viewportHeight: 1 };
     const chat = new VimTranscript(() => viewport, () => 3, () => {}, () => {}, assert.fail);
-    const restore = i => {
+    const restore = (i, before = "old\n", after = "new\n") => {
       const path = "version-" + i + ".txt";
       const edit = tool("edit", { path }, path);
       chat.addChild(edit);
       chat.trackEditPreview(edit);
       finish(edit, "Applied", false, {
-        ...generateDiffString("old\n", "new\n"), patch: generateUnifiedPatch(path, "old\n", "new\n"),
+        ...generateDiffString(before, after), patch: generateUnifiedPatch(path, before, after),
       });
       return edit;
     };
     const waitForColor = async edit => {
       const deadline = performance.now() + 4000;
-      while (!edit.rendererState.deltaView.output && performance.now() < deadline) {
+      while (!edit.rendererState.deltaView.colors && performance.now() < deadline) {
         await new Promise(resolve => setTimeout(resolve, 10));
       }
-      assert.ok(edit.rendererState.deltaView.output);
+      assert.ok(edit.rendererState.deltaView.colors);
     };
     try {
       themes.initTheme("dark", false);
       const history = Array.from({ length: 48 }, (_, i) => restore(i));
       const first = history[0], last = history.at(-1);
+      await new Promise(resolve => setImmediate(resolve));
       const height = chat.render(100).length;
+      const uncolored = last.render(100).join("\n");
       chat.updatePromptFolds();
       await new Promise(resolve => setImmediate(resolve));
       assert.deepEqual(spawned, []);
@@ -1606,6 +1608,8 @@ try {
       chat.updatePromptFolds();
       await waitForColor(last);
       assert.equal(chat.render(100).length, height);
+      assert.notEqual(last.render(100).join("\n"), uncolored);
+      assert.equal(plain(last.render(100).join("\n")), plain(uncolored));
       assert.equal(viewport.scrollTop, 3 + height - 1);
       assert.deepEqual(spawned, ["dark"]);
       viewport.scrollTop = 3;
@@ -1638,6 +1642,28 @@ try {
       chat.updatePromptFolds();
       await new Promise(resolve => setImmediate(resolve));
       assert.equal(spawned.length, 3);
+      chat.clear();
+      const source = Array.from({ length: 8 }, (_, i) => "const a" + i + " = 1;\n").join("");
+      const changed = restore(52, source, source.replace(/^const/gm, "export const"));
+      await new Promise(resolve => setImmediate(resolve));
+      const preview = chat.render(100).map(plain);
+      viewport.scrollTop = 3 + preview.length - 1;
+      chat.updatePromptFolds();
+      await waitForColor(changed);
+      assert.deepEqual(chat.render(100).map(plain), preview);
+      chat.clear();
+      const queued = Array.from({ length: 5 }, (_, i) => restore(i + 53));
+      viewport = { scrollTop: 3, viewportHeight: 40 };
+      chat.render(100);
+      chat.updatePromptFolds();
+      viewport.scrollTop = 100;
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(spawned.length, 4);
+      viewport.scrollTop = 3;
+      viewport.viewportHeight = 1;
+      chat.updatePromptFolds();
+      await waitForColor(queued[0]);
+      assert.equal(spawned.length, 5);
     } finally {
       launches.unsubscribe(observe);
       themes.initTheme("dark", false);

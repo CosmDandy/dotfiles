@@ -57,19 +57,25 @@
  		super.clear();
  	}
  
-@@ -163,7 +171,38 @@
+@@ -163,7 +171,50 @@
  		this.promptFoldWake = { deadline, timer: timer.unref() };
  	}
  
 +	trackEditPreview(edit: ToolExecutionComponent): void {
 +		edit.deferEditPreview((run) => {
-+			const start = () => run(() => this.children.includes(edit));
++			const start = () => run(() => {
++				if (!this.children.includes(edit)) return false;
++				if (!this.viewport()) return true;
++				for (const visible of this.visibleTools()) if (visible === edit) return true;
++				this.editPreviews.set(edit, start);
++				return false;
++			});
 +			if (this.viewport()) this.editPreviews.set(edit, start);
 +			else start();
 +		});
 +	}
 +
-+	private revealEdits(): void {
++	private *visibleTools(): Iterable<ToolExecutionComponent> {
 +		const viewport = this.viewport();
 +		const layout = this.childLines;
 +		const offset = this.chatRow();
@@ -80,9 +86,15 @@
 +		for (let i = layout.children.length - 1; i >= 0 && end > top; i--) {
 +			const height = layout.parts[i]!.length;
 +			end -= height;
-+			if (height === 0 || end >= bottom) continue;
++			if (!height || end >= bottom) continue;
 +			const child = layout.children[i];
-+			if (!(child instanceof ToolExecutionComponent) || (this.focused && this.selected && child !== this.detail?.block)) continue;
++			if (this.focused && this.selected && child !== this.detail?.block) continue;
++			if (child instanceof ToolExecutionComponent) yield child;
++		}
++	}
++
++	private revealEdits(): void {
++		for (const child of this.visibleTools()) {
 +			const start = this.editPreviews.get(child);
 +			if (start) {
 +				this.editPreviews.delete(child);
@@ -96,7 +108,7 @@
  		if (!this.promptFolds.size) return this.schedulePromptFold();
  		const viewport = this.viewport();
  		const offset = this.chatRow();
-@@ -459,6 +498,10 @@
+@@ -459,6 +510,10 @@
  	}
  
  	override render(width: number): readonly string[] {

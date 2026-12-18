@@ -688,7 +688,7 @@ function prepareDiff(diff: string) {
 type PreparedDiff = ReturnType<typeof prepareDiff>;
 type DeltaRow = { number?: string; kind: string; text: string };
 type DeltaOutput = { full: DeltaRow[]; digits: number };
-type DeltaView = { patch: string; appearance: Theme["appearance"]; visible: boolean; output?: DeltaOutput };
+type DeltaView = { patch: string; appearance: Theme["appearance"]; visible: boolean; output?: DeltaOutput; colors?: Map<string, string> };
 
 function editPreview<Row extends { number?: string }>(source: Row[], kind: (row: Row) => string,
     format: (row: Row) => string, labels: DiffScopeLabels | undefined, metadata: (text: string) => string): string[] {
@@ -1575,7 +1575,9 @@ export default function compactTools(pi: ExtensionAPI) {
               if (!view.visible) { context.state.deltaView = undefined; return; }
               const output = await renderDelta(patch, context.cwd, view.appearance);
               if (!current()) return;
-              view.output = output;
+              if (mounted && output) {
+                view.colors = new Map(output.full.map(row => [row.kind + row.number, row.text]));
+              } else view.output = output;
               if (view.visible) context.invalidate();
             });
           };
@@ -1632,7 +1634,15 @@ export default function compactTools(pi: ExtensionAPI) {
               const kind = (row: DeltaRow) => row.number ? row.kind : "";
               rows = expanded ? deltaOutput.full.map(format) : editPreview(deltaOutput.full, kind, format, labels, metadata);
             } else {
-              const format = (row: DiffRow) => quietDiff(row, showDiff.digits, theme, expanded);
+              const format = (row: DiffRow) => {
+                if (delta?.colors && "sign" in row && row.sign !== "~") {
+                  const colored = delta.colors.get(row.sign + row.number);
+                  if (colored && stripVTControlCharacters(colored) === row.sign + " " + row.code) {
+                    return diffNumber(row.number, showDiff.digits, row.sign, theme, expanded) + colored;
+                  }
+                }
+                return quietDiff(row, showDiff.digits, theme, expanded);
+              };
               const kind = (row: DiffRow) => "sign" in row ? row.sign : row.number ? " " : "";
               rows = expanded ? showDiff.full.map(format) : editPreview(showDiff.compact, kind, format, labels, metadata);
             }
