@@ -75,6 +75,8 @@ in
     ".pi/agent/prompts/c.md".source = link "tools/pi/prompts/c.md";
     ".pi/agent/prompts/c-ph.md".source = link "tools/pi/prompts/c-ph.md";
     ".pi/agent/prompts/c-ph-pr.md".source = link "tools/pi/prompts/c-ph-pr.md";
+    ".pi/agent/prompts/main.md".source = link "tools/pi/prompts/main.md";
+    ".pi/agent/prompts/main-all.md".source = link "tools/pi/prompts/main-all.md";
     ".pi/agent/prompts/recap.md".source = link "tools/pi/prompts/recap.md";
     ".pi/agent/themes/solarized-dark.json".source = link "tools/pi/themes/solarized-dark.json";
     ".pi/agent/themes/solarized-light.json".source = link "tools/pi/themes/solarized-light.json";
