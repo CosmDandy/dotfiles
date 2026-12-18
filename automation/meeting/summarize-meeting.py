@@ -18,6 +18,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -148,6 +149,8 @@ def pending(con, only=None):
 
 
 def summarize(transcript, model):
+    if not shutil.which("claude"):
+        sys.exit("Meeting summaries require a separate Claude Code installation.")
     prompt = PROMPT.read_text().replace("{TRANSCRIPT}", transcript)
     # Disable MCP servers in unattended runs to avoid macOS permission prompts
     # from servers that access another application's data.

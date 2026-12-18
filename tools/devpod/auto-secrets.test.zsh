@@ -31,7 +31,7 @@ printf '%s\n' github claude > "$tmp/policy"
 if output=$(dp new invalid repo core remote 2>&1); then exit 1; fi
 [[ $output == *'unknown automatic module: claude'* && $(wc -l < "$tmp/up") -eq 2 && $(wc -l < "$tmp/deliveries") -eq 2 ]]
 DP_SNAPSHOT=$tmp/snapshot
-printf '%s\n' $'demo\trunning\tlocal\t-\tu\t-\t-\trepo\t-\t-\t0000010' > "$DP_SNAPSHOT"
+printf '%s\n' $'demo\trunning\tlocal\t-\tu\t-\t-\trepo\t-\t-\t00000010' > "$DP_SNAPSHOT"
 printf '%s\n' pi-ws itsaplan > "$tmp/policy"
 _dp_snapshot_refresh() { :; }
 _dp_exec() { print -r -- 'own 0 - 0'; }

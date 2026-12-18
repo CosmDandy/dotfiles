@@ -27,7 +27,7 @@ done
 printf "%s%s%s%s%s%s%s" "$a" "$e" "$g" "$l" "$k" "$p" "$t"' 2>/dev/null)
       [ -n "$sec" ] || sec='???????'
     fi
-    printf '%s%s%s%s%s%s%s\n' "$uid" "$TAB" "$state" "$TAB" "$image" "$TAB" "$sec"
+    printf '%s%s%s%s%s%s%s\n' "$uid" "$TAB" "$state" "$TAB" "$image" "$TAB" "-$sec"
   done
 
 # The completion marker distinguishes an empty response from an unanswered probe; it does not
