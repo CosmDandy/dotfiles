@@ -130,8 +130,8 @@ function shellLog(text: string): string {
 }
 
 function preview(args: Record<string, unknown>): string {
-  const value = args.path ?? args.file_path ?? args.command ?? args.pattern ?? args.query ?? args.url;
-  return clean(typeof value === "string" ? value : JSON.stringify(args)).replace(/\s+/g, " ").trim();
+  const value = args.path ?? args.file_path ?? args.command ?? args.pattern ?? args.query ?? args.url ?? args.title;
+  return clean(typeof value === "string" ? value : "").replace(/\s+/g, " ").trim();
 }
 
 function shortenPath(path: string, marker: string, minWidth: number, maxWidth: number): string {
@@ -417,22 +417,20 @@ function bashPreviewLine(preview: BashPreview, width: number): { text: string; m
     const count = preview.steps.length - shown;
     return count > 0 ? ` · +${count} ${count === 1 ? "step" : "steps"}` : "";
   };
-  const minimum = (step: typeof first) => Math.min(visibleWidth(step.text), Math.max(8, visibleWidth(step.head)));
-  const one = minimum(first) + guarded.length;
-  const pair = second && one + minimum(second) + link.length + extra(2).length <= width;
+  const firstWidth = visibleWidth(first.text);
+  const one = Math.min(firstWidth, Math.max(8, visibleWidth(first.head))) + guarded.length;
+  const pairWidth = second ? firstWidth + link.length + visibleWidth(second.text) : 0;
+  const pair = second && pairWidth + guarded.length + extra(2).length <= width;
   const more = pair ? extra(2) : one + extra(1).length <= width ? extra(1) : "";
   let badges = guarded;
   for (const badge of preview.badges) {
     if (badge === "guarded") continue;
     const next = badges + " · " + badge;
-    if (visibleWidth(next) + minimum(first) + (pair ? minimum(second) + link.length : 0) + more.length <= width) badges = next;
+    if (visibleWidth(next) + (pair ? pairWidth : firstWidth) + more.length <= width) badges = next;
   }
   const available = Math.max(0, width - visibleWidth(badges) - more.length);
   if (!pair) return { text: truncateToWidth(truncateToWidth(first.text, available) + badges, width - more.length), more };
-  const room = available - link.length;
-  const right = Math.min(visibleWidth(second.text), Math.max(minimum(second), Math.floor(room / 2)), room - minimum(first));
-  const left = Math.min(visibleWidth(first.text), room - right);
-  return { text: truncateToWidth(first.text, left) + link + truncateToWidth(second.text, room - left) + badges, more };
+  return { text: first.text + link + second.text + badges, more };
 }
 
 function devopsCommandLines(words: string[], width: number): string[] {
@@ -1226,8 +1224,8 @@ export default function compactTools(pi: ExtensionAPI) {
 
   const subagentChat = registerSubagentChat(pi, subagentToolPreview, subagentTimedLine, quietMetadata);
   // Only rendering changes; tool definitions, execution and model-facing results stay intact.
-  pi.registerToolRenderer((toolName, next) => {
-    if (toolName === "subagent") return subagentChat(next());
+  pi.registerToolRenderer((toolName) => {
+    const management = toolName === "subagent" || toolName === "subagent_supervisor";
 
     const progress = toolName === "agent_progress";
     const mcp = toolName.startsWith("mcp__");
@@ -1274,11 +1272,14 @@ export default function compactTools(pi: ExtensionAPI) {
           modified: 0,
         } : compactStats;
         const label = progress ? "agent progress" : service ? service : exa ? `${searchMcp ? "search" : "fetch"} · exa`
-          : clean(action ? `${action.replaceAll("_", " ")} · ${server}` : toolName);
+          : clean(action ? `${action.replaceAll("_", " ")} · ${server}` : toolName.replaceAll("_", " "));
         const target = action === "propose_note" && proposal ? args?.title
           : cardTool ? args?.object_name ?? args?.path : knowledge ? searchMcp ? args?.text : args?.path : args?.query;
         const urls = exa && !searchMcp && Array.isArray(args?.urls) ? args.urls : [];
-        const argsPreview = progress ? "" : service ? clean([args?.query, args?.server, args?.uri].filter(x => typeof x === "string").join(" · ") || (toolName.startsWith("list_") ? "all servers" : "")).replace(/\s+/g, " ") : friendlyMcp
+        const detail = management ? args?.action : toolName === "contact_supervisor" ? args?.reason
+          : toolName === "subagent_launch" ? args?.agent ?? args?.key : toolName === "bg_wait" ? args?.all ? "all" : "" : undefined;
+        const argsPreview = typeof detail === "string" ? clean(detail).replaceAll("_", " ").replace(/\s+/g, " ")
+          : progress ? "" : service ? clean([args?.query, args?.server, args?.uri].filter(x => typeof x === "string").join(" · ") || (toolName.startsWith("list_") ? "all servers" : "")).replace(/\s+/g, " ") : friendlyMcp
           ? searchMcp && typeof target === "string" ? preview({ query: JSON.stringify(target) })
             : cardTool && typeof target === "string" ? clean(proposal && action === "propose_note" ? target : basename(target, ".md")).replace(/\s+/g, " ")
             : knowledge && typeof target === "string"
@@ -1697,6 +1698,6 @@ export default function compactTools(pi: ExtensionAPI) {
           [theme.colors, result.content, result.structuredContent, showDiff, deltaOutput, details?.scopeLabels, language, padding, tailRows, context.isError], render);
       },
     };
-    return renderers;
+    return toolName === "subagent" ? subagentChat(renderers) : renderers;
   });
 }

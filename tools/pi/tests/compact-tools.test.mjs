@@ -25,10 +25,7 @@ assert.deepEqual(loaded.errors, []);
 const extension = loaded.extensions[0];
 assert.equal(extension.tools.size, 0, "rendering must not replace tool execution");
 const resolve = extension.toolRenderers[0];
-const adminHeader = { render: () => ["native admin"], invalidate() {} };
-const subagentRenderers = resolve("subagent", () => ({ renderCall: () => adminHeader }));
-assert.equal(subagentRenderers.renderCall({ action: "status" }, themes.theme, {}), adminHeader,
-  "management calls still use the native renderer");
+
 let sessionEntries = [];
 const ctx = { mode: "tui", cwd: "/tmp", ui: {
   setWidget(key, factory, options) {
@@ -124,6 +121,27 @@ try {
   assert.deepEqual(rows(transcript), [groupHeader]);
   finish(scripts[1], "result", false, { calls: [{ id: "second/1", name: "read", status: "error", args: "{}" }] });
   assert.doesNotMatch(body(transcript), /codemode ×2/);
+  for (const [name, args, title] of [
+    ["subagent", { action: "guide", options: { topic: "tool-reference" } }, "subagent guide"],
+    ["subagent", { action: "status", id: "run-id" }, "subagent status"],
+    ["subagent_supervisor", { action: "reply", replyTo: "request-id", message: "secret" }, "subagent supervisor reply"],
+    ["contact_supervisor", { reason: "need_decision", message: "secret" }, "contact supervisor need decision"],
+    ["subagent_launch", { key: "review", workflowRunId: "run-id" }, "subagent launch review"],
+    ["rename_session", { title: "sample" }, "rename session sample"],
+    ["bg_wait", { id: "run-id" }, "bg wait"],
+    ["bg_wait", { all: true }, "bg wait all"],
+  ]) {
+    const item = tool(name, args);
+    finish(item, "Some options and actions are disabled\nGuide details", false, { mode: "management", results: [] });
+    assert.deepEqual(rows(item), [" " + title]);
+    assert.ok(rows(item, 18).every(line => visibleWidth(line) <= 18));
+    item.setExpanded(true);
+    assert.ok(body(item).includes(Object.keys(args)[0]) && body(item).includes("Guide details"));
+  }
+  const failedAdmin = tool("subagent", { action: "stop" });
+  finish(failedAdmin, "No matching agent", true, { mode: "management", results: [] });
+  assert.match(body(failedAdmin), /subagent stop.*No matching agent/s);
+
   const progress = tool("agent_progress", { group: "hidden-group" });
   const doneItem = { state: "done", outcome: "Run tests", evidence: "29 passed" };
   const activeItem = { state: "active", outcome: "Inspect changes", nextCheck: "Review patch" };
@@ -1071,6 +1089,12 @@ try {
   assert.doesNotMatch(body(conditionalCwd), /guarded|cwd subdir/);
   assert.match(body(shellCase("set -- arg; printf '%s' \"$1\"", "shell-set-args")), /shell · set -- arg ; printf/);
 
+  const badgeChain = shellCase("cd src; git status --short && git diff --stat", "badge-chain");
+  assert.deepEqual(rows(badgeChain, 60), [" shell · git status --short · +1 step"]);
+  const longChain = shellCase("git status --short && git worktree list && git branch && git tag && git diff && git log && git show", "long-chain");
+  assert.deepEqual(rows(longChain, 72), [" shell · git status --short · +6 steps"]);
+  longChain.setExpanded(true);
+  assert.match(body(longChain), /git show/);
   const chain = shellCase("git status; git diff; git log; git branch", "shell-chain");
   assert.match(body(chain), /shell · git status ; git diff · \+2 steps$/);
   assert.doesNotMatch(body(chain), /git log|git branch|[✓✗]/);

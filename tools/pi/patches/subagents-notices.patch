@@ -1,0 +1,72 @@
+diff --git a/bundle/chunk-4DA22WRU.js b/bundle/chunk-4DA22WRU.js
+index e53b7e8..fb0cc9b 100644
+--- a/bundle/chunk-4DA22WRU.js
++++ b/bundle/chunk-4DA22WRU.js
+@@ -6877,7 +6877,7 @@ function registerSlashSubagentBridge(options) {
+ }
+ 
+ // src/tui/subagent-messages.ts
+-import { getMarkdownTheme, keyText as keyText2 } from "@earendil-works/pi-coding-agent";
++import { getMarkdownTheme } from "@earendil-works/pi-coding-agent";
+ import { Box, Container as Container2, Markdown, MouseRegion, Spacer as Spacer2, truncateToWidth as truncateToWidth2 } from "@earendil-works/pi-tui";
+ 
+ // src/extension/control-notices.ts
+@@ -6962,7 +6962,7 @@ function formatWatchdogWarningRenderText(warning) {
+ var KIND_LABEL_COLORS = {
+   ask: "customMessageLabel",
+   attention: "customMessageLabel",
+-  reply: "customMessageText",
++  reply: "customMessageLabel",
+   result: "mdLink",
+   watchdog: "toolTitle"
+ };
+@@ -7122,11 +7122,11 @@ function headlineText(headline, theme) {
+       plain += word;
+       continue;
+     }
+-    if (plain) text += theme.fg("customMessageText", safeTerminalText(plain));
++    if (plain) text += theme.fg("muted", safeTerminalText(plain));
+     plain = "";
+     text += theme.fg(tone, word);
+   }
+-  return plain ? text + theme.fg("customMessageText", safeTerminalText(plain)) : text;
++  return plain ? text + theme.fg("muted", safeTerminalText(plain)) : text;
+ }
+ var clickedBlocks = /* @__PURE__ */ new WeakMap();
+ var SubagentMessageBlock = class extends Box {
+@@ -7134,8 +7134,8 @@ var SubagentMessageBlock = class extends Box {
+   view;
+   expandedByPi;
+   theme;
+-  constructor(source, view, expandedByPi, theme) {
+-    super(1, 1, (text) => theme.bg("customMessageBg", text));
++  constructor(source, view, expandedByPi, theme, outputPad) {
++    super(outputPad, 0);
+     this.source = source;
+     this.view = view;
+     this.expandedByPi = expandedByPi;
+@@ -7150,9 +7150,8 @@ var SubagentMessageBlock = class extends Box {
+   rebuild() {
+     const { theme, view } = this;
+     const content = new Container2();
+-    const title = `${theme.fg(KIND_LABEL_COLORS[view.kind], theme.bold("[subagent]"))} ${headlineText(view.headline, theme)}`;
+     const expanded = this.isExpanded();
+-    const line = expanded ? title : `${title} ${theme.fg("dim", `(${keyText2("app.tools.expand") || "click"} to expand)`)}`;
++    const line = `${theme.fg(KIND_LABEL_COLORS[view.kind], "◇ subagent")} ${theme.fg("dim", "·")} ${headlineText(view.headline, theme)}`;
+     content.addChild({ render: (width) => [truncateToWidth2(line, width, "\u2026")], invalidate() {
+     } });
+     if (expanded && view.body.trim()) {
+@@ -7170,11 +7169,11 @@ var SubagentMessageBlock = class extends Box {
+ };
+ function renderSubagentMessage(message2, options, theme) {
+   const view = MESSAGE_VIEWS.get(message2.customType)?.(message2);
+-  return view ? new SubagentMessageBlock(message2, view, options.expanded, theme) : void 0;
++  return view ? new SubagentMessageBlock(message2, view, options.expanded, theme, options.outputPad) : void 0;
+ }
+ function renderSubagentEntry(entry, options, theme) {
+   const view = ENTRY_VIEWS.get(entry.customType)?.(entry);
+-  return view ? new SubagentMessageBlock(entry, view, options.expanded, theme) : void 0;
++  return view ? new SubagentMessageBlock(entry, view, options.expanded, theme, options.outputPad) : void 0;
+ }
+ 
+ // src/integrations/program-status.ts

@@ -554,12 +554,12 @@ export function registerSubagentChat(pi: ExtensionAPI, preview: PreviewTool, tim
     }
     return component(card, theme, options.outputPad);
   });
-  return (native: ToolRenderers | undefined): ToolRenderers => {
+  return (management: ToolRenderers): ToolRenderers => {
     const isLaunch = (args?: { action?: string }) => !args?.action;
     return {
       renderShell: "self",
       renderCall(args, theme, ctx) {
-        if (!isLaunch(args)) return native?.renderCall?.(args, theme, ctx);
+        if (!isLaunch(args)) return management.renderCall?.(args, theme, ctx);
         const card = (ctx.state.subagentChat ??= { rows: [], planned: [], active: false }) as Card;
         card.planned = plannedRows(args ?? {});
         if (ctx.executionStarted && ctx.isPartial && !card.state) {
@@ -570,7 +570,7 @@ export function registerSubagentChat(pi: ExtensionAPI, preview: PreviewTool, tim
         return component(card, theme, ctx.outputPad);
       },
       renderResult(result, options, theme, ctx) {
-        if (!isLaunch(ctx.args) || result.details?.mode === "management") return native?.renderResult?.(result, options, theme, ctx);
+        if (!isLaunch(ctx.args) || result.details?.mode === "management") return management.renderResult?.(result, options, theme, ctx);
         const card = (ctx.state.subagentChat ??= { rows: [], planned: [], active: false }) as Card;
         // A detached tool result is rendered again on expansion and must not restore its launch snapshot.
         if (!card.asyncId && !card.state) {

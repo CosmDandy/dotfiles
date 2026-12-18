@@ -1,5 +1,5 @@
 diff --git a/packages/coding-agent/src/modes/interactive/components/assistant-message.ts b/packages/coding-agent/src/modes/interactive/components/assistant-message.ts
-index e86373a..c5d663f 100644
+index e86373a..b096c9c 100644
 --- a/packages/coding-agent/src/modes/interactive/components/assistant-message.ts
 +++ b/packages/coding-agent/src/modes/interactive/components/assistant-message.ts
 @@ -1,10 +1,14 @@
@@ -39,16 +39,22 @@ index e86373a..c5d663f 100644
 +
 +function answerText(text: string): string {
 +	const contrast = theme.appearance === "dark" ? rgbColor(255, 255, 255) : rgbColor(0, 0, 0);
-+	return theme.style(text, { fg: mixColors(theme.colors.text, contrast, 0.3, "srgb") });
++	return theme.style(text, { fg: mixColors(theme.colors.text, contrast, theme.appearance === "dark" ? 0.2 : 0.3, "srgb") });
 +}
 +
  /**
   * Component that renders a complete assistant message
   */
-@@ -105,17 +124,41 @@ export class AssistantMessageComponent extends Container {
+@@ -105,17 +124,47 @@ export class AssistantMessageComponent extends Container {
  		}
  	}
  
++	afterTools = false;
++
++	get hasAnswer(): boolean {
++		return this.markdownSlots.some((slot) => slot.kind === "answer");
++	}
++
 +	get undecoratedLines(): readonly string[] | undefined {
 +		return this.zoneLines?.source;
 +	}
@@ -72,11 +78,11 @@ index e86373a..c5d663f 100644
 +				const rows = markdown.render(width);
 +				if (start === undefined || !rows.length) continue;
 +				if (kind === "commentary") {
-+					const bar = theme.style("│", { fg: mixColors(theme.colors.mdCode, theme.colors.dim, 0.5, "srgb") });
++					const bar = theme.style("┃", { fg: mixColors(theme.colors.customMessageBg, theme.colors.mdCode, 0.38, "srgb") });
 +					for (const [i, row] of rows.entries()) {
 +						zoned[start + i] = compositeTuiLine(row, bar, 0, 1, width);
 +					}
-+				} else if (!divided && start > 0) {
++				} else if (this.afterTools && !divided && start > 0) {
 +					const pad = " ".repeat(this.outputPad);
 +					zoned[start - 1] = pad + theme.fg("mdCode", "─".repeat(Math.max(0, width - 2 * this.outputPad)));
 +					setCopyRow(zoned, start - 1, width);
@@ -90,7 +96,7 @@ index e86373a..c5d663f 100644
  			transferCopyRows(lines, zoned);
  			this.zoneLines = { source: lines, lines: zoned };
  		}
-@@ -125,6 +168,9 @@ export class AssistantMessageComponent extends Container {
+@@ -125,6 +174,9 @@ export class AssistantMessageComponent extends Container {
  	updateContent(message: AssistantMessage, isStreaming = this.isStreaming): void {
  		this.lastMessage = message;
  		this.isStreaming = isStreaming;
@@ -100,7 +106,7 @@ index e86373a..c5d663f 100644
  
  		// Clear content container
  		this.contentContainer.clear();
-@@ -158,12 +204,16 @@ export class AssistantMessageComponent extends Container {
+@@ -158,12 +210,16 @@ export class AssistantMessageComponent extends Container {
  				// Assistant text messages with no background - trim the text
  				// Set paddingY=0 to avoid extra spacing before tool executions
  				const text = content.text.trim();
@@ -119,7 +125,7 @@ index e86373a..c5d663f 100644
  								transform: createMarkdownTransform(
  									"assistant",
  									() => this.isStreaming,
-@@ -242,14 +292,12 @@ export class AssistantMessageComponent extends Container {
+@@ -242,14 +298,12 @@ export class AssistantMessageComponent extends Container {
  		// Check if incomplete/failed - show after partial content.
  		// For aborted/error tool calls, tool execution components show the error.
  		// Length stops can happen before a tool call is complete, so surface them here too.
@@ -136,10 +142,43 @@ index e86373a..c5d663f 100644
  				const abortMessage =
  					message.errorMessage && message.errorMessage !== "Request was aborted"
 diff --git a/packages/coding-agent/src/modes/interactive/vim-transcript.ts b/packages/coding-agent/src/modes/interactive/vim-transcript.ts
-index 71d78e3..9623208 100644
+index 71d78e3..3e0c8f0 100644
 --- a/packages/coding-agent/src/modes/interactive/vim-transcript.ts
 +++ b/packages/coding-agent/src/modes/interactive/vim-transcript.ts
-@@ -250,7 +250,8 @@ export class VimTranscript extends Container {
+@@ -1,5 +1,6 @@
+ import { stripVTControlCharacters } from "node:util";
+ import {
++	type Component,
+ 	compositeTuiLine,
+ 	Container,
+ 	extractAnsiCode,
+@@ -134,7 +135,25 @@ export class VimTranscript extends Container {
+ 		this.onCopyError = onCopyError;
+ 	}
+ 
++	private turnBlock?: ToolExecutionComponent | AssistantMessageComponent;
++
++	startTurn(): void {
++		this.turnBlock = undefined;
++	}
++
++	override addChild(component: Component): void {
++		if (component instanceof AssistantMessageComponent) {
++			const previous = this.turnBlock;
++			component.afterTools = previous instanceof ToolExecutionComponent || (!!previous?.afterTools && !previous.hasAnswer);
++			this.turnBlock = component;
++		} else if (component instanceof ToolExecutionComponent) {
++			this.turnBlock = component;
++		}
++		super.addChild(component);
++	}
++
+ 	override clear(): void {
++		this.startTurn();
+ 		this.pausePromptFolds();
+ 		this.promptFolds.clear();
+ 		super.clear();
+@@ -250,7 +269,8 @@ export class VimTranscript extends Container {
  				const lines = layout.parts[index]!;
  				if (lines.length && (isTool(child) || child instanceof AssistantMessageComponent)) {
  					indices.set(child, positions.length);
@@ -149,6 +188,223 @@ index 71d78e3..9623208 100644
  				}
  				row += lines.length;
  			}
+diff --git a/packages/coding-agent/src/modes/interactive/interactive-mode.ts b/packages/coding-agent/src/modes/interactive/interactive-mode.ts
+index e128ac0..57f0b9d 100644
+--- a/packages/coding-agent/src/modes/interactive/interactive-mode.ts
++++ b/packages/coding-agent/src/modes/interactive/interactive-mode.ts
+@@ -4256,6 +4256,7 @@ export class InteractiveMode {
+ 			case "system":
+ 				break;
+ 			case "user": {
++				this.chatContainer.startTurn();
+ 				const textContent = this.getUserMessageText(message);
+ 				if (textContent) {
+ 					if (this.chatContainer.children.length > 0) {
+diff --git a/packages/coding-agent/src/modes/interactive/components/branch-summary-message.ts b/packages/coding-agent/src/modes/interactive/components/branch-summary-message.ts
+index cb42648..a3736c2 100644
+--- a/packages/coding-agent/src/modes/interactive/components/branch-summary-message.ts
++++ b/packages/coding-agent/src/modes/interactive/components/branch-summary-message.ts
+@@ -2,12 +2,10 @@ import { Box, Container, Markdown, type MarkdownTheme, MouseRegion, Spacer, Text
+ import type { MarkdownTransformer } from "../../../core/extensions/types.ts";
+ import type { BranchSummaryMessage } from "../../../core/messages.ts";
+ import { getMarkdownTheme, theme } from "../theme/theme.ts";
+-import { keyText } from "./keybinding-hints.ts";
+ import { createMarkdownTransform } from "./markdown-transform.ts";
+ 
+ /**
+  * Component that renders a branch summary message with collapsed/expanded state.
+- * Uses same background color as custom messages for visual consistency.
+  */
+ export class BranchSummaryMessageComponent extends Box {
+ 	private expanded = false;
+@@ -25,7 +23,7 @@ export class BranchSummaryMessageComponent extends Box {
+ 		messageId?: string,
+ 		timestamp?: string,
+ 	) {
+-		super(outputPad, 1, (t) => theme.bg("customMessageBg", t));
++		super(outputPad, 0);
+ 		this.message = message;
+ 		this.markdownTheme = markdownTheme;
+ 		this.markdownTransformers = markdownTransformers;
+@@ -52,11 +50,10 @@ export class BranchSummaryMessageComponent extends Box {
+ 		this.clear();
+ 		const content = new Container();
+ 
+-		const label = theme.fg("customMessageLabel", `\x1b[1m[branch]\x1b[22m`);
+-		content.addChild(new Text(label, 0, 0));
+-		content.addChild(new Spacer(1));
+-
++		const label = theme.fg("customMessageLabel", "◇ branch");
+ 		if (this.expanded) {
++			content.addChild(new Text(label, 0, 0));
++			content.addChild(new Spacer(1));
+ 			const header = "**Branch Summary**\n\n";
+ 			const transform = createMarkdownTransform(
+ 				"summary",
+@@ -77,15 +74,7 @@ export class BranchSummaryMessageComponent extends Box {
+ 				),
+ 			);
+ 		} else {
+-			content.addChild(
+-				new Text(
+-					theme.fg("customMessageText", "Branch summary (") +
+-						theme.fg("dim", keyText("app.tools.expand")) +
+-						theme.fg("customMessageText", " to expand)"),
+-					0,
+-					0,
+-				),
+-			);
++			content.addChild(new Text(label + theme.fg("muted", ` · summary`), 0, 0));
+ 		}
+ 
+ 		this.addChild(
+diff --git a/packages/coding-agent/src/modes/interactive/components/compaction-summary-message.ts b/packages/coding-agent/src/modes/interactive/components/compaction-summary-message.ts
+index 8b6ebb2..b1f543c 100644
+--- a/packages/coding-agent/src/modes/interactive/components/compaction-summary-message.ts
++++ b/packages/coding-agent/src/modes/interactive/components/compaction-summary-message.ts
+@@ -2,12 +2,10 @@ import { Box, Container, Markdown, type MarkdownTheme, MouseRegion, Spacer, Text
+ import type { MarkdownTransformer } from "../../../core/extensions/types.ts";
+ import type { CompactionSummaryMessage } from "../../../core/messages.ts";
+ import { getMarkdownTheme, theme } from "../theme/theme.ts";
+-import { keyText } from "./keybinding-hints.ts";
+ import { createMarkdownTransform } from "./markdown-transform.ts";
+ 
+ /**
+  * Component that renders a compaction message with collapsed/expanded state.
+- * Uses same background color as custom messages for visual consistency.
+  */
+ export class CompactionSummaryMessageComponent extends Box {
+ 	private expanded = false;
+@@ -25,7 +23,7 @@ export class CompactionSummaryMessageComponent extends Box {
+ 		messageId?: string,
+ 		timestamp?: string,
+ 	) {
+-		super(outputPad, 1, (t) => theme.bg("customMessageBg", t));
++		super(outputPad, 0);
+ 		this.message = message;
+ 		this.markdownTheme = markdownTheme;
+ 		this.markdownTransformers = markdownTransformers;
+@@ -53,11 +51,10 @@ export class CompactionSummaryMessageComponent extends Box {
+ 		const content = new Container();
+ 
+ 		const tokenStr = this.message.tokensBefore.toLocaleString();
+-		const label = theme.fg("customMessageLabel", `\x1b[1m[compaction]\x1b[22m`);
+-		content.addChild(new Text(label, 0, 0));
+-		content.addChild(new Spacer(1));
+-
++		const label = theme.fg("customMessageLabel", "◇ compaction");
+ 		if (this.expanded) {
++			content.addChild(new Text(label, 0, 0));
++			content.addChild(new Spacer(1));
+ 			const header = `**Compacted from ${tokenStr} tokens**\n\n`;
+ 			const transform = createMarkdownTransform(
+ 				"summary",
+@@ -78,15 +75,7 @@ export class CompactionSummaryMessageComponent extends Box {
+ 				),
+ 			);
+ 		} else {
+-			content.addChild(
+-				new Text(
+-					theme.fg("customMessageText", `Compacted from ${tokenStr} tokens (`) +
+-						theme.fg("dim", keyText("app.tools.expand")) +
+-						theme.fg("customMessageText", " to expand)"),
+-					0,
+-					0,
+-				),
+-			);
++			content.addChild(new Text(label + theme.fg("muted", ` · ${tokenStr} tokens`), 0, 0));
+ 		}
+ 
+ 		this.addChild(
+diff --git a/packages/coding-agent/src/modes/interactive/components/skill-invocation-message.ts b/packages/coding-agent/src/modes/interactive/components/skill-invocation-message.ts
+index 9ad3095..ab7edec 100644
+--- a/packages/coding-agent/src/modes/interactive/components/skill-invocation-message.ts
++++ b/packages/coding-agent/src/modes/interactive/components/skill-invocation-message.ts
+@@ -2,12 +2,10 @@ import { Box, Container, Markdown, type MarkdownTheme, MouseRegion, Text } from
+ import type { ParsedSkillBlock } from "../../../core/agent-session.ts";
+ import type { MarkdownTransformer } from "../../../core/extensions/types.ts";
+ import { getMarkdownTheme, theme } from "../theme/theme.ts";
+-import { keyText } from "./keybinding-hints.ts";
+ import { createMarkdownTransform } from "./markdown-transform.ts";
+ 
+ /**
+  * Component that renders a skill invocation message with collapsed/expanded state.
+- * Uses same background color as custom messages for visual consistency.
+  * Only renders the skill block itself - user message is rendered separately.
+  */
+ export class SkillInvocationMessageComponent extends Box {
+@@ -26,7 +24,7 @@ export class SkillInvocationMessageComponent extends Box {
+ 		messageId?: string,
+ 		timestamp?: string,
+ 	) {
+-		super(outputPad, 1, (t) => theme.bg("customMessageBg", t));
++		super(outputPad, 0);
+ 		this.skillBlock = skillBlock;
+ 		this.markdownTheme = markdownTheme;
+ 		this.markdownTransformers = markdownTransformers;
+@@ -53,9 +51,8 @@ export class SkillInvocationMessageComponent extends Box {
+ 		this.clear();
+ 		const content = new Container();
+ 
++		const label = theme.fg("customMessageLabel", "◇ skill");
+ 		if (this.expanded) {
+-			// Expanded: label + skill name header + full content
+-			const label = theme.fg("customMessageLabel", `\x1b[1m[skill]\x1b[22m`);
+ 			content.addChild(new Text(label, 0, 0));
+ 			const header = `**${this.skillBlock.name}**\n\n`;
+ 			const transform = createMarkdownTransform(
+@@ -77,12 +74,7 @@ export class SkillInvocationMessageComponent extends Box {
+ 				),
+ 			);
+ 		} else {
+-			// Collapsed: single line - [skill] name (hint to expand)
+-			const line =
+-				theme.fg("customMessageLabel", `\x1b[1m[skill]\x1b[22m `) +
+-				theme.fg("customMessageText", this.skillBlock.name) +
+-				theme.fg("dim", ` (${keyText("app.tools.expand")} to expand)`);
+-			content.addChild(new Text(line, 0, 0));
++			content.addChild(new Text(label + theme.fg("muted", ` · ${this.skillBlock.name}`), 0, 0));
+ 		}
+ 
+ 		this.addChild(
+diff --git a/packages/coding-agent/src/modes/interactive/components/custom-message.ts b/packages/coding-agent/src/modes/interactive/components/custom-message.ts
+index a49df0b..e57e547 100644
+--- a/packages/coding-agent/src/modes/interactive/components/custom-message.ts
++++ b/packages/coding-agent/src/modes/interactive/components/custom-message.ts
+@@ -43,8 +43,7 @@ export class CustomMessageComponent extends Container {
+ 
+ 		this.addChild(new Spacer(1));
+ 
+-		// Create box with purple background (used for default rendering)
+-		this.box = new Box(1, 1, (t) => theme.bg("customMessageBg", t));
++		this.box = new Box(this.outputPad, 0);
+ 
+ 		this.rebuild();
+ 	}
+@@ -101,7 +100,7 @@ export class CustomMessageComponent extends Container {
+ 		this.box.setPaddingX(this.outputPad);
+ 
+ 		// Default rendering: label + content
+-		const label = theme.fg("customMessageLabel", `\x1b[1m[${this.message.customType}]\x1b[22m`);
++		const label = theme.fg("customMessageLabel", `◇ ${this.message.customType}`);
+ 		this.box.addChild(new Text(label, 0, 0));
+ 		this.box.addChild(new Spacer(1));
+ 
+diff --git a/packages/coding-agent/src/modes/interactive/components/custom-entry.ts b/packages/coding-agent/src/modes/interactive/components/custom-entry.ts
+index 81d381e..7068515 100644
+--- a/packages/coding-agent/src/modes/interactive/components/custom-entry.ts
++++ b/packages/coding-agent/src/modes/interactive/components/custom-entry.ts
+@@ -54,8 +54,8 @@ export class CustomEntryComponent extends Container {
+ 			component = this.renderer(this.entry, { expanded: this._expanded, keyText, keyHint }, theme);
+ 		} catch (error) {
+ 			const message = error instanceof Error ? error.message : String(error);
+-			const box = new Box(this.outputPad, 1, (text) => theme.bg("customMessageBg", text));
+-			box.addChild(new Text(theme.fg("error", `[${this.entry.customType}] renderer failed: ${message}`), 0, 0));
++			const box = new Box(this.outputPad, 0);
++			box.addChild(new Text(theme.fg("error", `◇ ${this.entry.customType} · renderer failed: ${message}`), 0, 0));
+ 			component = box;
+ 		}
+ 
 diff --git a/packages/tui/src/index.ts b/packages/tui/src/index.ts
 index 8b96f9d..db2397b 100644
 --- a/packages/tui/src/index.ts

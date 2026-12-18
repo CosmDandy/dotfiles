@@ -188,26 +188,26 @@ test('assistant commentary uses the margin and only a final answer gets a horizo
     assert.equal(themes.theme.getFgAnsi('toolTitle'), themes.theme.getFgAnsi('muted'));
     component.updateContent(message('pending', text(comment.text)), true);
     const pending = component.render(16);
-    assert.ok(pending.length >= 3 && plain(pending).slice(1).every(row => row.startsWith('│')));
+    assert.ok(pending.length >= 3 && plain(pending).slice(1).every(row => row.startsWith('┃')));
     assert.ok(pending.every(row => visibleWidth(row) <= 16));
     assert.equal(component.render(16), pending);
     component.updateContent(message('toolUse', comment, call), false);
     const progress = component.render(44);
-    assert.deepEqual(plain(progress), ['', '│' + comment.text]);
+    assert.deepEqual(plain(progress), ['', '┃' + comment.text]);
     assert.ok(progress[1].includes(themes.theme.getFgAnsi('text')));
     assert.doesNotMatch(progress.join(''), /\x1b\]133;/);
     component.updateContent(message('stop', comment, answer, text('Next.')));
     const mixed = component.render(44);
-    assert.deepEqual(plain(mixed), ['', '│' + comment.text, ' ' + '─'.repeat(42), ' Found it.', ' Next.']);
-    assert.ok(mixed[2].includes(themes.theme.getFgAnsi('mdCode')));
+    assert.deepEqual(plain(mixed), ['', '┃' + comment.text, '', ' Found it.', ' Next.']);
+    assert.ok(mixed[4].includes(mode === 'dark' ? '\x1b[38;2;169;180;180m' : '\x1b[38;2;62;77;82m'));
     assert.ok(mixed[3].includes(themes.theme.fg('mdCode', 'it')));
     assert.ok(!mixed[4].includes(themes.theme.getFgAnsi('text')));
     component.updateContent(message('stop', { type: 'thinking', thinking: 'hidden' }, answer));
     const final = component.render(24);
-    assert.deepEqual(plain(final), [' ' + '─'.repeat(22), ' Found it.']);
+    assert.deepEqual(plain(final), ['', ' Found it.']);
     assert.match(final[0], /^\x1b\]133;A\x07/);
     assert.match(final[1], /^\x1b\]133;B\x07\x1b\]133;C\x07/);
-    assert.equal(plain(component.render(40))[0], ' ' + '─'.repeat(38));
+    assert.equal(plain(component.render(40))[0], '');
     for (const reason of ['toolUse', 'stop']) {
       component.updateContent(message(reason, text('See [docs](https://example.com) now.')));
       const row = component.render(64)[1];
@@ -218,14 +218,75 @@ test('assistant commentary uses the margin and only a final answer gets a horizo
   }
   component.setOutputPad(0);
   component.updateContent(message('stop', text('Untagged')));
-  assert.deepEqual(plain(component.render(12)), ['─'.repeat(12), 'Untagged']);
+  assert.deepEqual(plain(component.render(12)), ['', 'Untagged']);
   for (const reason of ['error', 'aborted', 'length']) {
     component.updateContent(message(reason, answer));
-    assert.match(plain(component.render(40))[1], /^│Found/);
+    assert.match(plain(component.render(40))[1], /^┃Found/);
     assert.doesNotMatch(plain(component.render(40)).join(''), /──/);
   }
   component.updateContent(message('toolUse', call));
   assert.deepEqual(component.render(40), []);
+});
+
+test('only tool turns get a divider; notices are not prompts', async () => {
+  const component = name => load('pi-coding-agent/dist/modes/interactive/components/' + name + '.js');
+  const { AssistantMessageComponent } = await component('assistant-message');
+  const { UserMessageComponent } = await component('user-message');
+  const { ToolExecutionComponent } = await component('tool-execution');
+  const { CompactionSummaryMessageComponent } = await component('compaction-summary-message');
+  const { BranchSummaryMessageComponent } = await component('branch-summary-message');
+  const { SkillInvocationMessageComponent } = await component('skill-invocation-message');
+  const { CustomMessageComponent } = await component('custom-message');
+  const { VimTranscript } = await load('pi-coding-agent/dist/modes/interactive/vim-transcript.js');
+  const themes = await load('pi-coding-agent/dist/modes/interactive/theme/theme.js');
+  const answer = { role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: 'Done' }] };
+  const tool = () => new ToolExecutionComponent('read', 'id', { path: 'file' }, { outputPad: 1 }, undefined, { requestRender() {} }, '/tmp');
+  const chat = new VimTranscript(() => undefined, () => 0, () => {}, () => {}, assert.fail);
+  const first = item => stripVTControlCharacters(item.render(32)[0]);
+  for (const mode of ['dark', 'light']) {
+    themes.setThemeInstance(themes.loadThemeFromPath(fileURLToPath(new URL('../themes/solarized-' + mode + '.json', import.meta.url)), 'truecolor'));
+    chat.clear();
+    chat.addChild(tool());
+    const notice = new CustomMessageComponent({ customType: 'notice', content: 'Details' });
+    chat.addChild(notice);
+    const live = new AssistantMessageComponent();
+    chat.addChild(live);
+    live.updateContent(answer, false);
+    assert.equal(first(live), ' ' + '─'.repeat(30));
+    assert.equal(stripVTControlCharacters(live.render(12)[0]), ' ' + '─'.repeat(10));
+    const next = new AssistantMessageComponent(answer);
+    chat.addChild(next);
+    assert.equal(first(next), '');
+    chat.addChild(tool());
+    const { InteractiveMode } = await load('pi-coding-agent/dist/modes/interactive/interactive-mode.js');
+    const modeUI = Object.create(InteractiveMode.prototype);
+    modeUI.chatContainer = chat;
+    modeUI.addMessageToChat({ role: 'user', content: [{ type: 'image', data: '', mimeType: 'image/png' }] });
+    const imageAnswer = new AssistantMessageComponent(answer);
+    chat.addChild(imageAnswer);
+    assert.equal(first(imageAnswer), '');
+    chat.addChild(tool());
+    chat.startTurn();
+    const prompt = new UserMessageComponent('New question');
+    chat.addChild(prompt);
+    assert.match(prompt.render(48).join(''), /\x1b\[48;2;/);
+    const direct = new AssistantMessageComponent(answer);
+    chat.addChild(direct);
+    assert.equal(first(direct), '');
+    chat.addChild(tool());
+    const restored = new AssistantMessageComponent(answer);
+    chat.addChild(restored);
+    assert.equal(first(restored), ' ' + '─'.repeat(30));
+    for (const item of [notice, new CompactionSummaryMessageComponent({ tokensBefore: 1200, summary: 'Details' }),
+      new BranchSummaryMessageComponent({ summary: 'Details' }), new SkillInvocationMessageComponent({ name: 'probe', content: 'Details' })]) {
+      const rows = item.render(60);
+      assert.doesNotMatch(rows.join(''), /\x1b\[48;2;/);
+      assert.match(stripVTControlCharacters(rows.join('')), /◇ /);
+      if (item !== notice) assert.equal(rows.length, 1);
+      item.setExpanded(true);
+      assert.match(stripVTControlCharacters(item.render(60).join('')), /Details/);
+    }
+  }
 });
 
 test('Vim yanks assistant text, not its margin or divider', async () => {
@@ -290,7 +351,7 @@ test('fullscreen drag copies text across display wraps without copying margins',
     const content = [{ type: 'text', text: paragraph + '\n\n' + second }];
     const assistant = new AssistantMessageComponent({ role: 'assistant', stopReason: 'toolUse', content });
     show(assistant);
-    drag(point('│Start'), point(second, true), plain + '\n\n' + second);
+    drag(point('┃Start'), point(second, true), plain + '\n\n' + second);
     assistant.updateContent({ role: 'assistant', stopReason: 'stop', content });
     show(assistant);
     assert.notEqual(point('Start').split(';')[1], point('end.').split(';')[1], 'the paragraph spans screen rows');
