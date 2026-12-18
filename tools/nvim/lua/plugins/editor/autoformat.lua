@@ -105,7 +105,7 @@ return {
             return skip
           end
           -- Leave unquoted Jinja to diagnostics; yamlfmt rewrites it as a flow map.
-          if line:match '^%s*%-?%s*[%w_.-]+:%s*{%s*{' or line:match '^%s*%- {%s*{' then
+          if line:find('{', 1, true) and (line:match '^%s*%-?%s*[%w_.-]+:%s*{%s*{' or line:match '^%s*%- {%s*{') then
             return skip
           end
           -- Preserve upstream CRD formatting.

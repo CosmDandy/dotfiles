@@ -60,6 +60,14 @@ report() {
   log "  · $label — сейчас $(human "$kb"), не удаляется"
 }
 
+warm_cache() {
+  if [[ -n "$DEEP" ]]; then
+    reclaim "$@"
+  else
+    report "$@"
+  fi
+}
+
 run_tool() {
   local label="$1"; shift
   if [[ -n "$DRY_RUN" ]]; then
@@ -88,23 +96,25 @@ run_tool "nix (дедупликация store)" nix-store --optimise
 if docker info >/dev/null 2>&1; then
   log "Docker/OrbStack..."
   run_tool "висячие образы" docker image prune -f
-  run_tool "кэш сборки" docker builder prune -f
+  if [[ -n "$DEEP" ]]; then
+    run_tool "кэш сборки" docker builder prune -f
+  fi
 else
   log "Docker не запущен — пропуск"
 fi
 
 log "Кэши приложений..."
-reclaim "$HOME/.cache/nvim" "кэш Neovim"
+warm_cache "$HOME/.cache/nvim" "кэш Neovim"
 # Downloaded .vsix files stay behind after an extension installs; CachedData is warmed JS
 # bytecode VS Code rebuilds on the next launch.
 reclaim "$HOME/Library/Application Support/Code/CachedExtensionVSIXs" "VS Code: пакеты расширений"
-reclaim "$HOME/Library/Application Support/Code/CachedData" "VS Code: прогретый код"
+warm_cache "$HOME/Library/Application Support/Code/CachedData" "VS Code: прогретый код"
 
 log "Кэши сборки..."
-reclaim "$HOME/Library/Caches/go-build" "кэш сборки Go"
+warm_cache "$HOME/Library/Caches/go-build" "кэш сборки Go"
 reclaim "$HOME/Library/Caches/pip" "кэш pip"
 # This is the evaluation cache, not the store; Nix rebuilds it on demand.
-reclaim "$HOME/.cache/nix" "кэш вычисления nix"
+warm_cache "$HOME/.cache/nix" "кэш вычисления nix"
 # Application logs can grow without rotation.
 reclaim "$HOME/Library/Logs" "логи приложений"
 

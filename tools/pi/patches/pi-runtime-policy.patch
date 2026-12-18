@@ -130,26 +130,66 @@ diff --git a/packages/coding-agent/src/modes/interactive/vim-transcript.ts b/pac
 index 84528dd..2bafc63 100644
 --- a/packages/coding-agent/src/modes/interactive/vim-transcript.ts
 +++ b/packages/coding-agent/src/modes/interactive/vim-transcript.ts
-@@ -282,6 +282,18 @@ export class VimTranscript extends Container {
+@@ -282,26 +282,39 @@ export class VimTranscript extends Container {
  		this.revealPending = true;
  	}
  
 +	handleViewInput(data: string): boolean {
-+		if (!this.focused || this.detail || this.opening || this.count || this.notice || this.copied) return false;
-+		const up = matchesKey(data, "k") || matchesKey(data, "up");
-+		if (!up && !matchesKey(data, "j") && !matchesKey(data, "down")) return false;
-+		const viewport = this.viewport();
-+		const positions = this.positions();
-+		const index = this.positionIndex(this.selected);
-+		if (!viewport || index < 0) return false;
-+		this.jumpBlock(viewport, positions, index, up ? -1 : 1);
-+		return true;
++		if (!this.focused || this.detail || this.opening || this.notice || this.copied) return false;
++		return this.handleKey(data, true);
 +	}
 +
  	handleInput(data: string): void {
++		if (this.handleKey(data, false)) this.requestRender();
++	}
++
++	private handleKey(data: string, viewOnly: boolean): boolean {
  		const key = (id: Parameters<typeof matchesKey>[1]) => matchesKey(data, id);
  		const viewport = this.viewport();
-@@ -365,8 +377,13 @@ export class VimTranscript extends Container {
+ 		const positions = this.positions();
+ 		const index = this.positionIndex(this.selected);
+-		if (!viewport || index === -1 || key("i") || key("q") || key("ctrl+c")) return this.leave();
+-		this.notice = "";
+-		this.copied = undefined;
+-		const digit = parseKey(data);
+-		if (digit && /^[0-9]$/.test(digit) && (digit !== "0" || this.count)) {
+-			this.count = (this.count + digit).slice(0, 6);
+-			this.requestRender();
+-			return;
++		if (!viewport || index === -1 || key("i") || key("q") || key("ctrl+c")) {
++			if (!viewOnly) this.leave();
++			return false;
+ 		}
+-		const count = Number(this.count) || 1;
+-		this.count = "";
++		const digit = parseKey(data);
++		const counting = digit && /^[0-9]$/.test(digit) && (digit !== "0" || this.count);
+ 		const down = key("down") || key("j");
+ 		const up = key("up") || key("k");
+ 		const half = key("ctrl+u") || key("ctrl+d");
+ 		const page = half || key("ctrl+b") || key("ctrl+f");
++		if (viewOnly && !counting && !up && !down && !page) return false;
++		this.notice = "";
++		this.copied = undefined;
++		if (counting) {
++			this.count = (this.count + digit).slice(0, 6);
++			return true;
++		}
++		const count = Number(this.count) || 1;
++		this.count = "";
+ 		const delta = (down || up ? 1 : half ? Math.ceil(viewport.viewportHeight / 2) : viewport.viewportHeight)
+ 			* (up || key("ctrl+u") || key("ctrl+b") ? -count : count);
+ 		const item = positions[index]!;
+@@ -358,7 +371,7 @@ export class VimTranscript extends Container {
+ 			this.copy(positions.slice(Math.min(start, index), Math.max(start, index) + 1).flatMap(({ lines, first }) => lines.slice(first)));
+ 			this.anchor = undefined;
+ 		}
+-		this.requestRender();
++		return true;
+ 	}
+ 
+ 	override render(width: number): readonly string[] {
+@@ -365,8 +378,13 @@ export class VimTranscript extends Container {
  		const selected = this.focused ? this.selected : undefined;
  		for (const tool of this.children.filter(isTool)) tool.setResultHidden(selected !== undefined && tool !== this.detail?.block);
  		const source = super.render(width);
@@ -164,7 +204,7 @@ index 84528dd..2bafc63 100644
  			this.revealPending = false;
  			this.opening = undefined;
  			// The expanded layout must set the new scroll limit before anchoring to the header.
-@@ -376,10 +393,10 @@ export class VimTranscript extends Container {
+@@ -376,10 +394,10 @@ export class VimTranscript extends Container {
  				else if (this.focused) this.reveal();
  			});
  		}
