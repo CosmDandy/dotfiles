@@ -88,6 +88,18 @@ in
           }'
       '';
 
+    piGatewayExtension = beforeReport ''
+      gatewaySrc="${dotfiles}/private/devpod/pi-ws/gateway-models.ts"
+      gatewayDst="$HOME/.pi/agent/extensions/gateway-models.ts"
+      if [ -f "$gatewayDst" ] && [ ! -L "$gatewayDst" ]; then
+        if [ -s "$gatewaySrc" ] && [ -f "$gatewaySrc" ] && [ ! -L "$gatewaySrc" ]; then
+          run /usr/bin/install -CS -m 600 "$gatewaySrc" "$gatewayDst"
+        elif [ -z "''${DRY_RUN:-}" ]; then
+          ${warn "Pi Gateway: extension source unavailable; keeping installed version"}
+        fi
+      fi
+    '';
+
     rexPreferences = after ''
       run /usr/bin/swift ${../../tools/rex}/apply.swift com.superlogical.rex
     '';
