@@ -304,6 +304,13 @@ try {
   assert.match(plain(editor.render(36).at(-1)), /↓ \d+ more/);
   editor.setText("draft");
   await checkNotice(176800, / 0 to compact/);
+  for (const end of ["session_compact_failed", "session_compact"]) {
+    await emit("session_before_compact");
+    assert.doesNotMatch(footer.render(115).map(plain).join(""), /to compact/);
+    await checkNotice(176800, /medium +$/);
+    await emit(end);
+    await waitForRibbon(/ 0 to compact/);
+  }
   await checkNotice(152800, /medium +$/, 500000);
   await checkNotice(301000, /24k to compact/, 500000);
   autoCompact = false;

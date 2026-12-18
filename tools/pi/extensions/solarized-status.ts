@@ -224,6 +224,7 @@ export default function (pi: ExtensionAPI) {
   const cache = join(root, "cache", "statusline");
   let enabled = true;
   let refresh: ((snapshot?: { provider: string; windows: ObservedLimits }) => void) | undefined;
+  let compacting = false;
   let redraw: (() => void) | undefined;
   let busy = false;
   let paneTimer: ReturnType<typeof setInterval> | undefined;
@@ -316,7 +317,7 @@ export default function (pi: ExtensionAPI) {
     ctx.ui.setFooter((tui, _theme, data) => {
       let width = 100, line = "", pending = false, dirty = false, disposed = false;
       let child: ReturnType<typeof spawn> | undefined;
-      let warning: ReturnType<typeof compactWarning>;
+      let pendingWarning: ReturnType<typeof compactWarning>;
       function update(snapshot?: { provider: string; windows: ObservedLimits }) {
         if (disposed) return;
         if (pending) { dirty = true; return; }
@@ -326,7 +327,7 @@ export default function (pi: ExtensionAPI) {
         let current: { input: number; cacheRead: number; cacheWrite: number } | undefined;
         const branch = ctx.sessionManager.getBranch();
         const usage = ctx.getContextUsage();
-        warning = compactWarning(usage, pi.getSettings().compaction?.enabled !== false);
+        pendingWarning = compactWarning(usage, pi.getSettings().compaction?.enabled !== false);
         for (const entry of branch) {
           if (entry.type === "message" && entry.message.role === "assistant") {
             current = entry.message.usage;
@@ -516,6 +517,7 @@ export default function (pi: ExtensionAPI) {
           const lightColor = theme.appearance === "light" ? theme.getFgAnsi("thinkingText") : undefined;
           const hasSegments = line.startsWith("[");
           const palette = lightColor === undefined ? darkNotice : lightNotice;
+          const warning = compacting ? undefined : pendingWarning;
           const notice = warning && theme.style(warning.left, { fg: warning.risk ? palette.risk : palette.warn });
           if (layout && layout.line === line && layout.columns === columns && layout.lightColor === lightColor && layout.notice === notice) return layout.rows;
           const withIndicators = (left: string, reserved = 0) => {
@@ -756,7 +758,16 @@ export default function (pi: ExtensionAPI) {
     hidden = activeCards = false;
     sessionContext = undefined;
   });
-  pi.on("session_compact", () => refresh?.());
+  pi.on("session_before_compact", () => {
+    compacting = true;
+    redraw?.();
+  });
+  function finishCompaction() {
+    compacting = false;
+    refresh?.();
+  }
+  pi.on("session_compact", finishCompaction);
+  pi.on("session_compact_failed", finishCompaction);
   pi.on("session_tree", () => refresh?.());
   pi.on("model_select", () => { refresh?.(); redraw?.(); });
   pi.on("thinking_level_select", () => { refresh?.(); redraw?.(); });
