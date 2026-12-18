@@ -353,11 +353,8 @@ _zinit_load() {
     # after the first command was run, and a fresh shell had no autosuggestions
     # at all until you typed something. Reported as "new session does not
     # suggest, old one does".
+    typeset -g ZSH_AUTOSUGGEST_MANUAL_REBIND=1
     source "$DOTFILES_DIR/tools/zsh/plugins.zsh"
-
-    # autosuggestions hooks itself on precmd; we are past the first one, so it
-    # needs the explicit start it used to get from the `atload` ice.
-    (( $+functions[_zsh_autosuggest_start] )) && _zsh_autosuggest_start
 }
 defer _zinit_load
 
@@ -408,7 +405,7 @@ _init_cached starship starship init zsh
 
 # NOTE: Skip system Git config only for Starship's prompt; normal Git still needs it.
 PROMPT=${PROMPT//'$('/'$(GIT_CONFIG_NOSYSTEM=1 '}
-RPROMPT=${RPROMPT//'$('/'$(GIT_CONFIG_NOSYSTEM=1 '}
+RPROMPT=
 
 # Starship replaces the continuation prompt with a bare `∙`, which hides what
 # zsh is waiting for. %_ names it (dquote, for, cmdsubst); the right side says
@@ -592,6 +589,7 @@ _bashcomp_init() {
     fi
 }
 defer _bashcomp_init
+defer '(( $+functions[_zsh_autosuggest_start] )) && _zsh_autosuggest_start'
 
 # Everything queued with `defer` runs from here, once the first prompt is on
 # screen. Last line of the file on purpose: whatever is queued after this point

@@ -19,7 +19,11 @@ _terminal_location() {
         printf '\033]7501;id=connection:app=ssh:state=idle\007\033]7501;id=connection:app=ssh:state=clear\007'
         unset _terminal_connected
     fi
-    _terminal_context location shell "$name"
+    if [[ $name != "$_terminal_location_name" ]]; then
+        typeset -g _terminal_location_osc="$(_terminal_context location shell "$name")"
+        typeset -g _terminal_location_name=$name
+    fi
+    print -rn -- "$_terminal_location_osc"
 }
 
 _terminal_connection() {
