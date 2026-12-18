@@ -47,7 +47,7 @@ in
 
   xdg.configFile = {
     "ardia/config.json".source = link "tools/ardia/config.json";
-    "ghostty/config".source = link "tools/ghostty/config";
+    "rex/init.lua".source = link "tools/rex/init.lua";
   };
 
   home.activation = {

@@ -29,7 +29,6 @@ in
       "ardia-browser/tap/ardia"
       # "netnewswire"
       # Development
-      "ghostty"
       "rex-app"
       # "cursor"
       # "visual-studio-code"

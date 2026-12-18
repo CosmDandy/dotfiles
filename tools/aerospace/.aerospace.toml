@@ -155,9 +155,6 @@ if.app-id = 'com.timpler.screenstudio'
 run = 'layout floating'
 
 [[on-window-detected]]
-if.app-id = 'com.mitchellh.ghostty'
-run = 'move-node-to-workspace 0'
-[[on-window-detected]]
 if.app-id = 'dev.warp.Warp-Stable'
 run = 'move-node-to-workspace 0'
 [[on-window-detected]]

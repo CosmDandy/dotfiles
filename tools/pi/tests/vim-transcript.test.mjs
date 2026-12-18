@@ -793,9 +793,7 @@ test('fullscreen Vim navigation operates on the real transcript and preserves th
     tmux('set-option', '-w', '-t', pane, 'remain-on-exit', 'on');
     await waitFor(frame => frame.includes('output-11'));
     send('-l', 'keep this draft');
-    const ghosttyConfig = readFileSync(new URL('../../ghostty/config', import.meta.url), 'utf8');
-    const shiftEnter = ghosttyConfig.match(/^keybind = shift\+enter=text:(.+)$/m)[1].replaceAll('\\x1b', '\x1b');
-    send('-l', shiftEnter);
+    send('-l', '\x1b[13;2u');
     send('-l', 'shift-enter line');
     send('C-j');
     send('-l', 'ctrl-j line');

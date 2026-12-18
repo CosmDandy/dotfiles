@@ -16,7 +16,6 @@
       "orbstack"
       "leader-key"
       "ardia-browser/tap/ardia"
-      "ghostty"
       "rex-app"
       "devpod"
       "postico"

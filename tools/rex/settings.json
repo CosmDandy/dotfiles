@@ -14,6 +14,7 @@
   "Workspace.notificationPosition": "bottom-right",
   "Workspace.paneDensity": "comfortable",
   "Workspace.paneHeaderVisibility": "onHover",
+  "Workspace.quickTerminalPin": "top",
   "Workspace.shellIconTheme": "default",
   "Workspace.showsActivePaneBorder": true,
   "Workspace.showsPaneHeaders": false,
@@ -38,5 +39,6 @@
   "Workspace.terminalUsesDisplayP3": true,
   "Workspace.toolbarBehavior": "alwaysShow",
   "rex.agents.names-sessions": true,
+  "rex.client.remoteControl": true,
   "rex.developer-mode-enabled": true
 }
