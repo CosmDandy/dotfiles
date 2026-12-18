@@ -216,7 +216,8 @@ _compinit_run() {
             zmodload -F zsh/system b:sysopen || return 1
             sysopen -r -o nofollow,nonblock -u fd "$dump" || return 1
             compinit -d "$dump" || return $?
-            if _compdump_identity -f "$fd" && [[ $REPLY == "$before" ]] &&
+            if [[ ${_comp_secure:-} != yes ]] &&
+               _compdump_identity -f "$fd" && [[ $REPLY == "$before" ]] &&
                _compdump_identity -- "$dump" && [[ $REPLY == "$before" ]]; then
                 command touch -cm /dev/fd/$fd || true
             fi

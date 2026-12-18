@@ -22,10 +22,10 @@ startup() {
         [[ $fpath[1] == "$XDG_CACHE_HOME/zsh/completions" ]] || exit 1
         fpath=( "$fpath[1]" ${^fpath}/compinit(N-.:h) )
         expected=$2 scenario=$3 branch=none
-        if [[ $scenario == audit ]]; then
+        if [[ $scenario == audit || $scenario == accept ]]; then
             fpath+=("$ZDOTDIR/insecure")
             read() {
-                if [[ $1 == -q ]]; then declined=yes; return 1; fi
+                if [[ $1 == -q ]]; then prompted=yes; [[ $scenario == accept ]]; return; fi
                 builtin read "$@"
             }
         fi
@@ -48,7 +48,8 @@ startup() {
         case $scenario in
             fail) [[ $rc == 42 ]] ;;
             interrupt) [[ $rc == 130 ]] ;;
-            audit) [[ $rc == 1 && $declined == yes ]] ;;
+            audit) [[ $rc == 1 && $prompted == yes ]] ;;
+            accept) [[ $rc == 0 && $prompted == yes && $_comp_secure == yes ]] ;;
             reject) [[ $rc == 1 && $branch == none ]] ;;
             *)
                 [[ $rc == 0 && -n ${_comps[gh]} ]] || exit 1
@@ -110,6 +111,8 @@ startup -d interrupt
 stale
 startup -d audit 2> "$tmp/audit"
 stale
+startup -d accept
+stale
 cp -p "$dump" "$test_dotdir/replacement"
 startup -d replace
 stale
@@ -144,7 +147,7 @@ wait "$second"
 startup -C snapshot > "$tmp/after"
 cmp "$tmp/one" "$tmp/after"
 cmp "$tmp/two" "$tmp/after"
-print 'PASS: aged dump, associations, new completion, failure, audit refusal, replacement, permissions, symlink and concurrent launches'
+print 'PASS: aged dump, associations, new completion, failure, accepted and declined warnings, replacement, permissions, symlink and concurrent launches'
 
 for cmd in chmod mkdir rm; do
     rm "$tmp/bin/$cmd"
