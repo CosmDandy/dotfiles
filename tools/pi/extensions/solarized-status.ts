@@ -315,7 +315,9 @@ export default function (pi: ExtensionAPI) {
     }
     ctx.ui.setWorkingVisible(false);
     ctx.ui.setFooter((tui, _theme, data) => {
-      let width = 100, line = "", pending = false, dirty = false, disposed = false;
+      const columns = tui.terminal.columns;
+      let width = Math.max(1, columns - 2 * frameInset(columns));
+      let line = "", pending = false, dirty = false, disposed = false;
       let child: ReturnType<typeof spawn> | undefined;
       let pendingWarning: ReturnType<typeof compactWarning>;
       function update(snapshot?: { provider: string; windows: ObservedLimits }) {
@@ -511,7 +513,11 @@ export default function (pi: ExtensionAPI) {
           const margin = frameInset(columns);
           const inset = " ".repeat(margin);
           const innerWidth = Math.max(1, columns - margin * 2);
-          if (width !== innerWidth) { width = innerWidth; update(); }
+          if (width !== innerWidth) {
+            const changed = (width >= 100) !== (innerWidth >= 100);
+            width = innerWidth;
+            if (changed || (!pending && !line.startsWith("["))) update();
+          }
           const theme = ctx.ui.theme;
           // On light backgrounds the ribbon's ANSI gray plus faint loses too much contrast.
           const lightColor = theme.appearance === "light" ? theme.getFgAnsi("thinkingText") : undefined;

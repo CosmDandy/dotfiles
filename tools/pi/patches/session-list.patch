@@ -1,0 +1,153 @@
+--- a/packages/coding-agent/src/core/session-manager.ts
++++ b/packages/coding-agent/src/core/session-manager.ts
+@@ -14,8 +14,9 @@
+ import { randomUUID } from "crypto";
+ import {
+ 	appendFileSync,
++	type BigIntStats,
+ 	closeSync,
+-	createReadStream,
++	constants,
+ 	existsSync,
+ 	mkdirSync,
+ 	openSync,
+@@ -25,8 +26,8 @@
+ 	statSync,
+ 	writeFileSync,
+ } from "fs";
+-import { readdir, stat } from "fs/promises";
+-import { basename, dirname, join } from "path";
++import { type FileHandle, open, readdir, stat } from "fs/promises";
++import { basename, dirname, join, resolve } from "path";
+ import { createInterface } from "readline";
+ import { StringDecoder } from "string_decoder";
+ import { APP_NAME, getAgentDir as getDefaultAgentDir, getSessionsDir } from "../config.ts";
+@@ -801,13 +802,56 @@
+ 	return Number.isNaN(t) ? undefined : t;
+ }
+ 
+-async function buildSessionInfo(
+-	filePath: string,
+-	signal?: AbortSignal,
+-	fileStats?: Stats,
+-): Promise<SessionInfo | null> {
++const SESSION_INFO_CACHE_BYTES = 8 * 1024 * 1024;
++const sessionInfoCache = new Map<string, { fingerprint: string; info: SessionInfo; bytes: number }>();
++let sessionInfoBytes = 0;
++
++function sessionFingerprint(stats: BigIntStats): string | undefined {
++	const fields = [stats.dev, stats.ino, stats.size, stats.ctimeNs, stats.mtimeNs];
++	if (!stats.isFile() || !stats.ino || fields.some((field) => typeof field !== "bigint")) return undefined;
++	return fields.join(":");
++}
++
++function cacheSessionInfo(key: string, fingerprint: string, info: SessionInfo): void {
++	if (typeof info.id !== "string" || !info.id) return;
++	if (!Number.isFinite(info.created.getTime()) || !Number.isFinite(info.modified.getTime())) return;
++	if (info.parentSessionPath !== undefined && typeof info.parentSessionPath !== "string") return;
++	let bytes = 1024 + 2 * (key.length + fingerprint.length);
++	for (const value of Object.values(info)) {
++		if (typeof value === "string") bytes += 2 * value.length;
++	}
++	if (bytes > SESSION_INFO_CACHE_BYTES) return;
++	const previous = sessionInfoCache.get(key);
++	if (previous) {
++		sessionInfoBytes -= previous.bytes;
++		sessionInfoCache.delete(key);
++	}
++	for (const [path, entry] of sessionInfoCache) {
++		if (sessionInfoBytes + bytes <= SESSION_INFO_CACHE_BYTES) break;
++		sessionInfoCache.delete(path);
++		sessionInfoBytes -= entry.bytes;
++	}
++	sessionInfoCache.set(key, { fingerprint, info: structuredClone(info), bytes });
++	sessionInfoBytes += bytes;
++}
++
++async function buildSessionInfo(filePath: string, signal?: AbortSignal): Promise<SessionInfo | null> {
++	let handle: FileHandle | undefined;
+ 	try {
+-		const stats = fileStats ?? (await stat(filePath));
++		const key = resolve(filePath);
++		handle = await open(key, constants.O_RDONLY | constants.O_NONBLOCK);
++		const stats = await handle.stat({ bigint: true });
++		signal?.throwIfAborted();
++		if (!stats.isFile()) return null;
++		const fingerprint = sessionFingerprint(stats);
++		const cached = sessionInfoCache.get(key);
++		if (cached && cached.fingerprint === fingerprint &&
++			fingerprint === sessionFingerprint(await stat(key, { bigint: true }))) {
++			sessionInfoCache.delete(key);
++			sessionInfoCache.set(key, cached);
++			const { info } = cached;
++			return { ...info, path: filePath, created: new Date(info.created), modified: new Date(info.modified) };
++		}
+ 		let header: SessionHeader | null = null;
+ 		let messageCount = 0;
+ 		let firstMessage = "";
+@@ -818,17 +862,25 @@
+ 		// No signal for the stream: leaving the loop early stops readline from listening for the stream's
+ 		// errors, so a later abort would destroy it with an 'error' no listener handles (#11956). The loop
+ 		// checks the signal instead, and the stream is destroyed when reading stops, closing its file.
+-		const stream = createReadStream(filePath, { encoding: "utf8" });
++		const stream = handle.createReadStream({ encoding: "utf8" });
++		let terminated = false;
++		let valid = true;
++		stream.on("data", (chunk) => {
++			terminated = typeof chunk === "string" && chunk.endsWith("\n");
++			if (chunk.includes("\uFFFD")) valid = false;
++		});
+ 		try {
+ 			const rl = createInterface({ input: stream, crlfDelay: Infinity });
+ 			for await (const line of rl) {
+ 				signal?.throwIfAborted();
+ 				const entry = parseSessionEntryLine(line);
++				if (!entry || typeof entry.type !== "string" || (header && entry.type === "session")) valid = false;
+ 				if (!entry) continue;
+ 
+ 				if (!header) {
+ 					if (entry.type !== "session") return null;
+ 					header = entry;
++					if (typeof header.timestamp !== "string" || typeof header.cwd !== "string") valid = false;
+ 					continue;
+ 				}
+ 
+@@ -875,7 +927,7 @@
+ 					? new Date(headerTime)
+ 					: stats.mtime;
+ 
+-		return {
++		const info: SessionInfo = {
+ 			path: filePath,
+ 			id: header.id,
+ 			cwd,
+@@ -887,9 +939,19 @@
+ 			firstMessage: firstMessage || "(no messages)",
+ 			allMessagesText: allMessages.join(" "),
+ 		};
++		const after = await stat(key, { bigint: true });
++		signal?.throwIfAborted();
++		if (stats.dev !== after.dev || stats.ino !== after.ino || !stream.readableEnded || stream.errored) return null;
++		const stable = fingerprint && fingerprint === sessionFingerprint(after) && BigInt(stream.bytesRead) === stats.size;
++		if (stable && valid && terminated) {
++			cacheSessionInfo(key, fingerprint, info);
++		}
++		return info;
+ 	} catch {
+ 		signal?.throwIfAborted();
+ 		return null;
++	} finally {
++		await handle?.close();
+ 	}
+ }
+ 
+@@ -942,7 +1004,8 @@
+ 		files,
+ 		MAX_CONCURRENT_SESSION_INFO_LOADS,
+ 		async (file, index) => {
+-			const info = await buildSessionInfo(file.path, signal, file.stats);
++			const info = await buildSessionInfo(file.path, signal);
++			signal?.throwIfAborted();
+ 			onLoaded(info, index);
+ 			return info;
+ 		},

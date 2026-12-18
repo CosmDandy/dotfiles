@@ -17,7 +17,8 @@ const pulseInterval = 120;
 const expandedPulseInterval = 40;
 const timingInset = 3;
 const minToolTimingMs = 10_000;
-const livePreviewDelayMs = 600;
+const bashPreviewDelayMs = 250;
+const codemodePreviewDelayMs = 600;
 const codemodePreviewRows = 8;
 const shellLabel = "shell";
 const shellSeparator = " · ";
@@ -685,7 +686,7 @@ function prepareDiff(diff: string) {
 type PreparedDiff = ReturnType<typeof prepareDiff>;
 type DeltaRow = { number?: string; kind: string; text: string };
 type DeltaOutput = { full: DeltaRow[]; digits: number };
-type DeltaView = { patch: string; appearance: Theme["appearance"]; visible: boolean; output?: DeltaOutput };
+type DeltaView = { patch: string; appearance: Theme["appearance"]; visible: boolean; output?: DeltaOutput; colors?: Map<string, string> };
 
 function editPreview<Row extends { number?: string }>(source: Row[], kind: (row: Row) => string,
     format: (row: Row) => string, labels: DiffScopeLabels | undefined, metadata: (text: string) => string): string[] {
@@ -820,8 +821,11 @@ function quietDiff(row: DiffRow, digits: number, theme: Theme, expanded: boolean
 
 function indentedLines(text: string, padding: string, width: number): string[] {
   const indent = padding + " ";
-  return new Text(text, 0, 0).render(Math.max(1, width - indent.length))
-    .map(row => truncateToWidth(indent + row, width));
+  return new Text(text, 0, 0).render(Math.max(1, width - indent.length)).map(row => {
+    const line = indent + row;
+    if (row.includes("\x1b[") && !/[^ -~\x1b]|\x1b(?!\[[0-9;:]*m)/.test(row) && visibleWidth(line) <= width) return line;
+    return truncateToWidth(line, width);
+  });
 }
 
 function errorPreview(log: string, padding: string, width: number, theme: Theme): string[] {
@@ -1008,18 +1012,40 @@ function shownCodemodeCalls(calls: readonly CodemodeCall[]): readonly CodemodeCa
 function bashTail(output: string, columns: number, limit: number): string[] {
   if (!output.trim()) return [];
   const lines = output.replace(/\n+$/, "").split("\n");
-  const start = Math.max(0, lines.length - limit);
-  let earlier = 0;
-  for (let i = 0; i < start; i++) {
+  const rows: string[] = [];
+  let total = 0;
+  for (let i = lines.length - 1; i >= 0; i--) {
     const line = lines[i];
-    earlier += line.length <= columns && !/[^ -~]/.test(line) ? 1 : wrapTextWithAnsi(line, columns).length;
+    if (line.length <= columns && !/[^ -~]/.test(line)) {
+      total++;
+      if (rows.length < limit) rows.push(line);
+    } else if (line.length > columns && !/[^!-~]/.test(line)) {
+      const count = Math.ceil(line.length / columns);
+      total += count;
+      for (let j = count - 1; j >= 0 && rows.length < limit; j--) {
+        rows.push(line.slice(j * columns, (j + 1) * columns));
+      }
+    } else {
+      const wrapped = wrapTextWithAnsi(line, columns);
+      total += wrapped.length;
+      for (let j = wrapped.length - 1; j >= 0 && rows.length < limit; j--) rows.push(wrapped[j]);
+    }
   }
-  const rows = wrapTextWithAnsi(lines.slice(start).join("\n"), columns);
-  if (earlier + rows.length <= limit) return rows;
-  const visible = limit - 1;
-  const hidden = earlier + rows.length - visible;
-  return [...rows.slice(-visible), `… ${hidden} earlier ${hidden === 1 ? "line" : "lines"}`];
+  if (total <= limit) return rows.reverse();
+  rows.pop();
+  const hidden = total - rows.length;
+  return [...rows.reverse(), `… ${hidden} earlier ${hidden === 1 ? "line" : "lines"}`];
 }
+
+type BashLayout = {
+  log: string;
+  width: number;
+  padding: string;
+  colors: Theme["colors"];
+  appearance: Theme["appearance"];
+  background: string;
+  rows: string[];
+};
 
 function cacheLines(render: (width: number) => string[]) {
   let cached: { width: number; lines: string[] } | undefined;
@@ -1247,6 +1273,7 @@ export default function compactTools(pi: ExtensionAPI) {
       renderShell: "self",
       renderCall(args, theme, context) {
         const expanded = context.expanded;
+        if (bash && (!expanded || context.isError)) delete context.state.bashLayout;
         const running = context.isPartial && context.executionStarted && interactive && active;
         const smooth = expanded && codemode;
         if (running) {
@@ -1466,7 +1493,7 @@ export default function compactTools(pi: ExtensionAPI) {
           const render = (available: number, group = false) => {
             const width = expanded ? available : compactToolWidth(available);
             const elapsed = isPartial && interactive && active && typeof startedAt === "number" ? Math.max(0, Date.now() - startedAt) : undefined;
-            const live = elapsed !== undefined && elapsed >= livePreviewDelayMs;
+            const live = elapsed !== undefined && elapsed >= codemodePreviewDelayMs;
             const eligible = expanded || group ? calls : calls.filter(call => {
               if (codemodeProblem(call)) return true;
               if (call.name === "bash" && call.status === "ok") return (call.durationMs ?? 0) >= minToolTimingMs;
@@ -1512,10 +1539,12 @@ export default function compactTools(pi: ExtensionAPI) {
           ? shellSearch(context.args?.command) : undefined;
         const command = context.args?.command;
         const tailRows = bash && isPartial && !expanded && interactive && active &&
-          typeof startedAt === "number" && Date.now() - startedAt >= livePreviewDelayMs
+          typeof startedAt === "number" && Date.now() - startedAt >= bashPreviewDelayMs
           ? typeof command === "string" && shellProgram(command) === "ssh" ? sshTailRows : bashTailRows
           : 0;
         if (bash && !tailRows) delete context.state.bashTail;
+        let layout = bash && expanded && !context.isError ? context.state.bashLayout as BashLayout | undefined : undefined;
+        if (bash && (!expanded || !isPartial || context.isError)) delete context.state.bashLayout;
         if (toolName === "bash" && !expanded && !search && !tailRows) return new Text("", 0, 0);
         const details = result.details as { diff?: unknown; patch?: unknown; scopeLabels?: DiffScopeLabels } | undefined;
         const diff = typeof details?.diff === "string" ? clean(details.diff) : undefined;
@@ -1540,12 +1569,22 @@ export default function compactTools(pi: ExtensionAPI) {
           context.state.deltaView = view;
           delta = view;
           // A resumed transcript can contain many edits; render their patches sequentially.
-          deltaQueue = deltaQueue.then(async () => {
-            if (!interactive || session !== currentSession || context.state.deltaView !== view) return;
-            if (!view.visible) { context.state.deltaView = undefined; return; }
-            view.output = await renderDelta(patch, context.cwd, view.appearance);
-            if (interactive && session === currentSession && view.visible && context.state.deltaView === view) context.invalidate();
-          });
+          const schedule = (mounted?: () => boolean) => {
+            const current = () => interactive && session === currentSession && context.state.deltaView === view && (!mounted || mounted());
+            deltaQueue = deltaQueue.then(async () => {
+              if (!current()) return;
+              if (!view.visible) { context.state.deltaView = undefined; return; }
+              const output = await renderDelta(patch, context.cwd, view.appearance);
+              if (!current()) return;
+              if (mounted && output) {
+                view.colors = new Map(output.full.map(row => [row.kind + row.number, row.text]));
+              } else view.output = output;
+              if (view.visible) context.invalidate();
+            });
+          };
+          const defer = context.state.deferEditPreview;
+          if (typeof defer === "function") defer(schedule);
+          else schedule();
         }
         const deltaOutput = interactive ? delta?.output : undefined;
         const summarize = !isPartial && !context.isError && (list || mcp || search || service) && context.state.outcome === undefined;
@@ -1596,7 +1635,15 @@ export default function compactTools(pi: ExtensionAPI) {
               const kind = (row: DeltaRow) => row.number ? row.kind : "";
               rows = expanded ? deltaOutput.full.map(format) : editPreview(deltaOutput.full, kind, format, labels, metadata);
             } else {
-              const format = (row: DiffRow) => quietDiff(row, showDiff.digits, theme, expanded);
+              const format = (row: DiffRow) => {
+                if (delta?.colors && "sign" in row && row.sign !== "~") {
+                  const colored = delta.colors.get(row.sign + row.number);
+                  if (colored && stripVTControlCharacters(colored) === row.sign + " " + row.code) {
+                    return diffNumber(row.number, showDiff.digits, row.sign, theme, expanded) + colored;
+                  }
+                }
+                return quietDiff(row, showDiff.digits, theme, expanded);
+              };
               const kind = (row: DiffRow) => "sign" in row ? row.sign : row.number ? " " : "";
               rows = expanded ? showDiff.full.map(format) : editPreview(showDiff.compact, kind, format, labels, metadata);
             }
@@ -1688,7 +1735,16 @@ export default function compactTools(pi: ExtensionAPI) {
           }
           if (bash) {
             const log = theme.fg("toolOutput", output) + (output.includes("\x1b[") ? "\x1b[0m" : "");
-            return output ? paint(["", ...indentedLines(log, padding, width)]) : [];
+            const previous = layout;
+            if (!isPartial) layout = undefined;
+            const background = theme.style("", { bg: expandedBackgrounds[theme.appearance] });
+            if (previous && previous.width === width && previous.padding === padding && previous.colors === theme.colors &&
+              previous.appearance === theme.appearance && previous.background === background && previous.log === log) return previous.rows;
+            const rows = output ? paint(["", ...indentedLines(log, padding, width)]) : [];
+            if (expanded && isPartial && !context.isError) {
+              context.state.bashLayout = layout = { log, width, padding, colors: theme.colors, appearance: theme.appearance, background, rows };
+            }
+            return rows;
           }
           const plain = (text: string) => context.isError ? theme.style(text, toolStatusStyle(theme, "error")) : theme.fg("toolOutput", text);
           const outputLanguage = toolName === "read" && !isPartial && !context.isError ? language : undefined;

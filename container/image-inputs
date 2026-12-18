@@ -16,6 +16,8 @@ tools/pi/knowledge/analytics.patch
 tools/pi/subagents/batch-fingerprints.mjs
 tools/pi/subagents/execute-capacity.mjs
 tools/pi/subagents/fleet-roster.mjs
+tools/pi/subagents/native.mjs
+tools/pi/subagents/native-peers.mjs
 !tools/**/*_test.go
 tools/pi/install-mcp.sh
 tools/pi/install-subagents-settings.sh

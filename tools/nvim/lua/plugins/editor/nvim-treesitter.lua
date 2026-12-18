@@ -3,62 +3,14 @@ return {
     'nvim-treesitter/nvim-treesitter',
     branch = 'main',
     lazy = false,
-    build = ':TSUpdate',
     -- Keep textobject queries for mini.ai.
     dependencies = {
       { 'nvim-treesitter/nvim-treesitter-textobjects', branch = 'main' },
     },
     config = function()
-      local ts = require 'nvim-treesitter'
-
-      local ensure = {
-        'python',
-        'sql',
-        'json',
-        'csv',
-        'bash',
-        'html',
-        'css',
-        'javascript',
-        'typescript',
-        'tsx',
-        'diff',
-        'lua',
-        'luadoc',
-        'markdown',
-        'markdown_inline',
-        'gitignore',
-        'rust',
-        'dockerfile',
-        'yaml',
-        'hcl',
-        'terraform',
-        'jinja',
-        'toml',
-        'ini',
-        'xml',
-        'regex',
-        'vim',
-        'vimdoc',
-        'go',
-        'gomod',
-        'gosum',
-        'gowork',
-        'gotmpl',
-        'helm',
-        'jsonnet',
-        'nix',
-        'gitcommit',
-        'git_rebase',
-      }
-      -- NOTE: Wait for parser installation headlessly so image builds and activation do not
-      -- exit mid-compile.
-      pcall(function()
-        local handle = ts.install(ensure)
-        if handle and #vim.api.nvim_list_uis() == 0 then
-          handle:wait(600000)
-        end
-      end)
+      vim.api.nvim_create_user_command('TSInstallMissing', function()
+        require('plugins.treesitter').install()
+      end, { desc = 'Install missing configured Treesitter parsers' })
 
       -- NOTE: Map filetypes whose names differ from the installed Jinja parser.
       pcall(vim.treesitter.language.register, 'jinja', { 'jinja2', 'htmldjango' })
@@ -155,10 +107,18 @@ return {
               -- require the current buffer (`0`).
               if vim.api.nvim_win_is_valid(win) and vim.api.nvim_win_get_buf(win) == buf then
                 vim.wo[win][0].foldmethod = 'expr'
-                vim.wo[win][0].foldexpr = 'v:lua.vim.treesitter.foldexpr()'
+                local direct = vim.fn.has 'nvim-0.13' == 1 and vim.api.nvim_buf_line_count(buf) >= 1000
+                vim.wo[win][0].foldexpr = direct and vim.treesitter.foldexpr or 'v:lua.vim.treesitter.foldexpr()'
                 vim.wo[win][0].foldlevel = 99
               end
-              vim.bo[buf].indentexpr = "v:lua.require'nvim-treesitter'.indentexpr()"
+              local indent = vim.bo[buf].indentexpr
+              if (ft == 'yaml' or ft == 'lua') and vim.api.nvim_buf_line_count(buf) >= 1000 and indent ~= '' then
+                if ft == 'yaml' then
+                  vim.bo[buf].indentexpr = [[getline(v:lnum) =~# '^\%(---\|\.\.\.\)\%(\s\|$\)' ? 0 : ]] .. indent
+                end
+              else
+                vim.bo[buf].indentexpr = "v:lua.require'nvim-treesitter'.indentexpr()"
+              end
             end
           end)
         end,

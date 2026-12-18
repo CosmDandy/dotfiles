@@ -25,7 +25,9 @@ source "${${(%):-%x}:A:h}/cache-permissions.zsh" || return 1
 # been drawn. A precmd hook cannot do this — precmd runs BEFORE the prompt, so
 # work moved there delays exactly what it was meant to speed up.
 typeset -ga _deferred
-defer() { _deferred+=("${(j: :)@}") }
+typeset -gi _defer_redraw=0 _starship_known=0
+_defer_builtin() { _deferred+=("${(j: :)@}") }
+defer() { _defer_redraw=1; _defer_builtin "$@" }
 _defer_run() {
     emulate -L zsh
     zle -F $1 2>/dev/null          # unregister first: this must never run twice
@@ -33,15 +35,15 @@ _defer_run() {
     # redirection to the SHELL itself, permanently — every later error in the
     # interactive session goes to /dev/null. The group keeps it to this line.
     { exec {1}>&- } 2>/dev/null
-    local cmd
+    local cmd _left=$PROMPT _right=$RPROMPT _width=$COLUMNS
     for cmd in $_deferred; do
         eval $cmd
     done
     _deferred=()
-    # NOTE: the prompt on screen was drawn before any of this existed. Ask zle
-    # to draw it again, or a prompt that depends on what just loaded stays stale
-    # until the next command.
-    zle reset-prompt 2>/dev/null
+    if (( _defer_redraw || ! _starship_known )) ||
+       [[ $_left != "$PROMPT" || $_right != "$RPROMPT" || $_width != $COLUMNS ]]; then
+        zle reset-prompt 2>/dev/null
+    fi
 }
 _defer_arm() {
     emulate -L zsh
@@ -182,6 +184,14 @@ typeset -g _comp_fresh=0
 }
 
 autoload -Uz compinit
+_compdump_identity() {
+    local -A info
+    zmodload -F zsh/stat b:zstat || return 1
+    zstat -L -H info -F '%s.%N' -r "$@" || return 1
+    (( ${info[uid]%% *} == EUID && info[nlink] == 1 &&
+       (${info[mode]%% *} & 8#170022) == 8#100000 )) || return 1
+    REPLY="$info[device]:$info[inode]:$info[size]:$info[mtime]:$info[ctime]"
+}
 # NOTE: Queue `compinit` first, ahead of completion consumers. `(#q…)` requires `EXTENDED_GLOB`
 # here.
 _compinit_run() {
@@ -195,20 +205,36 @@ _compinit_run() {
     # without an operand — the condition is then false ALWAYS, including when
     # the left side of || is true.
     local -a stale=($dump(#qN.mh+24))
-    local mask=$(umask)
+    local mask=$(umask) REPLY before fd
     {
         umask 077
-        if [[ ! -f $dump ]] || (( $#stale )) || (( _comp_fresh )); then
-            compinit -d "$dump"     # missing / older than a day / a new file appeared
-        else
-            compinit -C -d "$dump"
+        if [[ -e $dump || -L $dump ]]; then
+            _compdump_identity -- "$dump" || return 1
+            if (( ! $#stale && ! _comp_fresh )); then
+                compinit -C -d "$dump"
+                return $?
+            fi
+            if (( $#stale )); then
+                before=$REPLY
+                zmodload -F zsh/system b:sysopen || return 1
+                sysopen -r -o nofollow,nonblock -u fd "$dump" || return 1
+            fi
+        fi
+        compinit -d "$dump" || return $?
+        if [[ ${_comp_secure:-} == yes ]]; then
+            _compdump_identity -- "$dump" || return 1
+            [[ $REPLY == "$before" ]] || command rm -f -- "$dump"
+        elif [[ -n $fd ]] && _compdump_identity -f "$fd" && [[ $REPLY == "$before" ]] &&
+             _compdump_identity -- "$dump" && [[ $REPLY == "$before" ]]; then
+            command touch -cm /dev/fd/$fd || true
         fi
     } always {
+        [[ -z ${fd:-} ]] || exec {fd}<&-
         umask "$mask"
         unset _comp_fresh
     }
 }
-defer _compinit_run
+_defer_builtin _compinit_run
 
 # Navigation
 
@@ -353,27 +379,46 @@ _zinit_load() {
     # after the first command was run, and a fresh shell had no autosuggestions
     # at all until you typed something. Reported as "new session does not
     # suggest, old one does".
+    typeset -g ZSH_AUTOSUGGEST_MANUAL_REBIND=1
     source "$DOTFILES_DIR/tools/zsh/plugins.zsh"
-
-    # autosuggestions hooks itself on precmd; we are past the first one, so it
-    # needs the explicit start it used to get from the `atload` ice.
-    (( $+functions[_zsh_autosuggest_start] )) && _zsh_autosuggest_start
 }
-defer _zinit_load
+_defer_builtin _zinit_load
 
 # conf.d modules
 
 # NOTE: one pass, and private/ must follow it — the private files override
 # defaults that conf.d has to have set first. Function-to-function calls do not
 # care about order. Platform files decide for themselves whether to load.
-for f in "$DOTFILES_DIR/tools/zsh/conf.d/"*.zsh(N); do source "$f"; done
+for f in "$DOTFILES_DIR/tools/zsh/conf.d/"*.zsh(N); do
+    if [[ ${f:t} == devpod.zsh ]]; then
+        _zsh_load_devpod "$f"
+    else
+        source "$f"
+    fi
+done
 
-for f in "$DOTFILES_DIR/private/zsh/"*.sh(N-.); do source "$f"; done
+for f in "$DOTFILES_DIR/private/zsh/"*.sh(N-.); do
+    _defer_redraw=1
+    source "$f"
+done
 
 autoload -Uz _zinit
 ((${+_comps})) && _comps[zinit]=_zinit
 
 # External tool integrations
+
+_starship_trim() {
+    local bin=$commands[starship] script suffix digest
+    [[ $bin == /* && $bin != *[^a-zA-Z0-9._/+:-]* ]] || return 0
+    IFS= read -r -d '' script < "$1" && return 0
+    suffix=$'\nPROMPT2="$('"$bin"$' prompt --continuation)"\n'
+    [[ $script == *"$suffix" && $script != *@starship@* ]] || return 0
+    digest=$(print -rn -- "${script//$bin/@starship@}" | openssl dgst -sha256) || return 0
+    local starship_1_28_sha256=69ec06accb7ffd63ed93b0ab26314fedfce4a6164597c3d9a86d7770eef166fc
+    [[ ${digest##* } == $starship_1_28_sha256 ]] || return 0
+    _zsh_cache_write "$1" print -r -- "${script%"$suffix"}" || return 1
+    _starship_known=1
+}
 
 # Cache generated init scripts; Atuin and Starship assign their session IDs when sourced, not
 # when generated.
@@ -389,12 +434,24 @@ _init_cached() {
     # hooks can point into a collected store path.
     local real=${commands[$tool]:A} stamp="$file.src" prev=
     [[ -r $stamp ]] && prev=$(<$stamp)
+    if [[ $tool == starship ]]; then
+        real+=:prompt-v1
+        _starship_known=0
+        if [[ -s $file && $prev == "${real}:trimmed" ]]; then
+            _starship_known=1
+            prev=$real
+        fi
+    fi
     if [[ ! -s $file || $prev != $real ]]; then
-        if _zsh_cache_write "$file.new" "$@" 2>/dev/null; then
-            mv -f "$file.new" "$file"
+        local pending="$file.new.$$"
+        if _zsh_cache_write "$pending" "$@" 2>/dev/null &&
+           { [[ $tool != starship ]] || _starship_trim "$pending" 2>/dev/null } &&
+           mv -f "$pending" "$file"; then
+            [[ $tool == starship && $_starship_known == 1 ]] && real+=:trimmed
             _zsh_cache_write "$stamp" print -r -- "$real"
         else
-            rm -f "$file.new"
+            [[ $tool == starship ]] && _starship_known=0
+            rm -f "$pending"
             eval "$("$@")"      # cache unusable: fall back to the old way
             return 0
         fi
@@ -408,7 +465,7 @@ _init_cached starship starship init zsh
 
 # NOTE: Skip system Git config only for Starship's prompt; normal Git still needs it.
 PROMPT=${PROMPT//'$('/'$(GIT_CONFIG_NOSYSTEM=1 '}
-RPROMPT=${RPROMPT//'$('/'$(GIT_CONFIG_NOSYSTEM=1 '}
+RPROMPT=
 
 # Starship replaces the continuation prompt with a bare `∙`, which hides what
 # zsh is waiting for. %_ names it (dquote, for, cmdsubst); the right side says
@@ -468,40 +525,6 @@ if (($+commands[fzf])); then
         return 0    # container, nobody said otherwise: dark
     }
 
-    # Probe the terminal only on explicit request, outside startup and picker pipelines.
-    _term_bg_probe() {
-        emulate -L zsh
-        local old reply
-        # NOTE: Open `/dev/tty` to check for a controlling terminal; the group catches zsh's
-        # redirection error.
-        { old=$(stty -g < /dev/tty) } 2>/dev/null || return 2
-        {
-            stty raw -echo < /dev/tty
-            print -n '\e]11;?\e\\' > /dev/tty
-            # NOTE: Stop at the OSC ST terminator instead of waiting for timeout.
-            IFS= read -r -s -t 0.2 -d '\' reply < /dev/tty
-            # NOTE: Retry/drain a late OSC reply so it cannot become the next program's input.
-            [[ $reply == *rgb:* ]] || IFS= read -r -s -t 0.3 -d '\' reply < /dev/tty
-            if [[ $reply != *rgb:* ]]; then
-                local junk
-                while IFS= read -r -s -t 0.02 -k 1 junk < /dev/tty; do :; done
-            fi
-        } always {
-            # Restore tty settings even if the read is interrupted.
-            stty "$old" < /dev/tty
-        }
-        [[ $reply == *rgb:* ]] || return 2
-        local -a ch
-        ch=(${(s:/:)${reply#*rgb:}})
-        (( $#ch == 3 )) || return 2
-        # rgb:RRRR/GGGG/BBBB — 16 bits per channel, the high byte decides
-        local hex=${ch[1]:0:2}${ch[2]:0:2}${ch[3]:0:2}
-        # NOTE: Use plain globs: `emulate -L zsh` does not enable `EXTENDED_GLOB`.
-        [[ $hex == ?????? && $hex != *[^0-9a-fA-F]* ]] || return 2
-        local -i r=16#${hex:0:2} g=16#${hex:2:2} b=16#${hex:4:2}
-        (( (r * 299 + g * 587 + b * 114) / 1000 < 128 ))
-    }
-
     # Applied once at startup and again whenever `term-theme` is run. Per-fzf
     # -launch was the first design and it cost two defects: a late answer landed
     # in the next program's input, and holding the tty inside a pipeline stopped
@@ -529,24 +552,6 @@ if (($+commands[fzf])); then
         export FZF_DEFAULT_OPTS="$_FZF_BASE_OPTS $theme"
     }
     _fzf_theme_apply
-
-    # Re-detect and repaint without restarting the shell. With no argument it
-    # asks the terminal (the only source a container has); `term-theme light`
-    # and `term-theme dark` set it outright.
-    term-theme() {
-        emulate -L zsh
-        case $1 in
-            light|dark) export DP_TERM_BG=$1 ;;
-            '')  _term_bg_probe && export DP_TERM_BG=dark || export DP_TERM_BG=light ;;
-            *)   print -u2 "term-theme: light | dark | (пусто — спросить терминал)"; return 1 ;;
-        esac
-        # NOTE: the cache is updated too, or every shell started in the next
-        # five minutes would still read the old answer off disk.
-        local cache=${XDG_CACHE_HOME:-$HOME/.cache}/zsh/term-bg
-        _zsh_cache_write "$cache" print -r -- "$DP_TERM_BG" 2>/dev/null
-        _fzf_theme_apply
-        print -r -- "theme: $DP_TERM_BG"
-    }
 fi
 
 # NOTE: Initialize Atuin before restoring its overwritten bindings; Ctrl-R is unavailable until
@@ -565,10 +570,10 @@ _atuin_setup() {
     # Install the widget override from `conf.d/atuin.zsh` after Atuin creates its widgets.
     _atuin_inline_height
 }
-defer _atuin_setup
+_defer_builtin _atuin_setup
 
 # NOTE: Deferred direnv first sees `.envrc` at the next prompt.
-defer _init_cached direnv direnv hook zsh
+_defer_builtin _init_cached direnv direnv hook zsh
 
 # Run Bash-style completion registration after `compinit`.
 _bashcomp_init() {
@@ -591,7 +596,8 @@ _bashcomp_init() {
         [[ -s "$af" ]] && source "$af"
     fi
 }
-defer _bashcomp_init
+_defer_builtin _bashcomp_init
+_defer_builtin '(( $+functions[_zsh_autosuggest_start] )) && _zsh_autosuggest_start'
 
 # Everything queued with `defer` runs from here, once the first prompt is on
 # screen. Last line of the file on purpose: whatever is queued after this point

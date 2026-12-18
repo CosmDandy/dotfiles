@@ -118,6 +118,8 @@ in
 
         run nvim --headless "+Lazy! install" +qa \
           || ${warn "nvim Lazy install failed (offline?)"}
+        run nvim --headless "+lua local ok, err = pcall(vim.cmd, 'TSInstallMissing'); if not ok then print(err); vim.cmd.cquit() end" +qa \
+          || ${warn "nvim Treesitter install failed (offline? retry :TSInstallMissing)"}
       ); fi
     '';
 

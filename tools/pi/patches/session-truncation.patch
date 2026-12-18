@@ -1,0 +1,24 @@
+--- a/packages/coding-agent/src/core/session-manager.ts
++++ b/packages/coding-agent/src/core/session-manager.ts
+@@ -619,7 +619,20 @@
+ function parseSessionEntryLine(line: string): FileEntry | null {
+ 	if (!line.trim()) return null;
+ 	try {
+-		return JSON.parse(line) as FileEntry;
++		const entry = JSON.parse(line) as FileEntry;
++		if (entry?.type === "message" && entry.message?.role === "toolResult") {
++			const { toolName, content, details } = entry.message;
++			if (toolName === "read" || toolName === "bash") {
++				const truncation = (details as { truncation?: { content?: string } } | undefined)?.truncation;
++				const first = content?.[0];
++				if (typeof truncation?.content === "string" && truncation.content.length >= 4096 &&
++					first?.type === "text" && typeof first.text === "string") {
++					const prefix = first.text.slice(0, truncation.content.length);
++					if (prefix === truncation.content) truncation.content = prefix;
++				}
++			}
++		}
++		return entry;
+ 	} catch {
+ 		// Skip malformed lines
+ 		return null;

@@ -1,4 +1,5 @@
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
+import { createRequire } from "node:module";
 import { totalmem } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -21,30 +22,48 @@ type CeilingRegistration = {
   dispose(): void;
 };
 
+type Subagents = {
+  setExecuteLimit?(sessionId: string, limit: number): void;
+  executeAgentLimits?(totalBytes: number, constrainedBytes: number | undefined): number[];
+  registerSubagentCapabilityCeiling(options: { sessionId: string; source: string; ceiling: Ceiling }): CeilingRegistration;
+  load(): Promise<{ default: (pi: ExtensionAPI) => void }>;
+};
+
+async function loadSubagents(packageDir: string): Promise<Subagents | undefined> {
+  const nativeEntry = join(packageDir, "bundle", "native.mjs");
+  if (existsSync(nativeEntry)) {
+    const entry = createRequire(import.meta.url)(realpathSync(nativeEntry));
+    if (entry.getAgentDir !== getAgentDir) throw new Error("Restart Pi to use the updated subagent package.");
+    return entry;
+  }
+  const entry = join(packageDir, "bundle", "index.js");
+  if (!existsSync(entry)) return;
+  const capacity = join(packageDir, "execute-capacity.mjs");
+  const load = (path: string) => import(pathToFileURL(path).href);
+  const { registerSubagentCapabilityCeiling } = await load(join(packageDir, "src", "api", "capability-ceiling.js"));
+  if (!registerSubagentCapabilityCeiling) return;
+  return {
+    ...(existsSync(capacity) ? await load(capacity) : {}),
+    registerSubagentCapabilityCeiling,
+    load: () => load(entry),
+  };
+}
+
 export default async function (pi: ExtensionAPI) {
   if (process.env.PI_SUBAGENT_CHILD === "1") return;
   let agentSessionId: string | undefined;
   let ceiling: CeilingRegistration | undefined;
   const agentTools = new Set<string>();
-  const packageDir = join(getAgentDir(), "subagent-package", "pi-subagents");
-  const entry = join(packageDir, "bundle", "index.js");
-  const capacityModule = join(packageDir, "execute-capacity.mjs");
-  const load = (path: string) => import(pathToFileURL(path).href);
-  const capacity: {
-    setExecuteLimit(sessionId: string, limit: number): void;
-    executeAgentLimits(totalBytes: number, constrainedBytes: number | undefined): number[];
-  } | undefined = existsSync(capacityModule) ? await load(capacityModule) : undefined;
-  const setExecuteLimit = capacity?.setExecuteLimit;
-  const agentLimits = capacity?.executeAgentLimits(totalmem(), process.constrainedMemory()) ?? [0];
+  const agents = await loadSubagents(join(getAgentDir(), "subagent-package", "pi-subagents"));
+  const setExecuteLimit = agents?.setExecuteLimit;
+  const agentLimits: number[] = agents?.executeAgentLimits?.(totalmem(), process.constrainedMemory()) ?? [0];
   let agentLimit = agentLimits.includes(10) ? 10 : 0;
   const capability = (): Ceiling => ({ allowedTools: childTools, ...(agentLimit ? {} : { allowedAgents: [] }) });
-  const registerCeiling: ((options: { sessionId: string; source: string; ceiling: Ceiling }) => CeilingRegistration) | undefined =
-    existsSync(entry) ? (await load(join(packageDir, "src", "api", "capability-ceiling.js"))).registerSubagentCapabilityCeiling : undefined;
 
-  if (registerCeiling) {
+  if (agents) {
     registerProgressReader(pi);
     agentTools.add("agent_progress");
-    const { default: registerSubagents } = await load(entry);
+    const { default: registerSubagents } = await agents.load();
     const withFleetFooter = fleetFooterContext(pi);
     registerSubagents(new Proxy(pi, {
       get(target, key, receiver) {
@@ -121,7 +140,7 @@ export default async function (pi: ExtensionAPI) {
     ceiling?.dispose();
     if (agentSessionId) setExecuteLimit?.(agentSessionId, 0);
     agentSessionId = ctx.sessionManager.getSessionId();
-    ceiling = registerCeiling?.({ sessionId: agentSessionId, source: "agent-limit", ceiling: capability() });
+    ceiling = agents?.registerSubagentCapabilityCeiling({ sessionId: agentSessionId, source: "agent-limit", ceiling: capability() });
     syncLimit(ctx);
   });
   pi.on("session_tree", () => syncTools());

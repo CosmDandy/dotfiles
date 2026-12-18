@@ -136,5 +136,5 @@
 +import { createRequire } from "node:module";
 +const require = createRequire(import.meta.url);
 +// The bundled parent can start without reading a single role or chain.
-+export const parse = (...args) => require("yaml").parse(...args);
-+export const stringify = (...args) => require("yaml").stringify(...args);
++export const parse = (...args) => require("./yaml.cjs").parse(...args);
++export const stringify = (...args) => require("./yaml.cjs").stringify(...args);

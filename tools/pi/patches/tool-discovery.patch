@@ -1,0 +1,60 @@
+--- a/packages/coding-agent/src/extensions/codemode/tool.ts
++++ b/packages/coding-agent/src/extensions/codemode/tool.ts
+@@ -65,6 +65,7 @@
+ export interface CodemodeToolOptions {
++	getCatalogMetadata?: () => ReadonlyMap<string, ToolInfo>;
+ 	/** Namespace of a tool, for `api()` and `searchTools()`. */
+ 	getToolNamespace?: (toolName: string) => ToolNamespace | undefined;
+ 	/**
+ 	 * Namespaces whose tools are still coming (`pi.getPendingNamespaces()`). A script may call their tools before they
+ 	 * are registered, and its lookups that name one wait for it. Without it, no namespace is pending.
+--- a/packages/coding-agent/src/extensions/codemode/index.ts
++++ b/packages/coding-agent/src/extensions/codemode/index.ts
+@@ -44,7 +44,7 @@
+ 				appendEntry: (customType, data) => pi.appendEntry(customType, data),
+ 				models: options.models ?? true,
+ 				getPendingNamespaces: () => pi.getPendingNamespaces(),
+-				getToolNamespace: (name) => pi.getAllTools().find((tool) => tool.name === name)?.namespace,
++				getCatalogMetadata: () => new Map(pi.getAllTools().map((tool) => [tool.name, tool] as const)),
+ 				getToolGuidelines: () =>
+ 					new Map(pi.getAllTools().map((tool) => [tool.name, tool.promptGuidelines ?? []] as const)),
+ 				getMode,
+--- a/packages/coding-agent/src/extensions/codemode/execute.ts
++++ b/packages/coding-agent/src/extensions/codemode/execute.ts
+@@ -852,13 +852,16 @@
+ ): CodemodeTool[] {
+ 	let catalog: { built: DiscoveryCatalog; settled: number } | undefined;
+ 	const buildCatalog = (): DiscoveryCatalog => {
+-		const guidelines = options.getToolGuidelines?.();
++		const metadata = options.getCatalogMetadata?.();
++		const guidelines = metadata ? undefined : options.getToolGuidelines?.();
+ 		const namespaces = new Map<string, DiscoveryNamespace>();
+ 		const known = new Set(tools.map((tool) => tool.name));
+ 		const catalogTools = [...tools, ...pending.arrived().filter((tool) => !known.has(tool.name))].map((tool) => {
+-			const namespace = options.getToolNamespace?.(tool.name);
++			const info = metadata?.get(tool.name);
++			const namespace = info?.namespace ?? options.getToolNamespace?.(tool.name);
+ 			if (namespace && !namespaces.has(namespace.name)) namespaces.set(namespace.name, namespace);
+-			return { ...toCodemodeDeclaration(tool, guidelines?.get(tool.name)), namespace: namespace?.name };
++			const rules = info?.promptGuidelines ?? guidelines?.get(tool.name);
++			return { ...toCodemodeDeclaration(tool, rules), namespace: namespace?.name };
+ 		});
+ 		for (const namespace of pending.stillPending()) {
+ 			namespaces.set(namespace.name, { ...(namespaces.get(namespace.name) ?? namespace), pending: true });
+--- a/packages/mcp/src/output-limit.ts
++++ b/packages/mcp/src/output-limit.ts
+@@ -70,8 +70,12 @@
+ 	while (tailStart < buf.length && !isBoundary(tailStart)) tailStart++;
+ 	const head = buf.subarray(0, headEnd).toString("utf-8");
+ 	const tail = buf.subarray(tailStart).toString("utf-8");
+-	const removedChars = Array.from(buf.subarray(headEnd, tailStart).toString("utf-8")).length;
++	let removedChars = 0;
+ 	// A final newline ends the last line instead of starting another.
+-	const lines = text.split("\n").length - (text.endsWith("\n") ? 1 : 0);
++	let lines = buf[buf.length - 1] === 10 ? 0 : 1;
++	for (let i = 0; i < buf.length; i++) {
++		if (buf[i] === 10) lines++;
++		if (i >= headEnd && i < tailStart && isBoundary(i)) removedChars++;
++	}
+ 	return { content: `${head}…${removedChars} chars truncated…${tail}`, totalBytes: buf.length, totalLines: lines };
+ }

@@ -913,7 +913,7 @@ try {
   now += 599;
   for (const tick of timers.values()) tick();
   assert.equal(rows(trace).length, 1, "fast calls must not flash child rows");
-  now += 121;
+  now++;
   for (const tick of timers.values()) tick();
   const childFrame = prefix => trace.render(100).find(line => plain(line).includes(prefix));
   const runningChild = childFrame('… shell · printf');
@@ -950,6 +950,16 @@ try {
   assert.match(rows(trace)[0], /1 search · codex +10\.5 s {3}$/, "the expanded summary shares the full width with its timer");
   assert.match(body(trace), /✓ read[\s\S]*✓ shell ·[\s\S]*✓ edit[\s\S]*Search failed[\s\S]*const calls[\s\S]*script answer/);
   assert.doesNotMatch(body(trace), /Wall time|Output:/);
+
+  const lateTrace = tool("codemode", { code: "text('late');" }, "late-trace");
+  lateTrace.markExecutionStarted();
+  lateTrace.updateResult({ content: [], details: { calls: [] } }, true);
+  now += 710;
+  for (const tick of timers.values()) tick();
+  assert.equal(rows(lateTrace).length, 1);
+  lateTrace.updateResult({ content: [], details: { calls: [nestedBash] } }, true);
+  assert.match(body(lateTrace), /… shell · printf/, "late children appear on their first update");
+  finish(lateTrace, "");
 
   const crowded = tool("codemode", { code: "text('crowded');" }, "crowded-trace");
   crowded.markExecutionStarted();
@@ -1224,7 +1234,7 @@ try {
   const sshTail = [...Array.from({ length: 9 }, (_, i) => `remote line ${i + 4}`), "… 3 earlier lines"];
   ssh.updateResult({ content: [{ type: "text", text: sshOutput }] }, true);
   assert.equal(rows(ssh).length, 1);
-  now += 600;
+  now += 250;
   for (const tick of timers.values()) tick();
   assert.deepEqual(rows(ssh).slice(1).map(row => row.trim()), sshTail);
   assert.doesNotMatch(ssh.render(100).join(""), /\x1b\[32m/);
@@ -1241,7 +1251,7 @@ try {
   quick.markExecutionStarted();
   now += 250;
   quick.updateResult({ content: [{ type: "text", text: "file.txt" }] }, true);
-  assert.equal(rows(quick).length, 1);
+  assert.match(body(quick), /file\.txt/, "the first data at 250 ms is visible immediately");
   finish(quick, "file.txt", false, undefined, 250);
   assert.match(body(quick), /ls$/);
   assert.doesNotMatch(body(quick), /file\.txt/);
@@ -1515,7 +1525,7 @@ try {
   assert.equal(live.render(100).length, idleHeight, "no space reserved before results");
   live.updateResult({ content: [] }, true);
   assert.equal(live.render(100).length, idleHeight, "an empty update adds no rows");
-  now += 599;
+  now += 249;
   live.updateResult({ content: [{ type: "text", text: "first line" }] }, true);
   assert.equal(live.render(100).length, idleHeight, "short runs never flash a live tail");
   now++;
@@ -1546,6 +1556,20 @@ try {
   assert.equal(live.render(100).length, idleHeight, "the live tail disappears when the call finishes");
   live.setExpanded(true);
   assert.match(body(live), /completed/);
+  const late = tool("bash", { command: "sleep 1" }, "late-tail");
+  late.markExecutionStarted();
+  late.updateResult({ content: [] }, true);
+  now += 310;
+  for (const tick of timers.values()) tick();
+  assert.equal(late.render(100).length, idleHeight);
+  late.updateResult({ content: [{ type: "text", text: " \n\t" }] }, true);
+  assert.equal(late.render(100).length, idleHeight);
+  late.updateResult({ content: [{ type: "text", text: "late output" }] }, true);
+  assert.match(body(late), /late output/);
+  late.updateResult({ content: [{ type: "text", text: "exit code: 9" }], isError: true }, false);
+  assert.doesNotMatch(body(late), /late output/);
+  assert.equal(late.rendererState.bashTail, undefined);
+
   const cacheStream = tool("bash", { command: "printf example" }, "cache-stream");
   cacheStream.setExpanded(true);
   cacheStream.updateResult({ content: [{ type: "text", text: "intermediate result" }] }, true);
@@ -1567,6 +1591,108 @@ try {
   assert.equal(timers.size, 0, "abort must clean up animation");
   interrupted.invalidate();
   assert.equal(timers.size, 0, "resizing an interrupted row must not restart animation");
+  if (spawnSync("delta", ["--version"]).status === 0) {
+    const { channel } = await import("node:diagnostics_channel");
+    const launches = channel("child_process");
+    const spawned = [];
+    const observe = ({ process }) => process.once("spawn", () => {
+      if (process.spawnfile === "delta") spawned.push(process.spawnargs.includes("--light") ? "light" : "dark");
+    });
+    launches.subscribe(observe);
+    let viewport = { scrollTop: 0, viewportHeight: 1 };
+    const chat = new VimTranscript(() => viewport, () => 3, () => {}, () => {}, assert.fail);
+    const restore = (i, before = "old\n", after = "new\n") => {
+      const path = "version-" + i + ".txt";
+      const edit = tool("edit", { path }, path);
+      chat.addChild(edit);
+      chat.trackEditPreview(edit);
+      finish(edit, "Applied", false, {
+        ...generateDiffString(before, after), patch: generateUnifiedPatch(path, before, after),
+      });
+      return edit;
+    };
+    const waitForColor = async edit => {
+      const deadline = performance.now() + 4000;
+      while (!edit.rendererState.deltaView.colors && performance.now() < deadline) {
+        await new Promise(resolve => setTimeout(resolve, 10));
+      }
+      assert.ok(edit.rendererState.deltaView.colors);
+    };
+    try {
+      themes.initTheme("dark", false);
+      const history = Array.from({ length: 48 }, (_, i) => restore(i));
+      const first = history[0], last = history.at(-1);
+      await new Promise(resolve => setImmediate(resolve));
+      const height = chat.render(100).length;
+      const uncolored = last.render(100).join("\n");
+      chat.updatePromptFolds();
+      await new Promise(resolve => setImmediate(resolve));
+      assert.deepEqual(spawned, []);
+      viewport.scrollTop = 3 + height - 1;
+      chat.updatePromptFolds();
+      await waitForColor(last);
+      assert.equal(chat.render(100).length, height);
+      assert.notEqual(last.render(100).join("\n"), uncolored);
+      assert.equal(plain(last.render(100).join("\n")), plain(uncolored));
+      assert.equal(viewport.scrollTop, 3 + height - 1);
+      assert.deepEqual(spawned, ["dark"]);
+      viewport.scrollTop = 3;
+      chat.updatePromptFolds();
+      themes.initTheme("light", false);
+      first.invalidate();
+      chat.render(100);
+      chat.updatePromptFolds();
+      await waitForColor(first);
+      assert.deepEqual(spawned, ["dark", "light"]);
+      chat.clear();
+      const removed = restore(48);
+      chat.render(100);
+      chat.updatePromptFolds();
+      chat.removeChild(removed);
+      restore(49);
+      chat.render(100);
+      chat.updatePromptFolds();
+      chat.clear();
+      const fallback = restore(50);
+      viewport = undefined;
+      chat.render(100);
+      await waitForColor(fallback);
+      assert.deepEqual(spawned, ["dark", "light", "light"]);
+      viewport = { scrollTop: 3, viewportHeight: 1 };
+      chat.clear();
+      restore(51);
+      chat.render(100);
+      await emit("session_start");
+      chat.updatePromptFolds();
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(spawned.length, 3);
+      chat.clear();
+      const source = Array.from({ length: 8 }, (_, i) => "const a" + i + " = 1;\n").join("");
+      const changed = restore(52, source, source.replace(/^const/gm, "export const"));
+      await new Promise(resolve => setImmediate(resolve));
+      const preview = chat.render(100).map(plain);
+      viewport.scrollTop = 3 + preview.length - 1;
+      chat.updatePromptFolds();
+      await waitForColor(changed);
+      assert.deepEqual(chat.render(100).map(plain), preview);
+      chat.clear();
+      const queued = Array.from({ length: 5 }, (_, i) => restore(i + 53));
+      viewport = { scrollTop: 3, viewportHeight: 40 };
+      chat.render(100);
+      chat.updatePromptFolds();
+      viewport.scrollTop = 100;
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(spawned.length, 4);
+      viewport.scrollTop = 3;
+      viewport.viewportHeight = 1;
+      chat.updatePromptFolds();
+      await waitForColor(queued[0]);
+      assert.equal(spawned.length, 5);
+    } finally {
+      launches.unsubscribe(observe);
+      themes.initTheme("dark", false);
+    }
+  }
   await emit("session_shutdown");
   interrupted.invalidate();
   assert.equal(timers.size, 0, "disposed extensions must not restart animation");

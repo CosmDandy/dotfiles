@@ -1364,7 +1364,11 @@ _dp_recreate() {
   return $rc
 }
 
-source "${${(%):-%x}:A:h:h:h}/devpod/secret-policy.zsh" || return 1
+if [[ ${funcstack[2]-} == _zsh_load_devpod ]]; then
+  source "$_zsh_devpod_tools/devpod/secret-policy.zsh" || return 1
+else
+  source "${${(%):-%x}:A:h:h:h}/devpod/secret-policy.zsh" || return 1
+fi
 
 _dp_pi_program() {
   REPLY=${DOTFILES_DIR:-$HOME/.dotfiles}/private/devpod/pi-ws/provision

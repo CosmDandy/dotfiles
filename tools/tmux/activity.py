@@ -30,16 +30,18 @@ def report(body, prefix):
 
 
 def send(pane=None, events=()):
-    clients = tmux('list-clients', '-F', '#{client_tty} #{session_id} #{pid} #{pane_id}')
-    if not clients:
-        return
+    query = ['list-clients', '-F', '#{client_tty} #{session_id} #{pid} #{pane_id}']
+    if pane:
+        query.extend([';', 'list-panes', '-a', '-F', '#{session_id} #{pane_id}'])
+    rows = tmux(*query)
     sessions = set()
     if pane:
-        for row in tmux('list-panes', '-a', '-F', '#{session_id} #{pane_id}'):
-            session, candidate = row.split()
-            if candidate == pane:
-                sessions.add(session)
-    for row in clients:
+        for row in rows:
+            if row.startswith(b'$'):
+                session, candidate = row.split()
+                if candidate == pane:
+                    sessions.add(session)
+    for row in rows:
         if not row.startswith(b'/dev/'):
             continue
         tty, session, pid, active = row.split()

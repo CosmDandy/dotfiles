@@ -4,8 +4,6 @@ let
     system:
     let
       pkgs = import nixpkgs { inherit system; };
-    in
-    {
       agent = pkgs.callPackage "${pi-source}/nix/package.nix" {
         source = pi-source;
         stdenv = pkgs.stdenv // {
@@ -26,11 +24,30 @@ let
                   ../tools/pi/patches/update-notice.patch
                   ../tools/pi/patches/jump-to-latest.patch
                   ../tools/pi/knowledge/analytics.patch
+                  ../tools/pi/patches/autocomplete-freshness.patch
+                  ../tools/pi/patches/editor-layout.patch
+                  ../tools/pi/patches/boundary-projection.patch
+                  ../tools/pi/patches/session-truncation.patch
+                  ../tools/pi/patches/session-list.patch
+                  ../tools/pi/patches/tool-discovery.patch
+                  (pkgs.replaceVars ../tools/pi/patches/tool-binaries.patch {
+                    piFdBin = "${pkgs.lib.getBin pkgs.fd}/bin";
+                    piRgBin = "${pkgs.lib.getBin pkgs.ripgrep}/bin";
+                  })
+                  ../tools/pi/patches/file-suggestions.patch
+                  ../tools/pi/patches/transcript-reveal.patch
+                  ../tools/pi/patches/history-delta.patch
+                  ../tools/pi/patches/scrollbar-cache.patch
+                  ../tools/pi/patches/bash-snapshot.patch
+                  ../tools/pi/patches/tool-delta.patch
                 ];
               }
             );
         };
       };
+    in
+    {
+      inherit agent;
       subagents = pkgs.buildNpmPackage {
         pname = "pi-subagents";
         version = "0.90.0";
@@ -58,12 +75,16 @@ let
           done
           patch --fuzz=0 -p1 < ${../tools/pi/patches/subagents-fingerprints.patch}
           patch --fuzz=0 -p1 < ${../tools/pi/patches/subagents-advertisement.patch}
+          ${pkgs.esbuild}/bin/esbuild "$(node -p 'require.resolve("yaml")')" \
+            --bundle --platform=node --format=cjs --outfile=src/agents/yaml.cjs
           patch --fuzz=0 -p1 < ${../tools/pi/patches/subagents-fleet-roster.patch}
           patch --fuzz=0 -p1 < ${../tools/pi/patches/subagents-execute-concurrency.patch}
           patch --fuzz=0 -p1 < ${../tools/pi/patches/subagents-notices.patch}
           cp ${../tools/pi/subagents/execute-capacity.mjs} execute-capacity.mjs
           cp ${../tools/pi/subagents/fleet-roster.mjs} bundle/dotfiles-fleet-roster.mjs
           cp ${../tools/pi/subagents/batch-fingerprints.mjs} batch-fingerprints.mjs
+          node ${../tools/pi/subagents/native-peers.mjs} ${agent}/lib/pi/node_modules/@earendil-works/pi-coding-agent/dist/bundle/chunks/virtual-modules-*.js
+          cp ${../tools/pi/subagents/native.mjs} bundle/native.mjs
           popd
           mkdir -p "$out/lib"
           cp -r node_modules "$out/lib/"

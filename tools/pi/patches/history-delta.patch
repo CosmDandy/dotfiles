@@ -1,0 +1,114 @@
+--- a/packages/coding-agent/src/modes/interactive/components/tool-execution.ts
++++ b/packages/coding-agent/src/modes/interactive/components/tool-execution.ts
+@@ -212,6 +212,10 @@
+ 
+ 	get isExpanded(): boolean {
+ 		return this.expanded;
++	}
++
++	deferEditPreview(schedule: (run: (mounted: () => boolean) => void) => void): void {
++		this.rendererState.deferEditPreview = schedule;
+ 	}
+ 
+ 	get isHidden(): boolean {
+--- a/packages/coding-agent/src/modes/interactive/interactive-mode.ts
++++ b/packages/coding-agent/src/modes/interactive/interactive-mode.ts
+@@ -4416,6 +4416,9 @@
+ 				// Match tool results to pending tool components
+ 				const component = renderedPendingTools.get(message.toolCallId);
+ 				if (component) {
++					if (message.toolName === "edit" && this.renderer.mode === "fullscreen") {
++						this.chatContainer.trackEditPreview(component);
++					}
+ 					component.updateResult(message);
+ 					renderedPendingTools.delete(message.toolCallId);
+ 				}
+--- a/packages/coding-agent/src/modes/interactive/vim-transcript.ts
++++ b/packages/coding-agent/src/modes/interactive/vim-transcript.ts
+@@ -105,6 +105,7 @@
+ 	private followOnLeave = false;
+ 	private notice = "";
+ 	private copied?: symbol;
++	private readonly editPreviews = new Map<ToolExecutionComponent, () => void>();
+ 	private readonly promptFolds = new Map<UserMessageComponent, number | undefined>();
+ 	private promptFoldWake?: { deadline: number; timer: NodeJS.Timeout };
+ 
+@@ -152,10 +153,16 @@
+ 		super.addChild(component);
+ 	}
+ 
++	override removeChild(component: Component): void {
++		if (component instanceof ToolExecutionComponent) this.editPreviews.delete(component);
++		super.removeChild(component);
++	}
++
+ 	override clear(): void {
+ 		this.startTurn();
+ 		this.pausePromptFolds();
+ 		this.promptFolds.clear();
++		this.editPreviews.clear();
+ 		super.clear();
+ 	}
+ 
+@@ -182,7 +189,50 @@
+ 		this.promptFoldWake = { deadline, timer: timer.unref() };
+ 	}
+ 
++	trackEditPreview(edit: ToolExecutionComponent): void {
++		edit.deferEditPreview((run) => {
++			const start = () => run(() => {
++				if (!this.children.includes(edit)) return false;
++				if (!this.viewport()) return true;
++				for (const visible of this.visibleTools()) if (visible === edit) return true;
++				this.editPreviews.set(edit, start);
++				return false;
++			});
++			if (this.viewport()) this.editPreviews.set(edit, start);
++			else start();
++		});
++	}
++
++	private *visibleTools(): Iterable<ToolExecutionComponent> {
++		const viewport = this.viewport();
++		const layout = this.childLines;
++		const offset = this.chatRow();
++		if (!layout || !viewport?.viewportHeight || offset === undefined) return;
++		const top = viewport.scrollTop;
++		const bottom = top + viewport.viewportHeight;
++		let end = offset + layout.lines.length;
++		for (let i = layout.children.length - 1; i >= 0 && end > top; i--) {
++			const height = layout.parts[i]!.length;
++			end -= height;
++			if (!height || end >= bottom) continue;
++			const child = layout.children[i];
++			if (this.focused && this.selected && child !== this.detail?.block) continue;
++			if (child instanceof ToolExecutionComponent) yield child;
++		}
++	}
++
++	private revealEdits(): void {
++		for (const child of this.visibleTools()) {
++			const start = this.editPreviews.get(child);
++			if (start) {
++				this.editPreviews.delete(child);
++				start();
++			}
++		}
++	}
++
+ 	updatePromptFolds(): void {
++		if (this.editPreviews.size) this.revealEdits();
+ 		if (!this.promptFolds.size) return this.schedulePromptFold();
+ 		const viewport = this.viewport();
+ 		const offset = this.chatRow();
+@@ -478,6 +528,10 @@
+ 	}
+ 
+ 	override render(width: number): readonly string[] {
++		if (this.editPreviews.size && !this.viewport()) {
++			for (const start of this.editPreviews.values()) start();
++			this.editPreviews.clear();
++		}
+ 		const selected = this.focused ? this.selected : undefined;
+ 		let leader: ToolExecutionComponent | undefined;
+ 		for (const child of this.children) {
