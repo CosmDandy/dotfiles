@@ -1,0 +1,227 @@
+--- a/packages/tui/src/components/editor.ts
++++ b/packages/tui/src/components/editor.ts
+@@ -293,6 +293,8 @@
+ 	const indicatorWidth = availableWidth - visibleWidth(ellipsis);
+ 	return sliceByColumn(indicator, 0, indicatorWidth, true) + ellipsis;
+ }
++
++type AutocompleteSnapshot = { text: string; line: number; col: number };
+ 
+ export class Editor implements Component, Focusable {
+ 	private state: EditorState = {
+@@ -336,8 +338,8 @@
+ 	private autocompleteAbort?: AbortController;
+ 	private autocompleteDebounceTimer?: ReturnType<typeof setTimeout>;
+ 	private autocompleteRequestTask: Promise<void> = Promise.resolve();
+-	private autocompleteStartToken: number = 0;
+-	private autocompleteRequestId: number = 0;
++	private autocompleteRequest?: AutocompleteSnapshot;
++	private autocompleteMenu?: AutocompleteSnapshot;
+ 
+ 	// Paste tracking for large pastes
+ 	private pastes: Map<number, string> = new Map();
+@@ -644,6 +646,7 @@
+ 			event.y >= autocompleteStartRow &&
+ 			event.y < autocompleteStartRow + this.renderedAutocompleteHeight
+ 		) {
++			if (!this.isAutocompleteCurrent(this.autocompleteMenu)) return { handled: true, focus: true };
+ 			const maxPadding = Math.max(0, Math.floor((event.width - 1) / 2));
+ 			const paddingX = Math.min(this.paddingX, maxPadding);
+ 			const contentWidth = Math.max(1, event.width - paddingX * 2);
+@@ -704,6 +707,16 @@
+ 	}
+ 
+ 	protected handleEditorInput(data: string): "insert" | void {
++		const request = this.autocompleteRequest;
++		const result = this.processEditorInput(data);
++		if (request && request === this.autocompleteRequest && !this.isAutocompleteCurrent(request)) {
++			if (this.autocompleteState) this.updateAutocomplete();
++			else this.cancelAutocompleteRequest();
++		}
++		return result;
++	}
++
++	private processEditorInput(data: string): "insert" | void {
+ 		const kb = getKeybindings();
+ 
+ 		// Handle character jump mode (awaiting next character to jump to)
+@@ -2225,6 +2238,7 @@
+ 		const layout = prefix.startsWith("/") ? SLASH_COMMAND_SELECT_LIST_LAYOUT : undefined;
+ 		const list = new SelectList(items, this.autocompleteMaxVisible, this.theme.selectList, layout);
+ 		list.onSelect = (selected) => {
++			if (list !== this.autocompleteList || !this.isAutocompleteCurrent(this.autocompleteMenu)) return;
+ 			if (!this.autocompleteProvider) return;
+ 			this.pushUndoSnapshot();
+ 			this.lastAction = null;
+@@ -2281,44 +2295,41 @@
+ 					this.state.cursorCol,
+ 				);
+ 			if (!shouldTrigger) {
++				if (this.autocompleteState) this.tryTriggerAutocomplete();
+ 				return;
+ 			}
+ 		}
+ 
+ 		this.cancelAutocompleteRequest();
+-		const startToken = ++this.autocompleteStartToken;
++		const snapshot = { text: this.getText(), ...this.getCursor() };
++		this.autocompleteRequest = snapshot;
+ 
+ 		const debounceMs = this.getAutocompleteDebounceMs(options);
+ 		if (debounceMs > 0) {
+ 			this.autocompleteDebounceTimer = setTimeout(() => {
+ 				this.autocompleteDebounceTimer = undefined;
+-				void this.startAutocompleteRequest(startToken, options);
++				void this.startAutocompleteRequest(snapshot, options);
+ 			}, debounceMs);
+ 			return;
+ 		}
+ 
+-		void this.startAutocompleteRequest(startToken, options);
++		void this.startAutocompleteRequest(snapshot, options);
+ 	}
+ 
+ 	private async startAutocompleteRequest(
+-		startToken: number,
++		snapshot: AutocompleteSnapshot,
+ 		options: { force: boolean; explicitTab: boolean },
+ 	): Promise<void> {
+ 		const previousTask = this.autocompleteRequestTask;
+ 		this.autocompleteRequestTask = (async () => {
+ 			await previousTask;
+-			if (startToken !== this.autocompleteStartToken || !this.autocompleteProvider) {
++			if (!this.isAutocompleteCurrent(snapshot) || !this.autocompleteProvider) {
+ 				return;
+ 			}
+ 
+ 			const controller = new AbortController();
+ 			this.autocompleteAbort = controller;
+-			const requestId = ++this.autocompleteRequestId;
+-			const snapshotText = this.getText();
+-			const snapshotLine = this.state.cursorLine;
+-			const snapshotCol = this.state.cursorCol;
+-
+-			await this.runAutocompleteRequest(requestId, controller, snapshotText, snapshotLine, snapshotCol, options);
++			await this.runAutocompleteRequest(snapshot, controller, options);
+ 		})();
+ 		await this.autocompleteRequestTask;
+ 	}
+@@ -2347,11 +2358,8 @@
+ 	}
+ 
+ 	private async runAutocompleteRequest(
+-		requestId: number,
++		snapshot: AutocompleteSnapshot,
+ 		controller: AbortController,
+-		snapshotText: string,
+-		snapshotLine: number,
+-		snapshotCol: number,
+ 		options: { force: boolean; explicitTab: boolean },
+ 	): Promise<void> {
+ 		if (!this.autocompleteProvider) return;
+@@ -2363,7 +2371,7 @@
+ 			{ signal: controller.signal, force: options.force },
+ 		);
+ 
+-		if (!this.isAutocompleteRequestCurrent(requestId, controller, snapshotText, snapshotLine, snapshotCol)) {
++		if (!this.isAutocompleteCurrent(snapshot)) {
+ 			return;
+ 		}
+ 
+@@ -2376,6 +2384,7 @@
+ 		}
+ 
+ 		if (options.force && options.explicitTab && suggestions.items.length === 1) {
++			this.autocompleteRequest = undefined;
+ 			const item = suggestions.items[0]!;
+ 			this.pushUndoSnapshot();
+ 			this.lastAction = null;
+@@ -2394,23 +2403,19 @@
+ 			return;
+ 		}
+ 
++		this.autocompleteMenu = snapshot;
+ 		this.applyAutocompleteSuggestions(suggestions, options.force ? "force" : "regular");
+-		this.tui.requestRender();
++		if (this.tui.requestDockRender) this.tui.requestDockRender();
++		else this.tui.requestRender();
+ 	}
+ 
+-	private isAutocompleteRequestCurrent(
+-		requestId: number,
+-		controller: AbortController,
+-		snapshotText: string,
+-		snapshotLine: number,
+-		snapshotCol: number,
+-	): boolean {
++	private isAutocompleteCurrent(snapshot: AutocompleteSnapshot | undefined): boolean {
+ 		return (
+-			!controller.signal.aborted &&
+-			requestId === this.autocompleteRequestId &&
+-			this.getText() === snapshotText &&
+-			this.state.cursorLine === snapshotLine &&
+-			this.state.cursorCol === snapshotCol
++			snapshot !== undefined &&
++			snapshot === this.autocompleteRequest &&
++			this.state.cursorLine === snapshot.line &&
++			this.state.cursorCol === snapshot.col &&
++			this.getText() === snapshot.text
+ 		);
+ 	}
+ 
+@@ -2427,7 +2432,7 @@
+ 	}
+ 
+ 	private cancelAutocompleteRequest(): void {
+-		this.autocompleteStartToken += 1;
++		this.autocompleteRequest = undefined;
+ 		if (this.autocompleteDebounceTimer) {
+ 			clearTimeout(this.autocompleteDebounceTimer);
+ 			this.autocompleteDebounceTimer = undefined;
+@@ -2439,6 +2444,7 @@
+ 	private clearAutocompleteUi(): void {
+ 		this.autocompleteState = null;
+ 		this.autocompleteList = undefined;
++		this.autocompleteMenu = undefined;
+ 		this.autocompletePrefix = "";
+ 	}
+ 
+@@ -2453,6 +2459,7 @@
+ 	 * or "submit" if a slash command name was completed and should be submitted.
+ 	 */
+ 	protected confirmAutocomplete(): "none" | "applied" | "submit" {
++		if (this.autocompleteState && !this.isAutocompleteCurrent(this.autocompleteMenu)) return "applied";
+ 		// Enter runs a slash command only from the command-name menu. Path and argument menus can also have a
+ 		// "/" prefix ("look at /tmp/fi", "/open /tm"), so the prefix alone does not identify the menu. Read the
+ 		// context before applying the completion: the completed "/model " already contains a space.
+@@ -2471,7 +2478,7 @@
+ 
+ 	/** Insert the selected autocomplete suggestion and close the menu. Returns false if nothing was selected. */
+ 	private applySelectedCompletion(): boolean {
+-		if (!this.autocompleteState || !this.autocompleteList || !this.autocompleteProvider) {
++		if (!this.isAutocompleteCurrent(this.autocompleteMenu) || !this.autocompleteList || !this.autocompleteProvider) {
+ 			return false;
+ 		}
+ 		const selected = this.autocompleteList.getSelectedItem();
+--- a/packages/tui/src/tui.ts
++++ b/packages/tui/src/tui.ts
+@@ -578,6 +578,7 @@
+ 	stop(options?: TuiStopOptions): void;
+ 	renderNow(force?: boolean): void;
+ 	requestRender(force?: boolean): void;
++	requestDockRender?(): void;
+ 	addInputListener(listener: TuiInputListener): () => void;
+ 	removeInputListener(listener: TuiInputListener): void;
+ 	onTerminalColorSchemeChange(listener: (scheme: TerminalColorScheme) => void): () => void;
+@@ -1178,6 +1179,11 @@
+ 		if (this.renderRequested) return;
+ 		this.renderRequested = true;
+ 		process.nextTick(() => this.scheduleRender());
++	}
++
++	requestDockRender(): void {
++		this.dockChanged = true;
++		this.requestImmediateRender(false);
+ 	}
+ 
+ 	private requestImmediateRender(contentChanged = true): void {
