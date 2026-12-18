@@ -247,6 +247,76 @@ test('Vim yanks assistant text, not its margin or divider', async () => {
   assert.deepEqual(copies, ['Done', 'Checking', 'Checking']);
 });
 
+test('Vim counts and paging repaint the same frame without rendering transcript children', async () => {
+  const interactive = path => load(`pi-coding-agent/dist/modes/interactive/${path}.js`);
+  const { AssistantMessageComponent } = await interactive('components/assistant-message');
+  const { createChatViewport } = await interactive('chat-viewport');
+  const { paintVimFrame } = await interactive('vim-dock');
+  const { VimTranscript } = await interactive('vim-transcript');
+  const { initTheme } = await interactive('theme/theme');
+  const { Container, TuiAltScreen } = await load('pi-tui/dist/index.js');
+  initTheme('dark', false);
+  const term = { columns: 64, rows: 24, start(fn) { this.input = fn; }, stop() {}, hideCursor() {}, showCursor() {}, write() {} };
+  const ui = new TuiAltScreen(term);
+  const document = new Container();
+  const editor = new Container();
+  const { transcript, root } = createChatViewport({ document, editor, pendingMessages: new Container(),
+    status: new Container(), footer: new Container(), scrollbar: 'hidden' });
+  const chat = new VimTranscript(() => transcript, () => document.getRenderedChildRow(chat),
+    () => ui.requestRender(), () => ui.setFocus(editor), assert.fail);
+  document.addChild(chat);
+  const message = text => ({ role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text }] });
+  let renders = 0;
+  for (let i = 0; i < 40; i++) {
+    const child = new AssistantMessageComponent(message(`Reply ${i} 界`));
+    const render = child.render.bind(child);
+    child.render = width => { renders++; return render(width); };
+    chat.addChild(child);
+  }
+  ui.decorateFrame = (screen, layout) => {
+    if (chat.mode) chat.paintVisible(screen, layout.width, paintVimFrame(screen, layout, editor, chat.mode, chat.openRows()));
+  };
+  async function press(key, dirty = false) {
+    renders = 0;
+    term.input(key);
+    await new Promise(setImmediate);
+    assert.equal(renders, dirty ? chat.children.length : 0, JSON.stringify(key));
+    const screen = [...ui.getScreenLines()];
+    ui.renderNow();
+    assert.deepEqual(ui.getScreenLines(), screen, JSON.stringify(key));
+  }
+  ui.setLayoutRoot(root);
+  ui.start();
+  try {
+    ui.renderNow();
+    assert.ok(chat.enter());
+    ui.setFocus(chat);
+    ui.renderNow();
+    await press('2');
+    await press('k');
+    assert.equal(chat.selected, chat.children.at(-3));
+    await press('v', true);
+    const anchor = chat.selected;
+    const bottom = transcript.scrollTop;
+    await press('\x15');
+    assert.equal(transcript.scrollTop, bottom - Math.ceil(transcript.viewportHeight / 2));
+    await press('\x04');
+    await press('2');
+    await press('\x02');
+    assert.equal(transcript.scrollTop, bottom - 2 * transcript.viewportHeight);
+    await press('\x06');
+    assert.equal(transcript.scrollTop, bottom - transcript.viewportHeight);
+    assert.equal(chat.anchor, anchor);
+    assert.equal(chat.mode, 'VISUAL');
+    chat.children.at(-1).updateContent(message('Updated: Streamed reply'));
+    ui.requestRender();
+    await press('\x06', true);
+    assert.match(ui.getScreenLines().join('\n'), /Streamed reply/);
+  } finally {
+    ui.stop({ preserveScreen: true });
+  }
+});
+
 test('fullscreen drag copies text across display wraps without copying margins', async () => {
   const { AssistantMessageComponent } = await load('pi-coding-agent/dist/modes/interactive/components/assistant-message.js');
   const { CustomMessageComponent } = await load('pi-coding-agent/dist/modes/interactive/components/custom-message.js');
