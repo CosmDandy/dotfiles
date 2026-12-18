@@ -74,68 +74,99 @@ return {
       end
 
       local lint_augroup = vim.api.nvim_create_augroup('lint', { clear = true })
-      local timer = assert((vim.uv or vim.loop).new_timer())
-      -- NOTE: Disk-only linters run on read/write, not stale unsaved edits. Latch the event
-      -- across the debounce.
-      local disk_due = false
+      local states = {}
+
+      local function lint_buffer(with_disk)
+        if not vim.opt_local.modifiable:get() then
+          return
+        end
+        local ft = vim.bo.filetype
+        local ft_linters = lint.linters_by_ft[ft] or lint.linters_by_ft[vim.split(ft, '.', { plain = true })[1]] or {}
+        -- Skip yamllint on SOPS ciphertext; length findings are noise.
+        if vim.tbl_contains(ft_linters, 'yamllint') and vim.fn.search('^sops:', 'nw') > 0 then
+          ft_linters = vim.tbl_filter(function(n)
+            return n ~= 'yamllint'
+          end, ft_linters)
+        end
+        local available, missing = {}, {}
+        for _, name in ipairs(ft_linters) do
+          local linter = lint.linters[name]
+          local cmd = (type(linter) == 'table' and linter.cmd) or name
+          local reads_disk = type(linter) == 'table' and not linter.stdin
+          if vim.fn.executable(cmd) ~= 1 then
+            table.insert(missing, name)
+          elseif with_disk or not reads_disk then
+            table.insert(available, name)
+          end
+        end
+        local new_missing = vim.tbl_filter(function(n)
+          return not warned[n]
+        end, missing)
+        if #new_missing > 0 then
+          for _, n in ipairs(new_missing) do
+            warned[n] = true
+          end
+          vim.notify('Linters not installed: ' .. table.concat(new_missing, ', '), vim.log.levels.WARN, { title = 'nvim-lint' })
+        end
+        -- NOTE: Run from the nearest `ansible.cfg` so role resolution works in nested
+        -- projects.
+        local rest = {}
+        local ansible_root = vim.fs.root(0, 'ansible.cfg')
+        for _, name in ipairs(available) do
+          if name == 'ansible_lint' and ansible_root then
+            lint.try_lint(name, { cwd = ansible_root })
+          else
+            table.insert(rest, name)
+          end
+        end
+        if #rest > 0 then
+          lint.try_lint(rest)
+        end
+      end
+
+      vim.api.nvim_create_autocmd('BufWipeout', {
+        group = lint_augroup,
+        callback = function(args)
+          local state = states[args.buf]
+          if state then
+            states[args.buf] = nil
+            state.timer:stop()
+            state.timer:close()
+          end
+        end,
+      })
+
       -- Lint on read rather than on every window focus.
       vim.api.nvim_create_autocmd({ 'BufReadPost', 'BufWritePost', 'InsertLeave', 'TextChanged' }, {
         group = lint_augroup,
         callback = function(args)
-          if args.event == 'BufReadPost' or args.event == 'BufWritePost' then
-            disk_due = true
+          local buf = args.buf
+          local state = states[buf]
+          if not state then
+            state = { timer = assert((vim.uv or vim.loop).new_timer()), disk_due = false, generation = 0 }
+            states[buf] = state
           end
-          timer:stop()
-          timer:start(
+          -- NOTE: Disk-only linters run on read/write, not stale unsaved edits. Latch the event
+          -- across the debounce.
+          if args.event == 'BufReadPost' or args.event == 'BufWritePost' then
+            state.disk_due = true
+          end
+          state.generation = state.generation + 1
+          local generation = state.generation
+          state.timer:stop()
+          state.timer:start(
             100,
             0,
             vim.schedule_wrap(function()
-              local with_disk = disk_due
-              disk_due = false
-              if not vim.opt_local.modifiable:get() then
+              if states[buf] ~= state or state.generation ~= generation then
                 return
               end
-              local ft = vim.bo.filetype
-              local ft_linters = lint.linters_by_ft[ft] or lint.linters_by_ft[vim.split(ft, '.', { plain = true })[1]] or {}
-              -- Skip yamllint on SOPS ciphertext; length findings are noise.
-              if vim.tbl_contains(ft_linters, 'yamllint') and vim.fn.search('^sops:', 'nw') > 0 then
-                ft_linters = vim.tbl_filter(function(n)
-                  return n ~= 'yamllint'
-                end, ft_linters)
-              end
-              local available, missing = {}, {}
-              for _, name in ipairs(ft_linters) do
-                local linter = lint.linters[name]
-                local cmd = (type(linter) == 'table' and linter.cmd) or name
-                local reads_disk = type(linter) == 'table' and not linter.stdin
-                if vim.fn.executable(cmd) ~= 1 then
-                  table.insert(missing, name)
-                elseif with_disk or not reads_disk then
-                  table.insert(available, name)
-                end
-              end
-              local new_missing = vim.tbl_filter(function(n)
-                return not warned[n]
-              end, missing)
-              if #new_missing > 0 then
-                for _, n in ipairs(new_missing) do
-                  warned[n] = true
-                end
-                vim.notify('Linters not installed: ' .. table.concat(new_missing, ', '), vim.log.levels.WARN, { title = 'nvim-lint' })
-              end
-              -- NOTE: Run from the nearest `ansible.cfg` so role resolution works in nested
-              -- projects.
-              local rest = {}
-              local ansible_root = vim.fs.root(0, 'ansible.cfg')
-              for _, name in ipairs(available) do
-                if name == 'ansible_lint' and ansible_root then
-                  lint.try_lint(name, { cwd = ansible_root })
-                else
-                  table.insert(rest, name)
-                end
-              end
-              if #rest > 0 then
-                lint.try_lint(rest)
+              local with_disk = state.disk_due
+              state.disk_due = false
+              if vim.api.nvim_buf_is_valid(buf) and vim.api.nvim_buf_is_loaded(buf) then
+                vim.api.nvim_buf_call(buf, function()
+                  lint_buffer(with_disk)
+                end)
               end
             end)
           )
