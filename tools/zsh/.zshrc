@@ -206,25 +206,25 @@ _compinit_run() {
     local mask=$(umask) REPLY before fd
     {
         umask 077
-        if [[ ! -e $dump && ! -L $dump ]]; then
-            compinit -d "$dump"
-            return $?
-        fi
-        _compdump_identity -- "$dump" || return 1
-        if (( $#stale )); then
-            before=$REPLY
-            zmodload -F zsh/system b:sysopen || return 1
-            sysopen -r -o nofollow,nonblock -u fd "$dump" || return 1
-            compinit -d "$dump" || return $?
-            if [[ ${_comp_secure:-} != yes ]] &&
-               _compdump_identity -f "$fd" && [[ $REPLY == "$before" ]] &&
-               _compdump_identity -- "$dump" && [[ $REPLY == "$before" ]]; then
-                command touch -cm /dev/fd/$fd || true
+        if [[ -e $dump || -L $dump ]]; then
+            _compdump_identity -- "$dump" || return 1
+            if (( ! $#stale && ! _comp_fresh )); then
+                compinit -C -d "$dump"
+                return $?
             fi
-        elif (( _comp_fresh )); then
-            compinit -d "$dump"
-        else
-            compinit -C -d "$dump"
+            if (( $#stale )); then
+                before=$REPLY
+                zmodload -F zsh/system b:sysopen || return 1
+                sysopen -r -o nofollow,nonblock -u fd "$dump" || return 1
+            fi
+        fi
+        compinit -d "$dump" || return $?
+        if [[ ${_comp_secure:-} == yes ]]; then
+            _compdump_identity -- "$dump" || return 1
+            [[ $REPLY == "$before" ]] || command rm -f -- "$dump"
+        elif [[ -n $fd ]] && _compdump_identity -f "$fd" && [[ $REPLY == "$before" ]] &&
+             _compdump_identity -- "$dump" && [[ $REPLY == "$before" ]]; then
+            command touch -cm /dev/fd/$fd || true
         fi
     } always {
         [[ -z ${fd:-} ]] || exec {fd}<&-

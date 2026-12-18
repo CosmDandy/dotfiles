@@ -113,6 +113,15 @@ startup -d audit 2> "$tmp/audit"
 stale
 startup -d accept
 stale
+print '#compdef added' > "$cache/completions/_added"
+startup -d accept
+startup -d accept
+rm "$cache/completions/_added"
+startup -d snapshot > "$tmp/recovered"
+startup -C snapshot > "$tmp/warm"
+cmp "$tmp/recovered" "$tmp/warm"
+age
+stale
 cp -p "$dump" "$test_dotdir/replacement"
 startup -d replace
 stale
