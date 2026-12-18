@@ -1,0 +1,114 @@
+diff --git a/packages/coding-agent/src/modes/interactive/interactive-mode.ts b/packages/coding-agent/src/modes/interactive/interactive-mode.ts
+index e128ac0..3539c9c 100644
+--- a/packages/coding-agent/src/modes/interactive/interactive-mode.ts
++++ b/packages/coding-agent/src/modes/interactive/interactive-mode.ts
+@@ -1063,4 +1063,12 @@ export class InteractiveMode {
+ 		});
+ 		if (tui instanceof TuiAltScreen) {
++			tui.dockedScrollToEndIndicator = (layout) => {
++				const widgets = layout.root.children.flatMap((box) => box.children)
++					.find((box) => box.component === this.widgetContainerAbove);
++				if (!widgets?.clip.height) return undefined;
++				const label = "Jump to latest ↓";
++				const text = visibleWidth(label) <= layout.width ? label : "↓";
++				return { row: widgets.clip.y, text: theme.fg("muted", text), hovered: theme.fg("accent", text) };
++			};
+ 			tui.decorateFrame = (screen, layout) => {
+ 				this.chatContainer.updatePromptFolds();
+diff --git a/packages/coding-agent/src/modes/interactive/tui-renderer.ts b/packages/coding-agent/src/modes/interactive/tui-renderer.ts
+index 6487c1c..c0b2a7f 100644
+--- a/packages/coding-agent/src/modes/interactive/tui-renderer.ts
++++ b/packages/coding-agent/src/modes/interactive/tui-renderer.ts
+@@ -3,5 +3,4 @@ import { ProcessTerminal, type TUI, TuiAltScreen, TuiMainScreen } from "@earendi
+ import { copyToClipboard } from "../../utils/clipboard.ts";
+ import { openBrowser } from "../../utils/open-browser.ts";
+-import { keyDisplayText } from "./components/keybinding-hints.ts";
+ import { theme } from "./theme/theme.ts";
+ 
+@@ -28,9 +27,4 @@ export function createInteractiveTui(options: InteractiveTuiOptions): TuiMainScr
+ 			searchCurrentMatchStyle: (text) => theme.bold(theme.inverse(styleSearchMatch(text))),
+ 			searchNavigationButtonStyle: (text, hovered) => (hovered ? theme.underline(text) : text),
+-			scrollToEndIndicator: () => {
+-				const shortcut = keyDisplayText("tui.altScreen.bottom");
+-				const label = ` ↓ Jump to latest message${shortcut ? ` · ${shortcut}` : ""} `;
+-				return theme.bg("selectedBg", theme.fg("text", label));
+-			},
+ 			openUrl: openBrowser,
+ 			onRightClickPaste: options.onRightClickPaste,
+diff --git a/packages/tui/src/tui-alt-screen.ts b/packages/tui/src/tui-alt-screen.ts
+index 5703283..f4e043c 100644
+--- a/packages/tui/src/tui-alt-screen.ts
++++ b/packages/tui/src/tui-alt-screen.ts
+@@ -240,5 +240,7 @@ export class TuiAltScreen extends TuiBase implements ViewportTUI {
+ 	private scrollbarDrag?: ScrollbarDrag;
+ 	private scrollbarHover?: ScrollView;
++	dockedScrollToEndIndicator?: (layout: LayoutFrame) => { row: number; text: string; hovered: string } | undefined;
+ 	private scrollToEndIndicatorRect?: ScrollToEndIndicatorRect;
++	private scrollToEndHovered = false;
+ 	private activeSearch?: ActiveSearch;
+ 	private pressedUrl?: string;
+@@ -711,4 +713,5 @@ export class TuiAltScreen extends TuiBase implements ViewportTUI {
+ 			this.stopSelectionAutoScroll();
+ 			this.stopScrollbarHover();
++			this.setScrollToEndHovered(false);
+ 			if (this.activeSearch?.component.setHoveredNavigationDirection(undefined)) this.requestRender();
+ 			this.stopScrollbarDrag();
+@@ -959,5 +962,8 @@ export class TuiAltScreen extends TuiBase implements ViewportTUI {
+ 		}
+ 
+-		if (this.handleSearchMouseEvent(raw)) return;
++		if (this.handleSearchMouseEvent(raw)) {
++			this.setScrollToEndHovered(false);
++			return;
++		}
+ 
+ 		const overlay = this.dispatchMouseToOverlay(event);
+@@ -969,4 +975,5 @@ export class TuiAltScreen extends TuiBase implements ViewportTUI {
+ 		} else {
+ 			this.stopScrollbarHover();
++			this.setScrollToEndHovered(false);
+ 		}
+ 
+@@ -1062,8 +1069,15 @@ export class TuiAltScreen extends TuiBase implements ViewportTUI {
+ 	}
+ 
++	private setScrollToEndHovered(hovered: boolean): void {
++		if (this.scrollToEndHovered === hovered) return;
++		this.scrollToEndHovered = hovered;
++		this.requestViewRender();
++	}
++
+ 	private handleScrollToEndIndicatorMouseEvent(event: SgrMouseEvent): boolean {
+ 		const rect = this.scrollToEndIndicatorRect;
+-		if (!rect || event.release || (event.button & 32) !== 0 || (event.button & 3) !== 0) return false;
+-		if (event.y !== rect.row || event.x < rect.column || event.x >= rect.column + rect.width) return false;
++		const hit = !!rect && event.y === rect.row && event.x >= rect.column && event.x < rect.column + rect.width;
++		this.setScrollToEndHovered(!!this.dockedScrollToEndIndicator && hit);
++		if (!hit || event.release || (event.button & 32) !== 0 || (event.button & 3) !== 0) return false;
+ 		this.scrollToBottom();
+ 		return true;
+@@ -1694,8 +1708,23 @@ export class TuiAltScreen extends TuiBase implements ViewportTUI {
+ 
+ 	private compositeScrollToEndIndicator(screen: string[], layout: LayoutFrame, width: number): string[] {
++		const previous = this.scrollToEndIndicatorRect;
+ 		this.scrollToEndIndicatorRect = undefined;
+ 		const scrollView = layout.primaryScrollView ?? this.implicitScrollView;
+-		if (!this.scrollToEndIndicator || !scrollView.followEnd || scrollView.isFollowingEnd) return screen;
++		if (!scrollView.followEnd || scrollView.isFollowingEnd) return screen;
+ 		const box = getScrollViewBox(layout, scrollView);
++		if (this.dockedScrollToEndIndicator) {
++			if ((box?.scrollContentLines?.length ?? 0) <= scrollView.scrollTop + scrollView.viewportHeight) return screen;
++			const indicator = this.dockedScrollToEndIndicator(layout);
++			if (!indicator) return screen;
++			const { row, text } = indicator;
++			const textWidth = visibleWidth(text);
++			const column = width - textWidth;
++			if (column < 0 || row >= screen.length || stripTerminalSequences(screen[row] ?? "").trim()) return screen;
++			if (previous?.row !== row || previous.column !== column) this.scrollToEndHovered = false;
++			screen[row] = " ".repeat(column) + (this.scrollToEndHovered ? indicator.hovered : text);
++			this.scrollToEndIndicatorRect = { row, column, width: textWidth };
++			return screen;
++		}
++		if (!this.scrollToEndIndicator) return screen;
+ 		const clip = box?.clip;
+ 		if (!clip || clip.width <= 0 || clip.height <= 0) return screen;

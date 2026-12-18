@@ -23,6 +23,7 @@ let
                   ../tools/pi/patches/codex-ws-only.patch
                   ../tools/pi/patches/which-key.patch
                   ../tools/pi/patches/update-notice.patch
+                  ../tools/pi/patches/jump-to-latest.patch
                   ../tools/pi/knowledge/analytics.patch
                 ];
               }

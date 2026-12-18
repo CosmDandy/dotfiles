@@ -629,7 +629,7 @@ test('opening a tool at the end of the fullscreen transcript reveals the start o
   }
 });
 
-test('folding the empty status editor gives two rows back to the fullscreen transcript', async () => {
+test('the folded status editor frees two rows and Jump to latest uses the existing gap', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'pi-frame-fold-'));
   const socket = `pi-frame-fold-${process.pid}`;
   const tmux = (...args) => execFileSync('tmux', ['-f', '/dev/null', '-L', socket, ...args], { encoding: 'utf8' });
@@ -676,10 +676,26 @@ test('folding the empty status editor gives two rows back to the fullscreen tran
     assert.equal(row(narrow, 'Second paragraph.'), row(initial, 'Second paragraph.'));
     send('-l', '\x1b[<64;5;4M');
     const scrolled = await waitFor(frame => folded(frame) && row(frame, 'Answer:') > row(narrow, 'Answer:'));
-    click(scrolled, line);
+    const label = 'Jump to latest ↓';
+    const y = row(scrolled, label);
+    assert.equal(y, row(scrolled, line) - 1, scrolled);
+    assert.equal(scrolled.split('\n')[y - 1], label.padStart(36));
+    assert.equal(row(scrolled, line), row(narrow, line));
+    assert.equal(narrow.split('\n')[y - 1].trim(), '');
+    const styled = () => tmux('capture-pane', '-e', '-p', '-t', pane).split('\n')[y - 1];
+    const muted = styled();
+    send('-l', '\x1b[<35;35;' + y + 'M');
+    await waitFor(frame => frame.includes(label) && styled() !== muted);
+    send('-l', '\x1b[<35;1;' + y + 'M');
+    await waitFor(frame => frame.includes(label) && styled() === muted);
+    send('-l', '\x1b[<0;36;' + y + 'M\x1b[<0;36;' + y + 'm');
+    await waitFor(frame => !frame.includes(label) && row(frame, 'Answer:') === row(initial, 'Answer:'));
+    send('-l', '\x1b[<64;5;4M');
+    const again = await waitFor(frame => folded(frame) && frame.includes(label));
+    click(again, line);
     send('-l', 'x');
     const restored = await waitFor(frame => open(frame) && frame.includes('│ x'));
-    assert.equal(row(restored, 'Answer:'), row(scrolled, 'Answer:'));
+    assert.equal(row(restored, 'Answer:'), row(again, 'Answer:'));
     send('BSpace', 'C-End');
     await waitFor(frame => folded(frame) && row(frame, 'Answer:') === row(initial, 'Answer:') && !frame.includes('Jump to latest'));
     send('Escape');
@@ -691,6 +707,14 @@ test('folding the empty status editor gives two rows back to the fullscreen tran
     send('Escape');
     click(await waitFor(frame => folded(frame) && frame.includes('NORMAL')), line);
     await waitFor(frame => folded(frame) && !frame.includes('NORMAL') && frame.includes('Second paragraph.'));
+    send('-l', '\x1b[<64;5;4M');
+    await waitFor(frame => frame.includes(label));
+    tmux('resize-window', '-t', pane, '-x', '15');
+    const arrow = '↓'.padStart(15);
+    const tiny = await waitFor(frame => frame.split('\n').includes(arrow));
+    const arrowRow = row(tiny, arrow);
+    send('-l', '\x1b[<0;15;' + arrowRow + 'M\x1b[<0;15;' + arrowRow + 'm');
+    await waitFor(frame => !frame.includes(arrow) && frame.includes('paragraph.'));
     tmux('resize-window', '-t', pane, '-x', '115');
     await waitFor(frame => folded(frame) && frame.includes('─'.repeat(100)));
     send('-l', 'draft');
