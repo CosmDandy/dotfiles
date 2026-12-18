@@ -437,14 +437,15 @@ _init_cached() {
         fi
     fi
     if [[ ! -s $file || $prev != $real ]]; then
-        if _zsh_cache_write "$file.new" "$@" 2>/dev/null &&
-           { [[ $tool != starship ]] || _starship_trim "$file.new" 2>/dev/null } &&
-           mv -f "$file.new" "$file"; then
+        local pending="$file.new.$$"
+        if _zsh_cache_write "$pending" "$@" 2>/dev/null &&
+           { [[ $tool != starship ]] || _starship_trim "$pending" 2>/dev/null } &&
+           mv -f "$pending" "$file"; then
             [[ $tool == starship && $_starship_known == 1 ]] && real+=:trimmed
             _zsh_cache_write "$stamp" print -r -- "$real"
         else
             [[ $tool == starship ]] && _starship_known=0
-            rm -f "$file.new"
+            rm -f "$pending"
             eval "$("$@")"      # cache unusable: fall back to the old way
             return 0
         fi

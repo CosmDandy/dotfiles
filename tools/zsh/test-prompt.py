@@ -80,6 +80,8 @@ def exercise(home, immediate, warm=False):
     cache = home / '.cache/zsh/init-starship.zsh'
     cache.parent.mkdir(parents=True, exist_ok=True)
     stamp = cache.with_suffix('.zsh.src')
+    pending = cache.with_suffix('.zsh.new')
+    pending.write_bytes(b'other shell')
     original = subprocess.check_output(['starship', 'init', 'zsh'], env=env, cwd=home)
     if warm:
         previous = cache.stat().st_mtime_ns
@@ -118,6 +120,7 @@ def exercise(home, immediate, warm=False):
             assert b'late-' in until(keys=b'\r') or b'late-' in first
             print('PASS: warm cache reused, custom deferred prompt redrawn')
             return
+        assert pending.read_bytes() == b'other shell'
         assert cache.read_bytes() == original[:original.rindex(b'PROMPT2=')]
         assert stamp.read_text().endswith(':prompt-v1:trimmed\n')
         assert b'prompt-fixture' in first, first
