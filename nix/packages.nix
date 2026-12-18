@@ -32,6 +32,11 @@ let
                   ../tools/pi/patches/session-truncation.patch
                   ../tools/pi/patches/session-list.patch
                   ../tools/pi/patches/tool-discovery.patch
+                  (pkgs.replaceVars ../tools/pi/patches/tool-binaries.patch {
+                    piFdBin = "${pkgs.lib.getBin pkgs.fd}/bin";
+                    piRgBin = "${pkgs.lib.getBin pkgs.ripgrep}/bin";
+                  })
+                  ../tools/pi/patches/file-suggestions.patch
                 ];
               }
             );
