@@ -939,41 +939,6 @@ _dp_put_file() {
   return $rc
 }
 
-# Deliver the Claude OAuth token as a private file read by `.zshrc`, not as inspectable
-# workspace environment.
-: ${DPCLAUDE_ITEM:=claude-code-oauth-token}
-
-_dp_put_claude() {
-  emulate -L zsh
-  local id=$1 token
-  token=$(rbw get "$DPCLAUDE_ITEM" 2>/dev/null) || {
-    print -u2 "claude: entry «$DPCLAUDE_ITEM» cannot be read from Bitwarden"
-    return 1
-  }
-  # NOTE: Reject the wrong token type before writing it.
-  if [[ $token != sk-ant-oat* ]]; then
-    print -u2 "claude: «$DPCLAUDE_ITEM» is not an OAuth token (sk-ant-oat... expected)"
-    return 1
-  fi
-  print -r -- "$token" | _dp_put_file "$id" '$HOME/.config/claude/token'
-  local rc=$?
-  unset token
-  if (( rc != 0 )); then
-    print -u2 "claude: token not delivered to $id"
-    return $rc
-  fi
-
-  # NOTE: Interactive onboarding is separate from authentication.
-  _dp_exec "$id" \
-    'f=$HOME/.claude.json; [ -f "$f" ] || printf "{}" > "$f";
-     t=$(mktemp) && jq ".hasCompletedOnboarding = true" "$f" > "$t" && mv "$t" "$f"' \
-    < /dev/null 2>/dev/null >/dev/null \
-    || print -u2 "claude: onboarding in $id not disabled — the CLI will ask to sign in"
-
-  print "claude: token delivered to $id"
-  return 0
-}
-
 # Store a dedicated container PAT in gh config for noninteractive callers; `GH_TOKEN` overrides
 # config and blocks `auth login`. Do not reuse the Mac's broader OAuth token.
 : ${DPGH_ITEM:=github-token}

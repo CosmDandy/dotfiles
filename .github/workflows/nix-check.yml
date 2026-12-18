@@ -5,8 +5,6 @@ on:
     paths:
       - 'nix/**'
       # The flake builds Go tools from outside nix.
-      - 'tools/claude/guard/**'
-      - 'tools/claude/cli/**'
       - 'tools/pi/**'
       - '.github/workflows/nix-check.yml'
   workflow_dispatch:

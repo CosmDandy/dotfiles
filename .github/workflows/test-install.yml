@@ -35,8 +35,6 @@ jobs:
           zsh tools/devpod/gitlab-host.test.zsh
       - name: Check host selection and updates
         run: python3 tools/update/upd.test.py
-      - name: Claude resource installation and migration
-        run: bash tools/claude/test-resources.sh
       - name: Syntax-check all shell scripts
         run: |
           fail=0
@@ -85,69 +83,6 @@ jobs:
               || { echo "невалидный: $f"; fail=1; }
           done < <(git ls-files '*.json' | grep -v -e lazy-lock.json -e flake.lock)
           exit $fail
-
-  # Assert guard verdicts, not just syntax: the guard still applies in
-  # bypassPermissions mode. Run on Linux to catch verdict changes caused by
-  # BSD/GNU tool differences.
-  claude-hook-guard:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          persist-credentials: false
-      # Without gitleaks, the guard suite skips the ask/deny ordering tests.
-      - name: Install gitleaks
-        env:
-          VERSION: 8.30.1
-          SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
-        run: |
-          curl -sSfL -o gitleaks.tar.gz \
-            "https://github.com/gitleaks/gitleaks/releases/download/v${VERSION}/gitleaks_${VERSION}_linux_x64.tar.gz"
-          echo "${SHA256}  gitleaks.tar.gz" | sha256sum -c -
-          tar -xzf gitleaks.tar.gz gitleaks
-          echo "$PWD" >> "$GITHUB_PATH"
-      # Session lifecycle tests use disposable Git repositories, not the
-      # checkout.
-      - name: Session lifecycle hook tests
-        run: bash tools/claude/hooks/session-lifecycle.test.sh
-      - name: Read and Stop hook tests
-        run: |
-          bash tools/claude/hooks/pretooluse-read.test.sh
-          bash tools/claude/hooks/stop-continue.test.sh
-          bash tools/claude/hooks/posttooluse-lint.test.sh
-          bash tools/claude/hooks/precompact-snapshot.test.sh
-          bash tools/claude/hooks/sessionend-fold.test.sh
-          bash tools/claude/hooks/sessionstart-state.test.sh
-          bash tools/claude/hooks/turn-failed-sound.test.sh
-      - name: Session metrics tests
-        run: python3 -m unittest tools/claude/metrics/test_session_metrics.py
-      # Unit tests complement the shell suite, which checks verdicts from the
-      # actual Go binary.
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
-        with:
-          go-version-file: tools/claude/guard/go.mod
-          cache-dependency-path: tools/claude/guard/go.sum
-      - name: Go guard — vet, unit tests, bash suite against the binary
-        run: |
-          cd tools/claude/guard
-          test -z "$(gofmt -l .)"
-          go vet ./...
-          go test ./...
-          go build -o "$RUNNER_TEMP/claude-guard" .
-          cd ../../..
-          GUARD_HOOK="$RUNNER_TEMP/claude-guard" bash tools/claude/hooks/pretooluse-guard.test.sh
-      - name: claude-cli — vet, test, build, bashhint suite against the binary
-        run: |
-          cd tools/claude/cli
-          test -z "$(gofmt -l .)"
-          go vet ./...
-          go test ./...
-          go build -o "$RUNNER_TEMP/claude-cli" .
-          cd ../../..
-          BASHHINT_HOOK="$RUNNER_TEMP/claude-cli bashhint" bash tools/claude/hooks/posttooluse-bashhint.test.sh
 
   # Scan in CI because local pre-commit checks can be skipped. A checksum-pinned
   # binary avoids adding a third-party action to the trust chain.

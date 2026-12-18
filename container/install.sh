@@ -31,7 +31,6 @@ else
   fi
   prepare_linux_checkout
   print_section "Prebuilt generation matches — skipping home-manager switch"
-  bash "$DOTFILES_ROOT/tools/claude/install-resources.sh"
   set_linux_login_shell
 fi
 

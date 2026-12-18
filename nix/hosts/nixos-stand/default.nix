@@ -78,7 +78,6 @@ in
     options = "--delete-older-than 14d";
   };
 
-  # Mason and Claude Code ship prebuilt binaries that expect the conventional Linux ELF loader.
   programs.nix-ld = {
     enable = true;
     # Add ICU for Mason's .NET-based Marksman; list merging preserves the standard nix-ld libraries.

@@ -1,55 +1,5 @@
 { nixpkgs, pi-source }:
 let
-  # Expose the PreToolUse hook as `nix build .#claude-guard`.
-  mkGuard =
-    system:
-    let
-      pkgs = import nixpkgs { inherit system; };
-    in
-    pkgs.buildGoModule {
-      pname = "claude-guard";
-      version = "0.1.0";
-      src = ../tools/claude/guard;
-      vendorHash = "sha256-sULOJKCnZ9nS/EVH8Q4MhH7U9zdrcruxCKI6HqP/1a4=";
-      # go test's checkPhase runs the package's own tests, and a few of them
-      # exercise pushNeedsConfirm's branch resolution against a real temp git
-      # repo (currentBranch shells out to `git symbolic-ref`) — not available
-      # in the build sandbox by default.
-      nativeCheckInputs = [ pkgs.git ];
-      # buildGoModule names the binary after the package directory ("guard");
-      # settings.json, the READMEs and wrapper-style lookups expect claude-guard.
-      postInstall = ''
-        mv $out/bin/guard $out/bin/claude-guard
-      '';
-      meta.mainProgram = "claude-guard";
-    };
-  # The hot-path CLI (tools/claude/cli), a Go port of statusline.sh,
-  # claude-sessions.py, pane-title.sh and the opsctx/bashhint hooks —
-  # same idea as mkGuard: one binary instead of five forking scripts.
-  # Stdlib only, so there is no vendor directory at all — nixpkgs wants
-  # vendorHash = null for that case rather than a hash.
-  mkCli =
-    system:
-    (import nixpkgs { inherit system; }).buildGoModule {
-      pname = "claude-cli";
-      version = "0.1.0";
-      src = ../tools/claude/cli;
-      vendorHash = null;
-      # buildGoModule names the output after the package directory
-      # ("cli") since main.go sits at the module root; rename to match
-      # the binary's actual invocation name everywhere else.
-      postInstall = ''
-        mv $out/bin/cli $out/bin/claude-cli
-      '';
-      meta.mainProgram = "claude-cli";
-    };
-  # Both Go hooks as one special arg for every user layer (Linux home,
-  # darwin, NixOS): home/default.nix and darwin.nix put them
-  # on PATH, which is where tools/claude/cli/wrapper.sh looks.
-  mkClaudeTools = system: {
-    guard = mkGuard system;
-    cli = mkCli system;
-  };
   mkPiTools =
     system:
     let
@@ -122,5 +72,5 @@ let
     };
 in
 {
-  inherit mkClaudeTools mkPiTools;
+  inherit mkPiTools;
 }

@@ -1,13 +1,12 @@
 typeset -g _DP_AUTO_FILE=${${(%):-%x}:A:h}/auto-secrets
 typeset -ga DP_SECRETS=(
-  'claude|Claude Code token|_dp_put_claude|1'
-  'age|zone age key for sops|_dp_put_age|2'
-  'env|work env file (jira, gitlab, nomad…)|_dp_put_workenv|3'
-  'github|GitHub token for gh|_dp_put_github|4'
-  'gitlab|GitLab token and host for glab|_dp_put_gitlab|5'
-  'knowledge|MCP Knowledge bearer token|_dp_put_knowledge|6'
-  'pi-ws|Pi relay profile and token|_dp_put_pi_ws|7'
-  'itsaplan|It’s a Plan MCP token|_dp_put_itsaplan|8'
+  'age|zone age key for sops|_dp_put_age|1'
+  'env|work env file (jira, gitlab, nomad…)|_dp_put_workenv|2'
+  'github|GitHub token for gh|_dp_put_github|3'
+  'gitlab|GitLab token and host for glab|_dp_put_gitlab|4'
+  'knowledge|MCP Knowledge bearer token|_dp_put_knowledge|5'
+  'pi-ws|Pi relay profile and token|_dp_put_pi_ws|6'
+  'itsaplan|It’s a Plan MCP token|_dp_put_itsaplan|7'
 )
 
 _dp_secret_entry() {

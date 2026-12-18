@@ -2,7 +2,6 @@
   config,
   pkgs,
   hostname,
-  claudeTools,
   piTools,
   ...
 }:
@@ -27,10 +26,6 @@
     # The rest of the Go development toolchain lives in the Linux devops profile.
     python3
     go
-    # Go hooks from this flake; tools/claude/cli/wrapper.sh finds claude-cli on
-    # PATH through this (see home/default.nix for the Linux side).
-    claudeTools.guard
-    claudeTools.cli
     piTools.agent
     piTools.statusline
     uv
@@ -71,7 +66,6 @@
     pinentry_mac
     sops
     age
-    # The Claude lint hook checks the shell PATH, not Mason's bin directory, and skips missing tools.
     yamllint
     shellcheck
     ansible-lint

@@ -98,11 +98,6 @@ if [[ -n $_DP_ENV_FILE ]]; then
     }
 fi
 
-# Load the workspace OAuth token from its private file.
-if [[ -r "$HOME/.config/claude/token" ]]; then
-    export CLAUDE_CODE_OAUTH_TOKEN="$(<"$HOME/.config/claude/token")"
-fi
-
 if [[ -r "$HOME/.atuin/bin/env" ]]; then
     source "$HOME/.atuin/bin/env"
 fi
@@ -321,8 +316,6 @@ tw() {
 
 t3() { tw 3 "$1"; }
 t6() { tw 6 "$1"; }
-
-# Pi opens in window 2 of new `tn` and `ds` sessions. One-off: `WORKSPACE_AGENT=claude tn`.
 
 tn() {
     local name="${1:-$(basename "$PWD")}"
@@ -552,9 +545,6 @@ if (($+commands[fzf])); then
         local cache=${XDG_CACHE_HOME:-$HOME/.cache}/zsh/term-bg
         _zsh_cache_write "$cache" print -r -- "$DP_TERM_BG" 2>/dev/null
         _fzf_theme_apply
-        # Claude rereads its theme file on its own, so this repaints sessions that are
-        # ALREADY running — the one tool here that does not need to be restarted.
-        _claude_theme_apply "$DP_TERM_BG"
         print -r -- "theme: $DP_TERM_BG"
     }
 fi

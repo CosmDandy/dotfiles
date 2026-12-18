@@ -225,9 +225,6 @@ run = 'move-node-to-workspace 5'
 if.app-id = 'com.openai.codex'
 run = 'move-node-to-workspace 6'
 [[on-window-detected]]
-if.app-id = 'com.anthropic.claudefordesktop'
-run = 'move-node-to-workspace 6'
-[[on-window-detected]]
 if.app-id = 'sh.chorus.app'
 run = 'move-node-to-workspace 6'
 [[on-window-detected]]

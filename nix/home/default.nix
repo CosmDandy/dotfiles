@@ -2,11 +2,6 @@
   pkgs,
   lib,
   profile,
-  # The Go hooks (tools/claude/guard, tools/claude/cli), built from this flake's
-  # own packages and handed in by mkHome. tools/claude/cli/wrapper.sh finds
-  # claude-cli on PATH through this; the mac gets the same pair via
-  # systemPackages in darwin.nix.
-  claudeTools,
   ...
 }:
 let
@@ -39,16 +34,11 @@ let
     uv
     # The pre-commit and pre-push hooks fail closed if gitleaks is missing.
     gitleaks
-    # The Claude lint hook needs these on the shell PATH. On Linux, Neovim also uses
-    # these copies rather than letting Mason's bin directory shadow them.
     yamllint
     shellcheck
     # Mason's luacheck wrapper can retain a Lua store path that Nix GC later removes.
     luajitPackages.luacheck
-    # Avoid a cold `uvx ruff` startup on each Python write handled by the Claude lint hook.
     ruff
-    claudeTools.guard
-    claudeTools.cli
     gh
     glab
     # Provide dig, host and nslookup for ops-net; drill is not a drop-in replacement.
@@ -83,7 +73,6 @@ let
     argocd
     yq-go
     fluxcd
-    # The Claude lint hook silently skips playbook linting if ansible-lint is absent from the shell PATH.
     ansible-lint
     # terraform validate does not see non-existent instance types, dead
     # variables or provider-specific errors
@@ -110,7 +99,7 @@ in
 {
   imports = [
     ./files.nix # dotfiles symlinks
-    ./hooks.nix # imperative installers (claude, zinit, …)
+    ./hooks.nix
     ./pi.nix # Shared with darwin.nix; only the Pi package list is Linux-specific.
   ];
 

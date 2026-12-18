@@ -5,9 +5,6 @@
   ...
 }:
 let
-  dotfiles = "${config.home.homeDirectory}/${
-    if pkgs.stdenv.hostPlatform.isDarwin then ".dotfiles" else "dotfiles"
-  }";
   # Activation runs both during an image build (possibly offline) and on every
   # switch, so every hook is idempotent and offline-tolerant.
   after = lib.hm.dag.entryAfter [ "linkGeneration" ];
@@ -43,32 +40,6 @@ in
     '';
 
     # sshSockets lives in darwin.nix: the ControlMaster config is mac-only.
-
-    # NOTE: Claude Code is deliberately NOT a nix package — the official binary
-    # self-updates, which an immutable store cannot do.
-    # NOTE: `:/usr/bin:/bin` at the tail because the activation PATH carries no
-    # system paths at all, and the installer calls shasum (a perl script in
-    # /usr/bin).
-    # NOTE: profilePath is here for shasum too — NixOS has no /usr/bin, so perl and
-    # shasum are reachable only through /run/current-system/sw/bin, and without it the
-    # installer died and the step reported a bogus "offline?".
-    installClaudeCode = after ''
-      if [ ! -x "$HOME/.local/bin/claude" ] && ! command -v claude >/dev/null 2>&1; then
-        run ${pkgs.curl}/bin/curl -fsSL https://claude.ai/install.sh -o /tmp/claude-install.sh \
-          && PATH="${profilePath}:${
-            lib.makeBinPath [
-              pkgs.curl
-              pkgs.coreutils
-              pkgs.gnutar
-              pkgs.gzip
-              pkgs.unzip
-            ]
-          }:$PATH:/usr/bin:/bin" \
-             run ${pkgs.bash}/bin/bash /tmp/claude-install.sh \
-          && run rm -f /tmp/claude-install.sh \
-          || ${warn "claude install skipped (offline?)"}
-      fi
-    '';
 
     # NOTE: ZSHRC=/dev/null — otherwise the installer appends its annex block
     # through the ~/.zshrc symlink straight into the repo, and our .zshrc
@@ -271,20 +242,14 @@ in
       ); fi
     '';
 
-    installClaudeResources = after ''
-      run ${pkgs.bash}/bin/bash "${dotfiles}/tools/claude/install-resources.sh"
-    '';
-
     # Summarize nonfatal hook warnings after their producers have run.
     reportWarnings =
       lib.hm.dag.entryAfter
         [
-          "installClaudeCode"
           "installZinit"
           "cacheYamlSchemas"
           "syncNvimPlugins"
           "installMasonTools"
-          "installClaudeResources"
         ]
         ''
           if [ -s "${warnFile}" ]; then

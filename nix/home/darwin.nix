@@ -30,6 +30,9 @@ in
 {
   home.file = {
     ".hushlogin".source = link "tools/zsh/.hushlogin";
+    ".claude/CLAUDE.md".source = link "tools/claude/CLAUDE.md";
+    ".claude/settings.json".source = link "tools/claude/settings.json";
+    ".claude/keybindings.json".source = link "tools/claude/keybindings.json";
     # See loginItemConfigs for AeroSpace and Leader Key. Leave known_hosts to SSH.
     # Keep the SSH config macOS-only: Linux clients may reject Apple options or unknown algorithms.
     ".ssh/config".source = link "private/ssh/config";

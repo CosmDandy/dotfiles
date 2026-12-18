@@ -35,7 +35,7 @@ git -C "$DOTFILES_ROOT" submodule update --init --recursive -- private assets \
 
 # NOTE: order matters — darwin-rebuild inside macos-nix.sh runs brew bundle, so brew must
 # already exist by then or the activation aborts with exit 2. Everything user-level
-# (symlinks, devpod, orbstack, claude, MCP) is home-manager inside that same rebuild.
+# (symlinks, devpod, orbstack, MCP) is home-manager inside that same rebuild.
 "$DOTFILES_ROOT/bootstrap/macos-brew.sh"
 
 # Load brew into this shell before Home Manager links .zprofile.

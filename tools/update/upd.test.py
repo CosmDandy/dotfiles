@@ -28,7 +28,7 @@ elif name == 'scutil' and args == ['--get', 'LocalHostName']:
 elif name == 'hostname':
     print('nixos-stand')
 elif name == 'brew' and args[:1] == ['outdated']:
-    print('ghostty\\nclaude')
+    print('ghostty\\nrex-app')
 elif name == 'softwareupdate':
     print('No new software available.')
 elif name == 'nvim' and '+MasonToolsUpdateSync' in args and os.environ.get('MOCK_MASON_FAIL'):
@@ -155,7 +155,7 @@ class UpdateTest(unittest.TestCase):
         self.assertIn(f'upd — darwin — {ROOT}/nix#macbook-cosmdandy', result.stdout)
         self.assertIn(['brew', 'upgrade', '--formula'], default)
         self.assertIn(['brew', 'upgrade', '--cask', '--greedy', 'ghostty'], default)
-        self.assertIn(['claude', 'update'], default)
+        self.assertNotIn(['claude', 'update'], default)
         self.assertIn(['zinit', 'update'], default)
         self.assertTrue(any(c[0] == 'nvim' and '+MasonToolsUpdateSync' in c for c in default))
         forbidden = ['git', 'nix-collect-garbage', 'uv', 'npm']
@@ -217,7 +217,8 @@ class UpdateTest(unittest.TestCase):
         self.assertIn('+Lazy! install', hooks)
         self.assertNotIn('+Lazy! sync', hooks)
         self.assertNotIn('nvim-treesitter").update()', hooks)
-        self.assertIn('tools/claude/install-resources.sh', hooks)
+        self.assertNotIn('installClaude', hooks)
+        self.assertNotIn('tools/claude/', hooks)
         self.assertNotIn('submodule update', hooks)
 
     def test_homebrew_activation_uninstalls_without_zap(self):

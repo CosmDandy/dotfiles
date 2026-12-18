@@ -40,10 +40,6 @@ in
     ".allowed_signers".source = link "tools/git/.allowed_signers";
     # Leave SSH config in darwin.nix: Linux SSH may reject macOS-only options and newer algorithms.
     ".git-hooks".source = link "tools/git/hooks";
-    ".claude/CLAUDE.md".source = link "tools/claude/CLAUDE.md";
-    ".claude/settings.json".source = link "tools/claude/settings.json";
-    ".claude/keybindings.json".source = link "tools/claude/keybindings.json";
-
   };
 
   xdg.dataFile."nvim/nix-plugins/blink.cmp".source = pkgs.vimPlugins.blink-cmp;

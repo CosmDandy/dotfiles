@@ -9,14 +9,13 @@ docker ps -a --filter label=dev.containers.id \
   --format "{{.ID}}${TAB}{{.Label \"dev.containers.id\"}}${TAB}{{.State}}${TAB}{{.Image}}" \
   2>/dev/null | while IFS="$TAB" read -r cid uid state image; do
     [ -n "$uid" ] || continue
-    sec='--------'
+    sec='-------'
     if [ "$state" = running ]; then
       # Use one exec per running container. Check root and user homes because the exec user can
       # differ from the login user. Forge config files may exist without credentials; test for a
       # nonempty entry without printing it.
-      sec=$(docker exec "$cid" sh -c 'c=0; a=0; e=0; g=0; l=0; k=0; p=0; t=0
+      sec=$(docker exec "$cid" sh -c 'a=0; e=0; g=0; l=0; k=0; p=0; t=0
 for h in /root /home/*; do
-  [ -f "$h/.config/claude/token" ] && c=1
   [ -s "$h/.config/knowledge-platform/token" ] && k=1
   [ -s "$h/.config/pi-devpod/token" ] && [ -s "$h/.pi/agent/models.json" ] && p=1
   [ -s "$h/.config/itsaplan/token" ] && t=1
@@ -25,8 +24,8 @@ for h in /root /home/*; do
   grep -qE "^[[:space:]]*oauth_token:[[:space:]]*[^[:space:]#]" "$h/.config/gh/hosts.yml" 2>/dev/null && g=1
   grep -qE "^[[:space:]]*token:[[:space:]]*[^[:space:]#]" "$h/.config/glab-cli/config.yml" 2>/dev/null && l=1
 done
-printf "%s%s%s%s%s%s%s%s" "$c" "$a" "$e" "$g" "$l" "$k" "$p" "$t"' 2>/dev/null)
-      [ -n "$sec" ] || sec='????????'
+printf "%s%s%s%s%s%s%s" "$a" "$e" "$g" "$l" "$k" "$p" "$t"' 2>/dev/null)
+      [ -n "$sec" ] || sec='???????'
     fi
     printf '%s%s%s%s%s%s%s\n' "$uid" "$TAB" "$state" "$TAB" "$image" "$TAB" "$sec"
   done

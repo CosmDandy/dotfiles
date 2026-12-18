@@ -1,7 +1,6 @@
 import os
 import subprocess
 import tempfile
-import time
 import unittest
 from pathlib import Path
 
@@ -64,26 +63,6 @@ class TmuxEnterTest(unittest.TestCase):
         _, commands = self.run_script("test")
         self.assertIn("send-keys -t test:2 pi C-m", commands)
 
-    def test_explicit_claude_starts_after_ide_lock_or_timeout(self):
-        _, commands = self.run_script("test", agent_env="claude")
-        agent = [c for c in commands if c.startswith("send-keys -t test:2 ")][0]
-        line = agent.removeprefix("send-keys -t test:2 ").removesuffix(" C-m")
-        with tempfile.TemporaryDirectory() as home:
-            (Path(home) / ".claude/ide").mkdir(parents=True)
-            (Path(home) / "cl").write_text("#!/bin/sh\necho started\n")
-            (Path(home) / "cl").chmod(0o700)
-            env = dict(
-                os.environ, HOME=home, PATH=home + os.pathsep + os.environ["PATH"]
-            )
-            # No nvim writes a lock here, so this is the timeout path.
-            start = time.monotonic()
-            result = subprocess.run(
-                ["sh", "-c", line], env=env, capture_output=True, text=True
-            )
-            elapsed = time.monotonic() - start
-        self.assertEqual(result.stdout, "started\n", result.stderr)
-        self.assertTrue(2.5 < elapsed < 5, elapsed)
-
     def test_agent_from_env_and_argument(self):
         for args, env, expected in (
             (("test",), "pi", "pi"),
@@ -95,7 +74,7 @@ class TmuxEnterTest(unittest.TestCase):
                 self.assertNotIn("claude", "\n".join(commands))
 
     def test_unknown_agent_is_refused_before_tmux(self):
-        for agent in ("vim", "opencode", "codex"):
+        for agent in ("vim", "opencode", "codex", "claude"):
             with self.subTest(agent=agent):
                 result, commands = self.run_script("test", "", agent)
                 self.assertEqual(result.returncode, 2)

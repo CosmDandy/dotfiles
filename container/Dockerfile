@@ -58,17 +58,8 @@ RUN curl -fsSL https://releases.nixos.org/nix/nix-2.33.1/install -o /tmp/nix-ins
 ENV PATH=/home/cosmdandy/.nix-profile/bin:$PATH
 
 COPY --chown=cosmdandy:cosmdandy nix /opt/dotfiles/nix
-# The flake builds the Go hooks from these two trees (packages claude-guard and
-# claude-cli, src = ../tools/claude/…) into home.packages; /opt/dotfiles is a
-# plain path, not a git checkout, so nothing outside what is COPYed exists for it.
-COPY --chown=cosmdandy:cosmdandy tools/claude/guard /opt/dotfiles/tools/claude/guard
-COPY --chown=cosmdandy:cosmdandy tools/claude/cli /opt/dotfiles/tools/claude/cli
 # Pi's renderer is built by the flake; its public resources seed the live config.
-COPY --chown=cosmdandy:cosmdandy tools/claude/agents /opt/dotfiles/tools/claude/agents
-COPY --chown=cosmdandy:cosmdandy tools/claude/rules /opt/dotfiles/tools/claude/rules
-COPY --chown=cosmdandy:cosmdandy tools/claude/skills /opt/dotfiles/tools/claude/skills
 COPY --chown=cosmdandy:cosmdandy tools/pi/skills /opt/dotfiles/tools/pi/skills
-COPY --chown=cosmdandy:cosmdandy tools/claude/install-resources.sh /opt/dotfiles/tools/claude/install-resources.sh
 COPY --chown=cosmdandy:cosmdandy tools/pi/statusline /opt/dotfiles/tools/pi/statusline
 COPY --chown=cosmdandy:cosmdandy tools/pi/patches/*.patch /opt/dotfiles/tools/pi/patches/
 COPY --chown=cosmdandy:cosmdandy tools/pi/knowledge/analytics.patch /opt/dotfiles/tools/pi/knowledge/
@@ -130,7 +121,6 @@ RUN echo core > "$HOME/.dotfiles-profile" \
   # plugins again on its first prompt. Measured: 5 commands left in the queue
   # without it, 0 with it.
   && (ZSH_NO_DEFER=1 zsh -i -c exit >/dev/null 2>&1 || true) \
-  && bash /opt/dotfiles/tools/claude/install-resources.sh --verify \
   && rm -f "$HOME/dotfiles" \
   # NOTE: mason build caches (npm ~71 MB, go ~66 MB, pip ~121 MB) must be
   # cleaned in the SAME RUN or they stay under a whiteout. pip caches the venv
@@ -162,7 +152,6 @@ COPY --from=checkout --chown=cosmdandy:cosmdandy /home/cosmdandy/dotfiles /home/
 COPY --from=checkout --chown=cosmdandy:cosmdandy /home/cosmdandy/.dotfiles-generation /home/cosmdandy/.dotfiles-generation
 RUN cd "$HOME/dotfiles" \
   && test "$(git rev-parse HEAD)" = "$REVISION" \
-  && bash tools/claude/install-resources.sh --verify \
   && test "$(container/image-key)" = "$(cat "$HOME/.dotfiles-generation")" \
   && test "$(cat "$HOME/.dotfiles-profile")" = core \
   && nvim -l container/tests/nvim-completion.lua \
@@ -176,7 +165,6 @@ COPY --from=checkout --chown=cosmdandy:cosmdandy /home/cosmdandy/dotfiles /home/
 COPY --from=checkout --chown=cosmdandy:cosmdandy /home/cosmdandy/.dotfiles-generation /home/cosmdandy/.dotfiles-generation
 RUN cd "$HOME/dotfiles" \
   && test "$(git rev-parse HEAD)" = "$REVISION" \
-  && bash tools/claude/install-resources.sh --verify \
   && test "$(container/image-key)" = "$(cat "$HOME/.dotfiles-generation")" \
   && test "$(cat "$HOME/.dotfiles-profile")" = devops \
   && nvim -l container/tests/nvim-completion.lua \

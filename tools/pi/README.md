@@ -12,7 +12,7 @@ Pi отслеживает `stable` отдельным source-input в `nix/flake
 - macOS импортирует тот же `home/pi.nix` в `mkDarwin`; `pi` и
   `pi-statusline` устанавливаются через `environment.systemPackages`.
 - Ссылки используют `~/dotfiles` на Linux и `~/.dotfiles` на macOS.
-- Установка, настройки и приватный сабмодуль Claude Code не изменяются.
+- Claude Code не устанавливается. На macOS сохраняются ссылки на его конфигурацию.
 - `pi` и `pi-statusline` входят в Linux-профиль; на обеих платформах `.local/bin/pi` указывает на Nix,
   чтобы старый shim установщика не перекрывал закреплённый пакет. Под Rex этот
   запуск включает `PI_CLIPBOARD_OSC52=1`: `/copy` и `y` в ленте Pi передают текст
@@ -32,8 +32,7 @@ Pi отслеживает `stable` отдельным source-input в `nix/flake
 Расширения, темы и keybindings — живые ссылки на `tools/pi/`.
 Изменения подхватываются через `/reload`. Go-рендерер собирает Nix;
 ссылка `.pi/agent/bin/solarized-statusline` сохраняет контракт расширения.
-`~/.pi/agent/AGENTS.md` — такая же живая ссылка на `tools/pi/AGENTS.md`,
-как `~/.claude/CLAUDE.md` на свой файл. Правки текста и существующих навыков
+`~/.pi/agent/AGENTS.md` — живая ссылка на `tools/pi/AGENTS.md`. Правки текста и существующих навыков
 не требуют сборки: достаточно `/reload` или новой сессии.
 
 `settings.json` копируется, если файла ещё нет. В существующий файл Home Manager

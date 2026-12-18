@@ -31,7 +31,7 @@
     }:
     let
       inherit (nixpkgs) lib;
-      inherit (import ./packages.nix { inherit nixpkgs pi-source; }) mkClaudeTools mkPiTools;
+      inherit (import ./packages.nix { inherit nixpkgs pi-source; }) mkPiTools;
       # Linux user env (DevPod/devcontainers): vscode is the stock devcontainer user,
       # cosmdandy the other linux hosts, cluster the work server kvt-d-01.
       linuxSystems = [
@@ -56,7 +56,6 @@
           };
           extraSpecialArgs = {
             inherit profile;
-            claudeTools = mkClaudeTools system;
             piTools = mkPiTools system;
           };
           modules = [
@@ -82,10 +81,7 @@
                 piTools = mkPiTools system;
               in
               {
-                _module.args = {
-                  inherit piTools;
-                  claudeTools = mkClaudeTools system;
-                };
+                _module.args = { inherit piTools; };
                 home-manager = {
                   useGlobalPkgs = true;
                   useUserPackages = true;
@@ -132,7 +128,6 @@
                 overwriteBackup = true;
                 extraSpecialArgs = {
                   inherit profile;
-                  claudeTools = mkClaudeTools system;
                   piTools = mkPiTools system;
                 };
                 users.${user}.imports = [ ./home ];
@@ -179,8 +174,6 @@
       );
 
       packages = lib.genAttrs ([ "aarch64-darwin" ] ++ linuxSystems) (system: {
-        claude-guard = (mkClaudeTools system).guard;
-        claude-cli = (mkClaudeTools system).cli;
         pi = (mkPiTools system).agent;
         pi-statusline = (mkPiTools system).statusline;
         pi-subagents = (mkPiTools system).subagents;

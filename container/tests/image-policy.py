@@ -60,9 +60,7 @@ with tempfile.TemporaryDirectory() as directory:
     run('git', 'commit', '-qm', 'fixture identity', cwd=sub)
     run('git', 'config', '--global', 'protocol.file.allow', 'always')
     run('git', 'submodule', 'add', '-q', str(sub), 'private', cwd=repo)
-    for directory in ('claude/agents', 'claude/rules', 'claude/skills', 'pi/skills'):
-        shutil.copytree(ROOT/'tools'/directory, repo/'tools'/directory)
-    shutil.copy2(ROOT/'tools/claude/install-resources.sh', repo/'tools/claude')
+    shutil.copytree(ROOT/'tools/pi/skills', repo/'tools/pi/skills')
     base = commit()
     manifest = (repo/CONTAINER/'image-inputs').read_text().splitlines()
     workflow = (ROOT/'.github/workflows/devcontainer-image.yml').read_text()
@@ -100,12 +98,12 @@ with tempfile.TemporaryDirectory() as directory:
     for _ in range(2):
         assert 'skipping home-manager switch' in run(repo/CONTAINER/'dotfiles-provision')
         assert run('git', 'rev-parse', 'HEAD', cwd=clone) == run('git', 'rev-parse', 'HEAD', cwd=repo)
-    run('bash', clone/'tools/claude/install-resources.sh', '--verify')
+    assert not (home/'.claude').exists()
     assert not (home/'calls').exists() or 'home-manager switch' not in (home/'calls').read_text()
     run('git', 'remote', 'set-url', 'origin', str(tmp/'missing-origin'), cwd=clone)
     assert 'skipping home-manager switch' in run(repo/CONTAINER/'dotfiles-provision')
     run('git', 'remote', 'set-url', 'origin', repo.as_uri(), cwd=clone)
-    for path in ('tools/claude/rules/git.md', 'nix/flake.lock', 'nix/packages.nix', 'nix/home/pi.nix', 'tools/pi/statusline/main.go',
+    for path in ('nix/flake.lock', 'nix/packages.nix', 'nix/home/pi.nix', 'tools/pi/statusline/main.go',
                  'tools/pi/patches/vim-transcript.patch', 'tools/pi/patches/pi-runtime-policy.patch',
                  'tools/pi/patches/subagents-fingerprints.patch', 'tools/pi/knowledge/analytics.patch',
                  'tools/pi/subagents/batch-fingerprints.mjs', 'tools/pi/subagents/fleet-roster.mjs',

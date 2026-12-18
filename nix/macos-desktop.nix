@@ -43,18 +43,6 @@ let
   sshSignKeyScript = pkgs.writeShellScriptBin "ssh-sign-key" (
     builtins.readFile ../automation/launchd/scripts/ssh-sign-key.sh
   );
-  claudeIsolationScript = pkgs.writeShellScriptBin "claude-isolation" (
-    builtins.readFile ../automation/launchd/scripts/claude-isolation.sh
-  );
-  claudeIsolationDns = ../automation/launchd/scripts/claude-isolation-dns.py;
-
-  # Disable background Claude Code updates on macOS: changing the versioned binary path
-  # can trigger new TCC prompts. Managed settings also cover launchd jobs that bypass zsh;
-  # leave shared container settings untouched and update explicitly with upd.
-  claudeManagedSettings = pkgs.writeText "claude-managed-settings.json" (
-    builtins.toJSON { env.DISABLE_AUTOUPDATER = "1"; }
-  );
-
   # Use /bin/bash for early launchd jobs: the encrypted /nix volume may mount after launchd
   # tries to spawn them, and KeepAlive alone does not reliably recover from that failure.
   # Check the mount table, not directory existence: synthetic.conf creates /nix before it is mounted.
@@ -66,7 +54,6 @@ let
 in
 {
   home-manager.users.${user}.imports = [ ./home/darwin.nix ];
-  environment.systemPackages = [ claudeIsolationScript ];
   homebrew.enable = true;
 
   # Migrate checkout-backed trust stores as their owner before Bundle tries to write through a dangling link.
@@ -97,12 +84,6 @@ in
     # background agents keep running; a blanked display plus
     # screensaver.askForPassword = a locked Mac.
     pmset -c sleep 0 displaysleep 8
-
-    # NOTE: a copy, not a symlink into the store — /nix mounts seconds after login
-    # items start, and a claude launched in that window would read a dangling link
-    # and quietly fall back to auto-updating.
-    install -d -m 0755 "/Library/Application Support/ClaudeCode"
-    install -m 0644 ${claudeManagedSettings} "/Library/Application Support/ClaudeCode/managed-settings.json"
   '';
 
   services.openssh = {
@@ -267,32 +248,6 @@ in
     #   StandardOutPath = "/Users/${config.system.primaryUser}/Library/Logs/meeting-summary.log";
     #   StandardErrorPath = "/Users/${config.system.primaryUser}/Library/Logs/meeting-summary.log";
     # };
-  };
-
-  # Root daemons: pf and /etc/resolver need root. Claude is reachable only through
-  # the Happ tunnel; details in the script header. `claude-isolation off` is the
-  # emergency valve.
-  # NOTE: both go through awaitNix — /nix mounts late, so until then there is no
-  # isolation; the daemons start the moment the volume appears.
-  launchd.daemons = {
-    claude-isolation.serviceConfig = {
-      ProgramArguments = awaitNix "${claudeIsolationScript}/bin/claude-isolation";
-      EnvironmentVariables = {
-        PATH = "/run/current-system/sw/bin:/usr/sbin:/usr/bin:/bin:/sbin";
-      };
-      RunAtLoad = true;
-      KeepAlive = true;
-      StandardOutPath = "/var/log/claude-isolation.log";
-      StandardErrorPath = "/var/log/claude-isolation.log";
-    };
-
-    claude-isolation-dns.serviceConfig = {
-      ProgramArguments = awaitNix "${pkgs.python3}/bin/python3 ${claudeIsolationDns}";
-      RunAtLoad = true;
-      KeepAlive = true;
-      StandardOutPath = "/var/log/claude-isolation.log";
-      StandardErrorPath = "/var/log/claude-isolation.log";
-    };
   };
 
   fonts.packages = with pkgs; [
