@@ -47,6 +47,13 @@ let
         dontNpmBuild = true;
         installPhase = ''
           pushd node_modules/pi-subagents
+          for file in src/extension/tool-description.js bundle/chunk-4DA22WRU.js; do
+            substituteInPlace "$file" \
+              --replace-fail 'Details: guide workflows/recommended-orchestration-pattern' 'Guide: {action:"guide",options:{topic:"workflows/recommended-orchestration-pattern"}}' \
+              --replace-fail 'failure recovery), ' 'failure recovery). Other topics: ' \
+              --replace-fail 'guide workflows/scripted-workflows' 'workflows/scripted-workflows' \
+              --replace-fail 'guide tool-reference/retained-children, guide tool-reference/external-cli-agent-profiles' 'tool-reference/retained-children, tool-reference/external-cli-agent-profiles'
+          done
           patch --fuzz=0 -p1 < ${../tools/pi/patches/subagents-fingerprints.patch}
           patch --fuzz=0 -p1 < ${../tools/pi/patches/subagents-advertisement.patch}
           patch --fuzz=0 -p1 < ${../tools/pi/patches/subagents-fleet-roster.patch}
