@@ -8,10 +8,29 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func renderStatus(t *testing.T, payload string, columns string, args ...string) string {
 	t.Helper()
+	return renderWindow(t, "", payload, columns, args...)
+}
+
+func renderWindow(t *testing.T, window, payload, columns string, args ...string) string {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	if window != "" {
+		dir := filepath.Join(home, ".pi", "agent", "cache", "statusline", "sessions")
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		pid := os.Getpid()
+		body := fmt.Sprintf(`{"pid":%d,"at":%d,"state":"waiting","window":%q}`, pid, time.Now().UnixMilli(), window)
+		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("%d.json", pid)), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	t.Setenv("TMPDIR", t.TempDir())
 	t.Setenv("COLUMNS", columns)
 	t.Setenv("CLAUDE_STATUSLINE_GLYPHS", "ascii")
@@ -72,9 +91,9 @@ func TestEffortIsColoredLowercaseWithoutIcons(t *testing.T) {
 }
 
 func TestRibbonLayout(t *testing.T) {
-	out := renderStatus(t, `{"model":{"display_name":"GPT-6.1 SOL"},"effort":{"level":"medium"},"thinking":{"enabled":true},"context_window":{"used_percentage":24},"cost":{"total_cost_usd":12.34},"sessions":{"running":2,"waiting":3},"rate_limits":{"five_hour":{"used_percentage":42,"resets_at":1003600},"seven_day":{"used_percentage":20,"resets_at":1500000}}}`, "151")
+	out := renderWindow(t, "3", `{"model":{"display_name":"GPT-6.1 SOL"},"effort":{"level":"medium"},"thinking":{"enabled":true},"context_window":{"used_percentage":24},"cost":{"total_cost_usd":12.34},"rate_limits":{"five_hour":{"used_percentage":42,"resets_at":1003600},"seven_day":{"used_percentage":20,"resets_at":1500000}}}`, "151")
 	plain := ansiRe.ReplaceAllString(out, "")
-	if !strings.HasPrefix(plain, "GPT-6.1 SOL · medium · 24%") || !strings.Contains(plain, "◉ 2 ○ 3 · 5h 42%") || !strings.Contains(plain, "7d 20%") {
+	if !strings.HasPrefix(plain, "GPT-6.1 SOL · medium · 24%") || !strings.Contains(plain, "○ 3 · 5h 42%") || !strings.Contains(plain, "7d 20%") {
 		t.Fatal(plain)
 	}
 	for _, forbidden := range []string{"$", "you lose", "░", "█", "*", "\n", "identity"} {
@@ -88,12 +107,12 @@ func TestRibbonLayout(t *testing.T) {
 }
 
 func TestRibbonSegments(t *testing.T) {
-	out := renderStatus(t, `{"context_window":{"current_usage":{"input_tokens":80,"cache_read_input_tokens":20}},"sessions":{"running":2},"rate_limits":{"five_hour":{"used_percentage":42},"seven_day":{"used_percentage":20}}}`, "151", "--segments")
+	out := renderWindow(t, "3", `{"context_window":{"current_usage":{"input_tokens":80,"cache_read_input_tokens":20}},"rate_limits":{"five_hour":{"used_percentage":42},"seven_day":{"used_percentage":20}}}`, "151", "--segments")
 	var segments [3]string
 	if err := json.Unmarshal([]byte(out), &segments); err != nil {
 		t.Fatal(err)
 	}
-	for i, want := range []string{"Pi", "◎ 20% · ◉ 2", "5h 42% · 7d 20%"} {
+	for i, want := range []string{"Pi", "◎ 20% · ○ 3", "5h 42% · 7d 20%"} {
 		if got := ansiRe.ReplaceAllString(segments[i], ""); got != want {
 			t.Errorf("segment %d: got %q, want %q", i, got, want)
 		}
@@ -166,9 +185,9 @@ func TestExhaustedLimitUsesRefresh(t *testing.T) {
 
 func TestNarrowRibbonKeepsIdentityAndSessions(t *testing.T) {
 	for _, width := range []string{"40", "60", "80", "100"} {
-		out := renderStatus(t, `{"model":{"display_name":"GPT"},"effort":{"level":"high"},"context_window":{"used_percentage":24},"sessions":{"running":1}}`, width)
+		out := renderWindow(t, "3", `{"model":{"display_name":"GPT"},"effort":{"level":"high"},"context_window":{"used_percentage":24}}`, width)
 		plain := ansiRe.ReplaceAllString(out, "")
-		if !strings.HasPrefix(plain, "GPT · high · 24%") || !strings.Contains(plain, "◉ 1") || strings.Contains(plain, "○ 0") {
+		if !strings.HasPrefix(plain, "GPT · high · 24%") || !strings.Contains(plain, "○ 3") || strings.Contains(plain, "○ 0") {
 			t.Fatal(width, plain)
 		}
 	}

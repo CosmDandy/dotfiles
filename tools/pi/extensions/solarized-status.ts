@@ -191,21 +191,6 @@ function activeLimits(latest: ObservedLimits, now: number) {
   return active;
 }
 
-// Show the total number of working runtimes, including this one, only from two onward.
-export function countSessions(directory: string, now = Date.now()) {
-  let running = 0;
-  for (const name of readdirSync(directory)) {
-    if (!/^\d+\.json$/.test(name)) continue;
-    try {
-      const entry = JSON.parse(readFileSync(join(directory, name), "utf8"));
-      if (entry.pid !== Number(name.slice(0, -5)) || !Number.isFinite(entry.at) || now - entry.at > 90000) continue;
-      process.kill(entry.pid, 0);
-      if (entry.state === "running") running++;
-    } catch { /* A crashed or concurrently closing runtime is not a live session. */ }
-  }
-  return { running: running > 1 ? running : 0, waiting: 0 };
-}
-
 export default function (pi: ExtensionAPI) {
   const markdownParser = new Marked();
   const subheading = /^ {0,3}#{3,6}(?=[ \t]|$)/m;
@@ -261,7 +246,7 @@ export default function (pi: ExtensionAPI) {
     if (live) {
       awaitingReport = true;
       doneAt = undefined;
-      unreadWindow = undefined;
+      if (!waitingForUser) unreadWindow = undefined;
     }
     writeFileSync(sessionFile + ".tmp", JSON.stringify({
       pid: process.pid, at: Date.now(),
@@ -386,7 +371,6 @@ export default function (pi: ExtensionAPI) {
           // The statusline renderer normalizes unstyled labels to lowercase and uses the model's neutral gray.
           effort: { level: effort === "medium" ? "MEDIUM" : effort },
           rate_limits: limits,
-          sessions: countSessions(sessionsDir),
         };
         child = spawn(join(root, "bin", "solarized-statusline"), ["--segments"], {
           env: { ...process.env, TMPDIR: tmp, COLUMNS: String(Math.max(1, width)) },
@@ -626,7 +610,7 @@ export default function (pi: ExtensionAPI) {
       let checking = false;
       // Card visibility survives footer replacement, including switching to the stock footer.
       checkPane = () => {
-        if (checking || (!doneAt && !busy && generatingSince === undefined && !activeCards && !hidden)) return;
+        if (checking || (!doneAt && !waitingForUser && !busy && generatingSince === undefined && !activeCards && !hidden)) return;
         checking = true;
         const checkedDone = doneAt;
         execFile("tmux", ["display-message", "-p", "-t", pane, "#{window_id} #{window_index}",
@@ -637,14 +621,15 @@ export default function (pi: ExtensionAPI) {
           const [target, ...rows] = stdout.trimEnd().split("\n");
           const window = /^(@\d+) (\d+)$/.exec(target);
           const clients = rows.map(row => /^(@\d+) ([01]) (%\d+) (\S+) ([01])$/.exec(row));
-          if (!error && window && checkedDone && doneAt === checkedDone) {
+          if (!error && window && (waitingForUser || (checkedDone && doneAt === checkedDone))) {
             const seen = clients.some(client => client && client[3] === pane &&
               client[4].split(",").includes("focused") && client[5] === "0");
             if (seen) doneAt = undefined;
-            const nextWindow = seen ? undefined : window[2];
+            const nextWindow = waitingForUser || !seen ? window[2] : undefined;
             if (unreadWindow !== nextWindow) {
               unreadWindow = nextWindow;
               publishSession();
+              refresh?.();
             }
           }
           const nextHidden = !error && window !== null && clients.every(client => client &&
@@ -671,6 +656,8 @@ export default function (pi: ExtensionAPI) {
   pi.on("agent_start", () => {
     startTiming();
     busy = true;
+    doneAt = undefined;
+    if (!waitingForUser) unreadWindow = undefined;
     breathStart = performance.now();
     parentReplied = false;
     publishSession();
@@ -814,8 +801,17 @@ export default function (pi: ExtensionAPI) {
     redraw?.();
   });
   pi.on("turn_end", () => refresh?.());
-  pi.on("ui_prompt_start", () => { waitingForUser = true; publishSession(); });
-  pi.on("ui_prompt_end", () => { waitingForUser = false; publishSession(); });
+  pi.on("ui_prompt_start", () => {
+    waitingForUser = true;
+    publishSession();
+    checkPane?.();
+  });
+  pi.on("ui_prompt_end", () => {
+    waitingForUser = false;
+    if (!doneAt) unreadWindow = undefined;
+    publishSession();
+    refresh?.();
+  });
   pi.on("session_shutdown", () => {
     clearInterval(sessionTimer);
     clearInterval(paneTimer);

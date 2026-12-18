@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -13,21 +14,69 @@ import (
 	"time"
 )
 
-func runTmuxBadges() {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return
+func runTmuxBadges(args []string) {
+	var app string
+	if len(args) == 2 {
+		app = paneApp(args[0], args[1])
 	}
-	if badges := tmuxBadges(home, time.Now()); badges != "" {
-		fmt.Println(badges)
+	if suffix := titleSuffix(app, attentionBadge()); suffix != "" {
+		fmt.Println(suffix)
 	}
 }
 
-func tmuxBadges(home string, now time.Time) string {
+func paneApp(cmd, tty string) string {
+	switch cmd {
+	case "zsh", "bash", "fish", "sh":
+		return ""
+	}
+	if cmd == "node" || (cmd != "" && cmd[0] >= '0' && cmd[0] <= '9') {
+		out, err := exec.Command("ps", "-t", tty, "-o", "args=").Output()
+		if err == nil {
+			return agentName(cmd, string(out))
+		}
+	}
+	return cmd
+}
+
+func agentName(cmd, processes string) string {
+	for _, line := range strings.Split(processes, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		switch filepath.Base(fields[0]) {
+		case "pi":
+			return "pi"
+		case "claude":
+			cmd = "claude"
+		}
+	}
+	return cmd
+}
+
+func titleSuffix(app, badge string) string {
+	var suffix string
+	if app != "" {
+		suffix = " · " + app
+	}
+	if badge != "" {
+		suffix += " · " + badge
+	}
+	return suffix
+}
+
+func attentionBadge() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return windowBadge(home, time.Now())
+}
+
+func windowBadge(home string, now time.Time) string {
 	dir := filepath.Join(home, ".pi", "agent", "cache", "statusline", "sessions")
 	entries, _ := os.ReadDir(dir)
 	oldest, newest := now.Add(-90*time.Second).UnixMilli(), now.UnixMilli()
-	var running, waiting int
 	windows := make(map[int]struct{})
 	for _, entry := range entries {
 		name := entry.Name()
@@ -48,32 +97,19 @@ func tmuxBadges(home string, now time.Time) string {
 		if err := syscall.Kill(pid, 0); err != nil && err != syscall.EPERM {
 			continue
 		}
-		switch record.State {
-		case "running":
-			running++
-		case "waiting":
-			waiting++
-		case "idle":
-		default:
+		if record.State != "idle" && record.State != "waiting" {
 			continue
 		}
 		if window, err := strconv.Atoi(record.Window); err == nil && window >= 0 {
 			windows[window] = struct{}{}
 		}
 	}
-	var badges strings.Builder
-	if running > 0 {
-		fmt.Fprintf(&badges, " · ◉ %d", running)
+	if len(windows) == 0 {
+		return ""
 	}
-	if waiting > 0 {
-		fmt.Fprintf(&badges, " · ○ %d", waiting)
+	labels := make([]string, 0, len(windows))
+	for _, window := range slices.Sorted(maps.Keys(windows)) {
+		labels = append(labels, strconv.Itoa(window))
 	}
-	if len(windows) > 0 {
-		labels := make([]string, 0, len(windows))
-		for _, window := range slices.Sorted(maps.Keys(windows)) {
-			labels = append(labels, strconv.Itoa(window))
-		}
-		badges.WriteString(" · ✓ [" + strings.Join(labels, " · ") + "]")
-	}
-	return badges.String()
+	return "○ " + strings.Join(labels, " ")
 }

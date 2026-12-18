@@ -784,22 +784,23 @@ try {
       "x-codex-primary-used-percent": "22", "x-codex-primary-window-minutes": "300", "x-codex-primary-reset-at": String(reset),
       "x-codex-secondary-used-percent": "9", "x-codex-secondary-window-minutes": "10080", "x-codex-secondary-reset-at": String(reset + 604800),
     } });
-    for (const [state, at, expected] of [
-      ["running", wall, /◉ 2/], ["idle", wall, /GPT-6.1 SOL/], ["waiting", wall, /GPT-6.1 SOL/],
-      ["running", wall - 90001, /GPT-6.1 SOL/],
+    const now = new Date().getTime();
+    for (const [state, at, window, visible] of [
+      ["running", now, "3", false], ["idle", now, "3", true], ["waiting", now, "3", true],
+      ["waiting", now, undefined, false], ["idle", now - 90001, "3", false],
     ]) {
-      writeFileSync(peerFile, JSON.stringify({ pid: peer.pid, at, state }));
+      writeFileSync(peerFile, JSON.stringify({ pid: peer.pid, at, state, window }));
       await emit("thinking_level_select");
       await delay(150);
       const ribbon = plain(footer.render(151)[0]);
-      assert.match(ribbon, expected);
-      if (state === "running" && at === wall) assert.match(ribbon, /◎ 20% · ◉ 2 · .*22%.* · .*9%/);
+      assert.match(ribbon, /GPT-6.1 SOL/);
+      if (visible) assert.match(ribbon, /◎ 20% · ○ 3 · .*22%.* · .*9%/);
       else assert.doesNotMatch(ribbon, /[◉○] \d+/);
     }
     const exited = new Promise(resolve => peer.once("exit", resolve));
     peer.kill();
     await exited;
-    writeFileSync(peerFile, JSON.stringify({ pid: peer.pid, at: wall, state: "running" }));
+    writeFileSync(peerFile, JSON.stringify({ pid: peer.pid, at: now, state: "waiting", window: "3" }));
     await emit("thinking_level_select");
     await delay(150);
     assert.doesNotMatch(plain(footer.render(151)[0]), /[◉○] \d+/);
@@ -1049,12 +1050,18 @@ try {
   fleetCtx.ui.setWidget(fleetWidget, undefined);
   writeFileSync(probe, "@42 0\n@42 0 %42 attached,focused,UTF-8 0\n");
   await waitForWindow(undefined);
+  await emit("ui_prompt_start");
+  await waitForWindow("0");
+  writeFileSync(probe, "@42 7\n@42 0 %42 attached,focused,UTF-8 0\n");
+  await waitForWindow("7");
+  await emit("ui_prompt_end");
+  assert.equal(ownSession().window, undefined);
   await emit("session_shutdown");
   ctx.mode = "rpc";
   await emit("session_start");
   await emit("agent_start");
   assert.equal(existsSync(sessionFile), false, "noninteractive Pi must not publish a live session");
-  console.log("PASS: Pi loader/editor/renderer, shared limits, active-only session count, unread completion and focus acknowledgment, timings, narrow widths and cleanup");
+  console.log("PASS: Pi loader/editor/renderer, shared limits, attention windows, unread completion and focus acknowledgment, timings, narrow widths and cleanup");
 } finally {
   await emit("session_shutdown");
   assert.equal(existsSync(join(agentDir, "cache", "statusline", "sessions", `${process.pid}.json`)), false);

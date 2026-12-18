@@ -17,8 +17,8 @@ export default function (pi: ExtensionAPI) {
       const users = ctx.messages.filter(m => m.role === "user");
       const child = JSON.stringify(users.at(-1)?.content).match(/LATENCY_CHILD_[0-9]+/)?.[0];
       const call = !child && n > 0 && !ctx.messages.some(m => m.role === "toolResult" && m.toolCallId === "fleet")
-        ? { type: "toolCall" as const, id: "fleet", name: "subagent", arguments: { async: true,
-          tasks: Array.from({ length: n }, (_,i) => ({ agent: "scout", task: "LATENCY_CHILD_" + i })) } } : undefined;
+        ? { type: "toolCall" as const, id: "fleet", name: "subagent", arguments: { async: true, worktree: false,
+          tasks: Array.from({ length: n }, (_,i) => ({ agent: "basic", task: "LATENCY_CHILD_" + i })) } } : undefined;
       const report = !child && existsSync(join(home, "hold-report"));
       const text = { type: "text" as const, text: child ? "" : report ? "MOCK_FINAL_REPORT" : "MOCK_BOOT_DONE" };
       const message = { role: "assistant" as const, api: model.api, provider: model.provider, model: model.id, timestamp: Date.now(),

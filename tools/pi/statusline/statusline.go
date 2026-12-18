@@ -155,10 +155,6 @@ type statuslinePayload struct {
 	Agent struct {
 		Name *string `json:"name"`
 	} `json:"agent"`
-	Sessions struct {
-		Running int `json:"running"`
-		Waiting int `json:"waiting"`
-	} `json:"sessions"`
 	RateLimits struct {
 		FiveHour struct {
 			UsedPercentage *float64 `json:"used_percentage"`
@@ -698,14 +694,8 @@ func runStatusline(args []string) {
 	}
 
 	badgeSeg := ""
-	if p.Sessions.Running > 0 {
-		badgeSeg = cyan + "◉ " + strconv.Itoa(p.Sessions.Running) + reset
-	}
-	if p.Sessions.Waiting > 0 {
-		if badgeSeg != "" {
-			badgeSeg += " "
-		}
-		badgeSeg += yellow + "○ " + strconv.Itoa(p.Sessions.Waiting) + reset
+	if badge := attentionBadge(); badge != "" {
+		badgeSeg = yellow + badge + reset
 	}
 
 	styleSeg := ""
