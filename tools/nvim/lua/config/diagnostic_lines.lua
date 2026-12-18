@@ -84,6 +84,7 @@ return function(map)
       if vl_all or not vl_auto then
         return
       end
+      buf = buf == 0 and api.nvim_get_current_buf() or buf
       sources[buf] = sources[buf] or {}
       local data = { diagnostics = diagnostics }
       sources[buf][source] = data
@@ -94,6 +95,7 @@ return function(map)
       end
     end,
     hide = function(source, buf)
+      buf = buf == 0 and api.nvim_get_current_buf() or buf
       if sources[buf] then
         sources[buf][source] = nil
         for _, state in pairs(windows) do
