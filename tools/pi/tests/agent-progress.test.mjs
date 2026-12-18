@@ -130,6 +130,7 @@ export default pi => pi.registerProvider("probe", {
     tmux("send-keys", "-t", pane, "Down");
     await until(() => /● alpha +0\/1 +local .*0% +\d+/m.test(frame()), "live checklist and context in FleetView");
     tmux("send-keys", "-t", pane, "Escape");
+    await until(() => !/● alpha +0\/1/.test(frame()), "FleetView closed");
     prompt("probe_summary");
     await until(() => result("summary"), "summary");
     assert.match(result("summary"), /alpha .*decision needed/);
