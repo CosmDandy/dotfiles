@@ -119,6 +119,21 @@ test('a sole explicit result is bound to the cursor at Tab, before and during lo
   assert.equal(editor.getText(), 'file');
 });
 
+test('clicking away and back invalidates a pending explicit Tab without a menu', async () => {
+  const release = Promise.withResolvers();
+  const { editor, ready, type } = fixture(() => release.promise);
+  type('fi\t');
+  await tick();
+  editor.render(80);
+  for (const x of [0, 2]) {
+    editor.handleMouse({ type: 'click', button: 'left', x, y: 1, width: 80, height: 24 });
+    assert.equal(editor.getCursor().col, x);
+  }
+  release.resolve({ prefix: 'fi', items: [item('file')] });
+  await ready();
+  assert.equal(editor.getText(), 'fi');
+});
+
 test('moving out of a forced path context cannot confirm the old path', async () => {
   const { editor, ready, type, submitted } = fixture(([line], row, col, { force }) => force
     ? { prefix: line, items: [item('first'), item('second')] }

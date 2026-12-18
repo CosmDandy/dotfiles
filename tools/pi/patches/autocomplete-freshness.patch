@@ -28,7 +28,15 @@
  			const maxPadding = Math.max(0, Math.floor((event.width - 1) / 2));
  			const paddingX = Math.min(this.paddingX, maxPadding);
  			const contentWidth = Math.max(1, event.width - paddingX * 2);
-@@ -704,6 +707,16 @@
+@@ -696,6 +699,7 @@
+ 		this.lastAction = null;
+ 		this.exitHistoryBrowsing();
+ 		if (this.autocompleteState) this.updateAutocomplete();
++		else if (this.autocompleteRequest && !this.isAutocompleteCurrent(this.autocompleteRequest)) this.cancelAutocompleteRequest();
+ 		return { handled: true, focus: true };
+ 	}
+ 
+@@ -704,6 +708,16 @@
  	}
  
  	protected handleEditorInput(data: string): "insert" | void {
