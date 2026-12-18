@@ -54,7 +54,8 @@ async function emit(type, event = {}) {
   }
   return result;
 }
-const darkMetadata = { fg: rgbColor(89, 102, 106), dim: false };
+const darkMetadata = { fg: rgbColor(70, 93, 101), dim: false };
+const argumentStyle = theme => ({ fg: theme.appearance === "dark" ? rgbColor(88, 110, 117) : theme.colors.dim });
 const metadataStyle = theme => theme.appearance === "light"
   ? { fg: mixColors(theme.colors.borderMuted, rgbColor(255, 249, 234), 0.20, "srgb"), dim: true }
   : darkMetadata;
@@ -111,7 +112,9 @@ try {
   finish(scripts[1], "result", false, { calls: [{ ...reads[0], id: "second/1" }, { id: "second/2", name: "bash", status: "ok", args: '{"command":"pwd"}' }] });
   const groupHeader = " codemode ×2 · 10 read, 1 shell";
   assert.deepEqual(rows(transcript), [groupHeader]);
-  assert.equal(boldText(transcript.render(100).find(line => plain(line))), "codemode");
+  const groupLine = transcript.render(100).find(line => plain(line));
+  assert.equal(boldText(groupLine), "codemode");
+  assert.ok(groupLine.includes(themes.theme.style(" ×2 · ", darkMetadata)));
   assert.equal(clickGroup().handled, true);
   assert.match(body(transcript), /item-0.*item-8.*item-0.*shell · pwd/s);
   assert.equal(rows(transcript).filter(line => line.includes("✓ read")).length, 10);
@@ -208,18 +211,17 @@ try {
     agents.invalidate();
     const [, scout, reviewer, command] = agents.render(100).filter(line => plain(line));
     const metadata = metadataStyle(theme);
-    const previewStyle = tone => ({ fg: mixColors(theme.colors[tone], metadata.fg, .5, "srgb") });
-    assert.ok(command.includes(theme.style("shell", previewStyle("toolTitle"))
-      + theme.style(" · rg -n needle tools/pi ; pwd", previewStyle("toolOutput"))), `${appearance}: command preview uses the full Bash chain`);
+    assert.ok(command.includes(theme.fg("toolTitle", theme.bold("shell"))
+      + theme.style(" · rg -n needle tools/pi ; pwd", argumentStyle(theme))), `${appearance}: command preview uses the full Bash chain`);
     assert.ok(command.endsWith(theme.style(" · +1 step", metadata)), `${appearance}: the hidden step count stays subdued and last`);
     assert.doesNotMatch(plain(reviewer), /\d+ s$/);
     const dot = theme.style(" · ", metadata);
     const medium = theme.style("medium", { fg: mixColors(theme.colors.muted, theme.colors.thinkingLow, .35, "srgb") });
     const xhigh = theme.style("xhigh", { fg: mixColors(theme.colors.muted, theme.colors.error, .35, "srgb") });
     assert.ok(scout.includes(dot + theme.fg("muted", "Sol") + " " + medium
-      + dot + theme.fg("muted", "fresh") + dot + theme.style("6.2k tok", metadataStyle(theme))), appearance);
+      + dot + theme.fg("toolTitle", "fresh") + dot + theme.style("6.2k tok", metadataStyle(theme))), appearance);
     assert.ok(reviewer.includes(dot + theme.fg("muted", "Astra") + " " + xhigh
-      + dot + theme.fg("toolTitle", "fork") + dot + theme.style("8.4k tok", metadataStyle(theme))), appearance);
+      + dot + theme.fg("muted", "fork") + dot + theme.style("8.4k tok", metadataStyle(theme))), appearance);
     const dimDot = mixColors(theme.colors.toolPendingBg, theme.colors.accent, .16, "srgb");
     const halfDot = mixColors(dimDot, theme.colors.error, .5, "srgb");
     const dotColors = [[0, dimDot], [1400, halfDot], [2800, theme.colors.error], [4200, halfDot], [5600, dimDot]];
@@ -272,7 +274,7 @@ try {
       assert.ok(rows(agents, width).every(line => visibleWidth(line) <= width));
     }
     const painted = agents.render(100).join("\n");
-    assert.ok(painted.includes(themes.theme.fg("toolOutput", themes.theme.bold("subagents"))));
+    assert.ok(painted.includes(themes.theme.fg("toolTitle", themes.theme.bold("subagents"))));
     const timingStyle = metadataStyle(themes.theme);
     for (const label of ["15 s", "6.2k tok", "8.7k tok"]) {
       assert.ok(painted.includes(themes.theme.style(label, timingStyle)), `${appearance}: mute ${label}`);
@@ -324,7 +326,7 @@ try {
   const read = tool("read", { path: "src/app.ts", offset: 2, limit: 30 });
   assert.equal(rows(read).length, 1);
   assert.match(body(read), /^ *read src\/app.ts:2-31$/);
-  assert.ok(read.render(100).join("\n").includes(themes.theme.fg("accent", "src/app.ts") + themes.theme.style(":2-31", darkMetadata)));
+  assert.ok(read.render(100).join("\n").includes(themes.theme.style("src/app.ts", argumentStyle(themes.theme)) + themes.theme.style(":2-31", darkMetadata)));
   assert.doesNotMatch(body(read), /[├│]/);
   assert.equal(timers.size, 0, "argument streaming must not start a timer");
   read.markExecutionStarted();
@@ -355,13 +357,13 @@ try {
   shortPulse.markExecutionStarted();
   longPulse.markExecutionStarted();
   const pulseFrame = component => component.render(100).join("\n").split(/ {2,}/)[0];
-  const prompt = themes.theme.fg("toolOutput", themes.theme.bold("shell") + " · ");
+  const prompt = themes.theme.fg("toolTitle", themes.theme.bold("shell")) + themes.theme.style(" · ", argumentStyle(themes.theme));
   const pulseRange = (frame, marker = prompt) => {
     const red = [...frame.replace(marker, "").matchAll(/\x1b\[38;2;(\d+);\d+;\d+m/g)].map(match => Number(match[1]));
     return Math.max(...red) - Math.min(...red);
   };
   const shortStart = pulseFrame(shortPulse), longStart = pulseFrame(longPulse);
-  assert.ok(pulseRange(shortStart) >= 50, "a short command starts with a visible contrast range");
+  assert.ok(pulseRange(shortStart) >= 20 && pulseRange(shortStart) < 35, "a short command animates without outshining prose");
   assert.ok(pulseRange(shortStart) > pulseRange(longStart), "long commands use a softer gradient");
   now += 480;
   for (const tick of timers.values()) tick();
@@ -449,9 +451,8 @@ try {
   const failedStyle = failureStyle(themes.theme);
   assert.doesNotMatch(failedPreview, /\x1b\[48;/);
   assert.ok(failedPreview.includes(themes.theme.style("Failed", failedStyle)));
-  assert.ok(failedPreview.includes(themes.theme.style("shell", { ...failedStyle, bold: true })));
-  assert.ok(failedPreview.includes(themes.theme.style("npm test ; echo done", failedStyle)));
-  assert.ok(!failedPreview.includes(themes.theme.fg("error", "npm test ; echo done")));
+  assert.ok(failedPreview.includes(prompt));
+  assert.ok(failedPreview.includes(themes.theme.style("npm test ; echo done", argumentStyle(themes.theme))));
   assert.doesNotMatch(body(bash), /FAIL:|log line|bash/);
   assert.match(body(bash), /Failed/);
   const bashClick = bash.handleMouse({ type: "click", button: "left", x: 5, y: 1, width: 100, height: 3 });
@@ -666,14 +667,14 @@ try {
     symlinkSync(fixture, join(subdir, "scratch"), "dir");
     const projectRead = tool("read", { path: "../tmp/local.ts" }, "project-read", subdir);
     finish(projectRead, "code");
-    assert.ok(projectRead.render(100).join("").includes(themes.theme.fg("accent", "../tmp/local.ts")));
+    assert.ok(projectRead.render(100).join("").includes(themes.theme.style("../tmp/local.ts", argumentStyle(themes.theme))));
     assert.doesNotMatch(body(projectRead), /\[tmp\]/, "a project inside the system temp directory still wins");
     const tempEdit = tool("edit", { path: "scratch/new.ts" }, "temp-edit", subdir);
     finish(tempEdit, "Applied", false, { diff: "+1 const temporary = true;" });
     await Promise.resolve();
-    const quietTitle = themes.theme.style("edit", { fg: "muted", bold: true });
+    const quietTitle = themes.theme.style("edit", { fg: "toolTitle", bold: true });
     assert.ok(tempEdit.render(100).join("").includes(quietTitle));
-    assert.ok(tempEdit.render(100).join("").includes(themes.theme.fg("muted", "[tmp] scratch/new.ts")));
+    assert.ok(tempEdit.render(100).join("").includes(themes.theme.style("[tmp] scratch/new.ts", argumentStyle(themes.theme))));
     assert.doesNotMatch(body(tempEdit), /const temporary/);
     tempEdit.setExpanded(true);
     assert.ok(tempEdit.render(100).join("").includes(quietTitle));
@@ -686,7 +687,7 @@ try {
     assert.ok(failed.includes(themes.theme.style("permission denied", failureStyle(themes.theme))));
     const externalWrite = tool("write", { path: "~/.example.conf" }, "external-write", subdir);
     finish(externalWrite, "Written");
-    assert.ok(externalWrite.render(100).join("").includes(themes.theme.fg("warning", "[external] ~/.example.conf")));
+    assert.ok(externalWrite.render(100).join("").includes(themes.theme.style("[external] ~/.example.conf", argumentStyle(themes.theme))));
   } finally {
     rmSync(fixture, { recursive: true, force: true });
   }
@@ -917,16 +918,14 @@ try {
   for (const tick of timers.values()) tick();
   const childFrame = prefix => trace.render(100).find(line => plain(line).includes(prefix));
   const runningChild = childFrame('… shell · printf');
-  const finishedChild = childFrame('✓ read src/app.ts');
-  assert.ok(runningChild && finishedChild, "child rows appear even without a new result update");
-  assert.ok(finishedChild.includes(themes.theme.style("✓", successStyle(themes.theme))));
+  assert.ok(runningChild && !childFrame('✓ read src/app.ts'), "only running children appear after the delay");
   assert.equal(boldText(runningChild), "shell");
   assert.equal(boldText(childFrame('… search · knowledge')), "search · knowledge");
   now += 240;
   for (const tick of timers.values()) tick();
   assert.notEqual(childFrame('… shell · printf'), runningChild);
   assert.equal(plain(childFrame('… shell · printf')), plain(runningChild));
-  assert.equal(childFrame('✓ read src/app.ts'), finishedChild);
+  assert.ok(!childFrame('✓ read src/app.ts'));
   const shortShell = { ...nestedBash, status: "ok", durationMs: 900 };
   trace.updateResult({ content: [], details: { calls: [nestedRead, shortShell, nestedSearch, nestedEdit] } }, true);
   assert.match(body(trace), /… search · knowledge/);
@@ -937,17 +936,15 @@ try {
   });
   assert.match(rows(trace)[0], /1 failed · 1 cancelled.*10\.5 s/);
   assert.ok(trace.render(100)[1].includes(themes.theme.style("1 failed", failedStyle)));
+  assert.equal(rows(trace).length, 1);
+  assert.match(rows(trace, 38)[0], /1 failed/);
+  assert.doesNotMatch(body(trace), /script answer|Search failed|const calls/);
+  trace.setExpanded(true);
   assert.ok(childFrame('✗ search · codex').includes(themes.theme.style("✗", failedStyle)));
   assert.ok(childFrame('✗ search · codex').includes(themes.theme.style("search · codex", { ...failedStyle, bold: true })));
   assert.ok(childFrame('⊘ shell').includes(themes.theme.fg("muted", "⊘")));
-  assert.deepEqual(rows(trace).slice(1).map(line => line.trim()), [
-    '✗ search · codex Long query with "quotes" and a cut escape... 10.0 s',
-    '⊘ shell · sleep 99',
-    '… 3 more calls',
-  ]);
-  assert.doesNotMatch(body(trace), /script answer|Search failed|const calls/);
-  trace.setExpanded(true);
-  assert.match(rows(trace)[0], /1 search · codex +10\.5 s {3}$/, "the expanded summary shares the full width with its timer");
+  assert.ok(childFrame('✓ read').includes(themes.theme.style("✓", successStyle(themes.theme))));
+  assert.match(rows(trace)[0], /1 search · codex · 1 failed · 1 cancelled +10\.5 s {3}$/);
   assert.match(body(trace), /✓ read[\s\S]*✓ shell ·[\s\S]*✓ edit[\s\S]*Search failed[\s\S]*const calls[\s\S]*script answer/);
   assert.doesNotMatch(body(trace), /Wall time|Output:/);
 
@@ -963,26 +960,25 @@ try {
 
   const crowded = tool("codemode", { code: "text('crowded');" }, "crowded-trace");
   crowded.markExecutionStarted();
-  const crowdedCalls = [nestedFailure, ...Array.from({ length: 10 }, (_, i) => ({ ...nestedRead, args: JSON.stringify({ path: "file-" + i }) })), nestedBash];
+  const crowdedCalls = [nestedFailure, ...Array.from({ length: 10 }, (_, i) => ({ ...nestedRead, status: "running", args: JSON.stringify({ path: "file-" + i }) })), nestedBash];
   crowded.updateResult({ content: [], details: { calls: crowdedCalls } }, true);
-  assert.match(body(crowded), /✗ search · codex/, "errors show immediately, even before the live preview");
-  assert.doesNotMatch(body(crowded), /✓ read/);
+  assert.match(body(crowded), /1 failed/);
+  assert.equal(rows(crowded).length, 1);
   now += 720;
   for (const tick of timers.values()) tick();
-  assert.equal(rows(crowded).length, 10, "header, eight children and an overflow hint");
-  assert.match(body(crowded), /✗ search · codex[\s\S]*… shell ·[\s\S]*4 more calls/);
+  assert.equal(rows(crowded).length, 10, "header, eight running children and an overflow hint");
+  assert.match(body(crowded), /… read file-7[\s\S]*3 more calls/);
+  assert.doesNotMatch(body(crowded), /✗ search/);
   crowded.setExpanded(true);
-  assert.equal(body(crowded).match(/✓ read file-/g)?.length, 10);
+  assert.equal(body(crowded).match(/… read file-/g)?.length, 10);
   assert.doesNotMatch(body(crowded), /more calls/);
   crowded.setExpanded(false);
   finish(crowded, "done", false, { calls: [missing] });
-  assert.match(rows(crowded, 55)[1], /✗ read ….*missing\.json/);
+  assert.match(rows(crowded, 55)[0], /1 failed/);
   finish(crowded, "done", false, { calls: [missing, ...Array.from({ length: 9 }, (_, i) => ({
     ...nestedBash, args: JSON.stringify({ command: `printf shell-${i}` }), status: "ok", durationMs: 10_000,
   }))] });
-  assert.equal(rows(crowded).length, 10, "long completed shell summaries also share the eight-row budget");
-  assert.match(body(crowded), /✗ read .*missing\.json[\s\S]*✓ shell · printf shell-2[\s\S]*shell-8[\s\S]*2 more calls/);
-  assert.doesNotMatch(body(crowded), /shell-[01]/);
+  assert.deepEqual(rows(crowded), [" codemode · 1 read, 9 shell · 1 failed"]);
 
   const fast = tool("codemode", { code: "const value = 1;" }, "codemode-fast");
   fast.markExecutionStarted();
@@ -997,12 +993,8 @@ try {
   const nestedChain = child("bash", JSON.stringify({ command: "set -e; printf alpha; printf beta; printf gamma" }),
     "ok", { durationMs: 10_000 });
   finish(slow, "done", false, { calls: [{ ...shortShell, durationMs: 9999 }, nestedChain] }, 10_100);
-  assert.deepEqual(rows(slow).slice(1), [
-    "  ✓ shell · printf alpha ; printf beta · setup 10.0 s · +1 step", "  … 1 more call",
-  ]);
-  const slowAnsi = slow.render(100).join("\n");
-  assert.ok(slowAnsi.includes(themes.theme.style("… 1 more call", darkMetadata)));
-  assert.ok(slowAnsi.includes(themes.theme.style(" · +1 step", darkMetadata)));
+  assert.equal(rows(slow).length, 1);
+  assert.match(body(slow), /^ codemode · 2 shell +10\.1 s {3}$/);
   slow.setExpanded(true);
   assert.match(body(slow), /sleep 2[\s\S]*printf gamma/);
 
@@ -1013,23 +1005,24 @@ try {
   for (const name of ["codemode", "read", "mcp__knowledge__read"]) {
     const failure = tool(name, {}, "long-" + name);
     finish(failure, Array.from({ length: 13 }, (_, i) => "error-" + i).join("\n"), true);
-    assert.deepEqual(rows(failure).slice(1).map(line => line.trim()), ["error-0", "error-1", "error-2", "… +10 lines"]);
+    assert.equal(rows(failure).length, name === "codemode" ? 1 : 2);
+    assert.match(rows(failure).at(-1), /error-0$/);
     failure.setExpanded(true);
     assert.match(body(failure), /error-12/);
     assert.doesNotMatch(body(failure), /… \+/);
     const wrapped = tool(name, {}, "wrapped-" + name);
     finish(wrapped, "界".repeat(500), true);
-    assert.equal(rows(wrapped, 38).length, 5);
-    assert.match(rows(wrapped, 38).at(-1), /… \+\d+ lines/);
+    assert.equal(rows(wrapped, 38).length, name === "codemode" ? 1 : 2);
+    assert.ok(rows(wrapped, 38).every(line => visibleWidth(line) <= 26));
   }
   assert.doesNotMatch(body(onlyRead), /more call/);
   const codeError = tool("codemode", { code: 'text("test");' }, "code-error");
   finish(codeError, "\x1b[38:2::255:0:0mscript failed\x1b[0m", true);
   assert.match(body(codeError), /codemode · Failed[\s\S]*script failed/);
   const scriptFailure = codeError.render(100).join("");
-  assert.ok(scriptFailure.includes(themes.theme.style("codemode", { ...failedStyle, bold: true })));
+  assert.ok(scriptFailure.includes(themes.theme.fg("toolTitle", themes.theme.bold("codemode"))));
   assert.ok(scriptFailure.includes(themes.theme.style("Failed", failedStyle)));
-  assert.ok(scriptFailure.includes(themes.theme.style("script failed", failedStyle)));
+  assert.ok(scriptFailure.includes(themes.theme.style("script failed", argumentStyle(themes.theme))));
   assert.doesNotMatch(codeError.render(100).join(""), /\x1b\[38:2/);
   codeError.setExpanded(true);
   assert.match(codeError.render(100).join(""), /\x1b\[38:2::255:0:0mscript failed/);
@@ -1169,10 +1162,10 @@ try {
     assert.ok(fullTrace.render(width).every(row => visibleWidth(row) <= Math.max(1, Math.floor(width * 0.7))),
       `live Codemode trace uses the compact width at ${width} columns`);
   }
-  assert.ok(rows(fullTrace, 55).some(row => /✓ read ….*file\.ts$/.test(row)));
+  assert.ok(!rows(fullTrace, 55).some(row => /✓ read ….*file\.ts$/.test(row)));
   finish(fullTrace, "done", false, { calls: [modelRow, precedingRead, childResult("full-trace/2", "ok"), childResult("full-trace/3", "error")] }, 1900);
-  assert.match(body(fullTrace), /✗ shell · printf beta && wc · env/);
-  assert.doesNotMatch(body(fullTrace), /printf alpha/);
+  assert.match(body(fullTrace), /1 failed/);
+  assert.equal(rows(fullTrace).length, 1);
   fullTrace.setExpanded(true);
   assert.match(body(fullTrace), /TOKEN="x{70,}[\s\S]*printf alpha \| head[\s\S]*printf beta && wc/);
 
@@ -1182,21 +1175,61 @@ try {
   await emit("agent_start");
   const restored = tool("codemode", { code: "await launch();" }, "restored");
   finish(restored, "done", false, { calls: [childResult("restored/?", "cancelled")] }, 36);
-  assert.match(body(restored), /⊘ shell · printf beta && wc · env/);
+  assert.deepEqual(rows(restored), [" codemode · 1 shell · 1 cancelled"]);
   restored.setExpanded(true);
   assert.match(body(restored), /TOKEN="x{18,}[\s\S]*printf beta && wc/);
   sessionEntries = [];
+
+  const thrown = tool("codemode", { code: 'text(12); throw Error("bad input");' });
+  thrown.updateResult({ content: [{ type: "text", text: "Script failed\nWall time 0.1 seconds\nOutput:\n" },
+    { type: "text", text: "12\n\nScript error:\nError: bad input\nmore details" }], isError: true, details: { calls: [nestedFailure] } });
+  assert.deepEqual(rows(thrown), [" codemode · Failed · Error: bad input"]);
+  thrown.setExpanded(true);
+  assert.match(body(thrown), /Search failed[\s\S]*12[\s\S]*more details/);
+
+  const patchCommand = "cd /tmp/project && git diff --no-index --no-prefix -- base/" + "dir/".repeat(40) + "file b/file";
+  const patchOutput = "diff --git base/file b/file\n--- base/file\n+++ b/file\n\nCommand exited with code 1";
+  const shellOutcome = { kind: "exit", exitCode: 1 };
+  const comparison = tool("bash", { command: patchCommand });
+  finish(comparison, patchOutput, true, { shellOutcome });
+  assert.match(body(comparison), /Differences/);
+  assert.doesNotMatch(body(comparison), /Failed/);
+  comparison.setExpanded(true);
+  assert.match(body(comparison), /exit 1[\s\S]*diff --git[\s\S]*exited with code 1/);
+  const patchArgs = { command: patchCommand };
+  const patchCall = { ...childResult("patch/1", "error"), args: JSON.stringify(patchArgs).slice(0, 197) + "...", shellOutcome, error: patchOutput };
+  sessionEntries = [{ type: "message", message: { role: "toolResult", toolName: "codemode", toolCallId: "patch",
+    nestedCalls: { calls: [{ id: "patch/1", name: "bash", arguments: patchArgs }] } } }];
+  await emit("session_start");
+  await emit("agent_start");
+  const patchTrace = tool("codemode", { code: "await compare();" }, "patch");
+  finish(patchTrace, "done", false, { calls: [patchCall] });
+  assert.deepEqual(rows(patchTrace), [" codemode · 1 shell"]);
+  patchTrace.setExpanded(true);
+  assert.match(body(patchTrace), /≠ shell ·[\s\S]*exit 1[\s\S]*diff --git/);
+  assert.equal(patchCall.status, "error");
+  assert.equal(patchCall.shellOutcome.exitCode, 1);
+  sessionEntries = [];
+  for (const [command, error, outcome] of [
+    [patchCommand + "; false", patchOutput, shellOutcome], ["false", patchOutput, shellOutcome],
+    ["git diff --no-index --line-prefix='diff --git ' --name-only a b", "diff --git b\n", shellOutcome],
+    [patchCommand, "fatal: inaccessible path", shellOutcome], [patchCommand, patchOutput, { kind: "timeout", exitCode: 1 }],
+    [patchCommand, patchOutput, { kind: "exit", exitCode: 2 }], [patchCommand, patchOutput, undefined],
+  ]) {
+    const failed = tool("codemode", { code: "await run();" }, "bad");
+    finish(failed, "done", false, { calls: [{ ...patchCall, id: "bad/1", args: JSON.stringify({ command }), error, shellOutcome: outcome }] });
+    assert.deepEqual(rows(failed), [" codemode · 1 shell · 1 failed"]);
+  }
 
   const fallbackCommand = "set -e\nif true; then printf '%s' x; fi";
   const fallbackTrace = tool("codemode", { code: "await launch();" }, "fallback-trace");
   finish(fallbackTrace, "界".repeat(60), true, { calls: [{ ...childResult("fallback-trace/1", "error"),
     args: JSON.stringify({ command: fallbackCommand }) }] }, 12_000);
   assert.match(rows(fallbackTrace)[0], /12\.0 s {3}$/, "the parent timer stays at the right edge");
-  assert.match(rows(fallbackTrace)[1], /✗ shell · set -e · \+1 line$/);
-  assert.ok(fallbackTrace.render(100).join("\n").includes(themes.theme.style(" · +1 line", darkMetadata)));
-  assert.ok(rows(fallbackTrace).slice(1).every(row => visibleWidth(row) <= 70), "errors also wrap at the compact width");
-  assert.equal(rows(fallbackTrace).slice(2).join("").trim().replaceAll(" ", ""), "界".repeat(60));
+  assert.equal(rows(fallbackTrace).length, 1);
+  assert.match(body(fallbackTrace), /Failed · 界+…/);
   fallbackTrace.setExpanded(true);
+  assert.equal(body(fallbackTrace).match(/界/g).length, 60);
   assert.match(body(fallbackTrace), /if true; then printf '%s' x; fi/);
   assert.doesNotMatch(body(fallbackTrace), /\+1 line/);
 
@@ -1205,9 +1238,9 @@ try {
   const failedShell = { ...childResult("missing-args/1", "error"), args: fragment };
   missingArgs.markExecutionStarted();
   missingArgs.updateResult({ content: [], details: { calls: [failedShell] } }, true);
-  assert.match(body(missingArgs), /✗ shell · set -e/, "shell failures show before the live preview delay");
+  assert.deepEqual(rows(missingArgs), [" codemode · 1 shell · 1 failed"]);
   finish(missingArgs, "done", false, { calls: [failedShell] }, 36);
-  assert.match(body(missingArgs), /✗ shell · set -e/);
+  assert.deepEqual(rows(missingArgs), [" codemode · 1 shell · 1 failed"]);
   assert.doesNotMatch(body(missingArgs), /printf second/);
   missingArgs.setExpanded(true);
   assert.match(body(missingArgs), /set -e[\s\S]*printf second[\s\S]*printf \.\.\./);
@@ -1389,7 +1422,7 @@ try {
     themes.initTheme(appearance, false);
     const pulse = tool("codemode", { code: 'text("pulse contrast");' }, `pulse-${appearance}`);
     pulse.markExecutionStarted();
-    const marker = themes.theme.fg("toolOutput", themes.theme.bold("codemode")) + " ";
+    const marker = themes.theme.fg("toolTitle", themes.theme.bold("codemode")) + " ";
     codemodePulseRanges[appearance] = pulseRange(pulseFrame(pulse), marker);
     finish(pulse, "");
 
@@ -1445,6 +1478,14 @@ try {
     assert.deepEqual(at(1720), settled, "the expanded animation stops after completion");
 
     const failedStyle = failureStyle(themes.theme);
+    const narrowScript = tool("codemode", { code: "await run();" });
+    finish(narrowScript, "Script error:\nError: oops", true, { calls: [cancelled] }, 12_000);
+    assert.match(rows(narrowScript, 50)[0], /Failed · Error: oops/);
+    assert.match(rows(narrowScript, 18)[0], /Failed/);
+    assert.match(rows(trace, 18)[0], /1 failed/);
+    const narrowFailure = tool("bash", { command: "false" });
+    finish(narrowFailure, "failure", true);
+    assert.match(rows(narrowFailure, 18)[0], /Failed/);
     for (const [command, preview] of [
       ["for item in one; do\n  false\ndone", "for item in one; do"],
       ["kubectl get pods", "shell · kubectl get pods"],
@@ -1452,7 +1493,7 @@ try {
       const call = tool("bash", { command });
       finish(call, "command failed", true);
       const collapsed = call.render(100).join("\n");
-      assert.ok(collapsed.includes(themes.theme.style(preview, failedStyle)), `${appearance}: muted command preview`);
+      assert.ok(collapsed.includes(themes.theme.style(preview, argumentStyle(themes.theme))), `${appearance}: muted command preview`);
       assert.doesNotMatch(collapsed, /\x1b\[48;/);
       call.setExpanded(true);
       assert.ok(call.render(100).join("\n").includes(themes.theme.style(command.split("\n")[0], failedStyle)));
@@ -1466,11 +1507,10 @@ try {
       : darkMetadata;
     const openStyle = light
       ? { fg: mixColors(themes.theme.colors.borderMuted, rgbColor(241, 234, 215), 0.12, "srgb"), dim: false }
-      : darkMetadata;
+      : { fg: rgbColor(89, 102, 106), dim: false };
     slow.setExpanded(false);
     slow.invalidate();
-    assert.ok(slow.render(100).join("\n").includes(themes.theme.style("… 1 more call", closedStyle)));
-    assert.ok(slow.render(100).join("\n").includes(themes.theme.style(" · +1 step", closedStyle)));
+    assert.ok(slow.render(100).join("\n").includes(themes.theme.style("2 shell", argumentStyle(themes.theme))));
     read.setExpanded(false);
     assert.ok(read.render(100).join("\n").includes(themes.theme.style(":2-31", closedStyle)));
     read.setExpanded(true);

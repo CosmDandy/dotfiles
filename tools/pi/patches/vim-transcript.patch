@@ -1479,7 +1479,7 @@ index 3e2a786..ca49ba5 100644
 +		const label = this.toolName.replace(/^mcp__/, "").replaceAll("__", " · ");
 +		this.rendererState.showGroupCalls = this.groupOpen;
 +		const summary = this.groupCalls && this.rendererState.groupSummary?.(this.groupCalls);
-+		const header = theme.style(label, { fg: "toolTitle", bold: true }) + theme.fg("muted", " ×" + this.groupSize) + (summary ? theme.fg("toolOutput", " · ") + summary : "");
++		const header = theme.style(label, { fg: "toolTitle", bold: true }) + theme.style(" ×" + this.groupSize + (summary ? " · " : ""), this.rendererState.groupStyle ?? { fg: "dim" }) + (summary || "");
 +		const lines = ["", truncateToWidth(" ".repeat(this.outputPad) + header, width)];
 +		return this.groupOpen ? lines.concat(this.renderTool(width)) : lines;
 +	}

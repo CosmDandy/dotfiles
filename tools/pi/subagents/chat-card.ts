@@ -156,7 +156,7 @@ function runningDot(theme: Theme): string {
 }
 
 function cardLines(card: Card, theme: Theme, width: number, padding: string, preview: PreviewTool, timedLine: TimedLine, quietMetadata: QuietMetadata): string[] {
-  const title = padding + theme.fg("toolOutput", theme.bold("subagents"));
+  const title = padding + theme.fg("toolTitle", theme.bold("subagents"));
   const separator = quietMetadata(theme, " · ");
   const rows = card.rows.length ? card.rows : card.planned;
   const shown = card.active ? visibleRows(rows, row => row.state) : rows.slice(0, maxRows);
@@ -196,7 +196,7 @@ function cardLines(card: Card, theme: Theme, width: number, padding: string, pre
       : theme.fg("muted", effort));
     const profile = [label && theme.fg("muted", label), effortLabel].filter(Boolean).join(" ");
     const total = row.started !== undefined && row.state === "running" ? Math.max(row.duration ?? 0, Date.now() - row.started) : row.duration;
-    const context = row.context === "fresh" ? theme.fg("muted", "fresh") : row.context === "fork" ? theme.fg("toolTitle", "fork") : "";
+    const context = row.context === "fresh" ? theme.fg("toolTitle", "fresh") : row.context === "fork" ? theme.fg("muted", "fork") : "";
     const meta = [row.title && theme.fg("muted", clean(row.name)), profile, context, count(row)].filter(Boolean).join(separator);
     const marker = row.state === "queued" ? theme.fg("muted", "◌") : row.state === "running" ? runningDot(theme) : " ";
     const name = nameTone(names[i], row.state);

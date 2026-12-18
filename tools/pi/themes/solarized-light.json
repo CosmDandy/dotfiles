@@ -43,7 +43,7 @@
     "toolPendingBg": "panel",
     "toolSuccessBg": "#e1e7c8",
     "toolErrorBg": "#f3d9cd",
-    "toolTitle": "muted",
+    "toolTitle": "#708489",
     "toolOutput": "muted",
     "mdHeading": "yellow",
     "mdLink": "blue",

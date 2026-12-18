@@ -185,7 +185,7 @@ test('assistant commentary uses the margin and only a final answer gets a horizo
     const path = fileURLToPath(new URL(`../themes/solarized-${mode}.json`, import.meta.url));
     themes.setThemeInstance(themes.loadThemeFromPath(path, 'truecolor'));
     component.invalidate();
-    assert.equal(themes.theme.getFgAnsi('toolTitle'), themes.theme.getFgAnsi('muted'));
+    assert.equal(themes.theme.getFgAnsi('toolTitle'), mode === 'dark' ? '\x1b[38;2;120;140;144m' : '\x1b[38;2;112;132;137m');
     component.updateContent(message('pending', text(comment.text)), true);
     const pending = component.render(16);
     assert.ok(pending.length >= 3 && plain(pending).slice(1).every(row => row.startsWith('┃')));
