@@ -76,7 +76,7 @@ test('Pi loads the model capability from models.json', async (t) => {
 
 test('Pi lists the search tool and its timeout guidance in the codemode catalog', () => {
   const search = extension.tools.get('codex_web_search').definition;
-  assert.match(createCodemodeSection([search], new Set(), 'on', 0), /Tools scripts can call: codex_web_search/);
+  assert.match(createCodemodeSection([search], [], new Set(), 'on', 0), /Tools scripts can call: codex_web_search/);
   assert.match(toCodemodeDeclaration(search, search.promptGuidelines).description, /Omit timeout_ms/);
 });
 
