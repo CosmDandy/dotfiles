@@ -37,6 +37,7 @@ let
                     piRgBin = "${pkgs.lib.getBin pkgs.ripgrep}/bin";
                   })
                   ../tools/pi/patches/file-suggestions.patch
+                  ../tools/pi/patches/transcript-reveal.patch
                 ];
               }
             );
