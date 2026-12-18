@@ -389,7 +389,13 @@ _defer_builtin _zinit_load
 # NOTE: one pass, and private/ must follow it — the private files override
 # defaults that conf.d has to have set first. Function-to-function calls do not
 # care about order. Platform files decide for themselves whether to load.
-for f in "$DOTFILES_DIR/tools/zsh/conf.d/"*.zsh(N); do source "$f"; done
+for f in "$DOTFILES_DIR/tools/zsh/conf.d/"*.zsh(N); do
+    if [[ ${f:t} == devpod.zsh ]]; then
+        _zsh_load_devpod "$f"
+    else
+        source "$f"
+    fi
+done
 
 for f in "$DOTFILES_DIR/private/zsh/"*.sh(N-.); do
     _defer_redraw=1
