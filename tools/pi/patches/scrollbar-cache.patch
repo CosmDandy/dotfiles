@@ -1,0 +1,194 @@
+diff --git a/packages/coding-agent/src/modes/interactive/vim-transcript.ts b/packages/coding-agent/src/modes/interactive/vim-transcript.ts
+index 2333207..c50d6b8 100644
+--- a/packages/coding-agent/src/modes/interactive/vim-transcript.ts
++++ b/packages/coding-agent/src/modes/interactive/vim-transcript.ts
+@@ -46,10 +46,6 @@ function isTool(child: unknown): child is ToolBlock {
+ 	return (child instanceof ToolExecutionComponent && !child.isHidden) || child instanceof BashExecutionComponent;
+ }
+ 
+-function firstContentRow(lines: readonly string[]): number {
+-	return Math.max(0, lines.findIndex((line) => !isImageLine(line) && stripVTControlCharacters(line).trim().length > 0));
+-}
+-
+ function between(value: number, a: number, b: number): boolean {
+ 	return value >= Math.min(a, b) && value <= Math.max(a, b);
+ }
+@@ -108,6 +104,7 @@ export class VimTranscript extends Container {
+ 	private promptFoldWake?: { deadline: number; timer: NodeJS.Timeout };
+ 
+ 	private readonly viewport: () => ScrollView | undefined;
++	private readonly contentPrefixes = new WeakMap<readonly string[], readonly string[]>();
+ 	private positionCache?: {
+ 		layout: NonNullable<VimTranscript["childLines"]>;
+ 		offset: number;
+@@ -235,6 +232,14 @@ export class VimTranscript extends Container {
+ 		return item && [item.row, item.row + item.lines.length];
+ 	}
+ 
++	private firstContentRow(lines: readonly string[]): number {
++		const prefix = this.contentPrefixes.get(lines);
++		if (prefix && prefix.every((line, index) => line === lines[index])) return prefix.length - 1;
++		const first = lines.findIndex((line) => !isImageLine(line) && stripVTControlCharacters(line).trim().length > 0);
++		if (first >= 0 && first < 8) this.contentPrefixes.set(lines, lines.slice(0, first + 1));
++		return Math.max(0, first);
++	}
++
+ 	private positions(): Position[] {
+ 		const layout = this.childLines;
+ 		const offset = this.chatRow() ?? 0;
+@@ -251,7 +256,7 @@ export class VimTranscript extends Container {
+ 				if (lines.length && (isTool(child) || child instanceof AssistantMessageComponent)) {
+ 					indices.set(child, positions.length);
+ 					const text = child instanceof AssistantMessageComponent ? child.undecoratedLines ?? lines : lines;
+-					positions.push({ block: child, row, lines: text, first: firstContentRow(text) });
++					positions.push({ block: child, row, lines: text, first: this.firstContentRow(text) });
+ 				}
+ 				row += lines.length;
+ 			}
+diff --git a/packages/tui/src/layout.ts b/packages/tui/src/layout.ts
+index d9cbfe0..30d4862 100644
+--- a/packages/tui/src/layout.ts
++++ b/packages/tui/src/layout.ts
+@@ -259,8 +259,16 @@ function replaceScrollbarCell(
+ 	totalWidth: number,
+ 	replacement: string,
+ 	preserveTargetBackground: boolean,
++	cache?: Map<string, string>,
+ ): string {
+ 	if (isImageLine(line)) return line;
++	const key = cache && line.length <= 4096 && replacement.length <= 4096
++		? `${column}:${totalWidth}:${preserveTargetBackground}:${replacement.length}:${replacement}${line}`
++		: undefined;
++	if (key !== undefined) {
++		const hit = cache?.get(key);
++		if (hit !== undefined) return hit;
++	}
+ 
+ 	const graphemeRange = getGraphemeCellRange(line, column);
+ 	const start = graphemeRange?.start ?? column;
+@@ -281,7 +289,12 @@ function replaceScrollbarCell(
+ 	const cellPaddingBefore = " ".repeat(Math.max(0, column - start));
+ 	const cellPaddingAfter = " ".repeat(Math.max(0, end - column - 1));
+ 	const targetStyle = `\x1b[0m\x1b]8;;\x07${preserveTargetBackground ? getActiveBackgroundAnsi(targetPrefix) : ""}`;
+-	return `${before}${beforePadding}${targetStyle}${cellPaddingBefore}${replacement}${cellPaddingAfter}${after}`;
++	const result = `${before}${beforePadding}${targetStyle}${cellPaddingBefore}${replacement}${cellPaddingAfter}${after}`;
++	if (cache && key !== undefined) {
++		if (cache.size >= 256) cache.delete(cache.keys().next().value!);
++		cache.set(key, result);
++	}
++	return result;
+ }
+ 
+ export function getScrollbarGeometry(box: LayoutBox, includeHiddenAuto = false): ScrollbarGeometry | undefined {
+@@ -313,7 +326,7 @@ export function getScrollbarGeometry(box: LayoutBox, includeHiddenAuto = false):
+ 	};
+ }
+ 
+-function paintScrollbar(box: LayoutBox, screen: string[], totalWidth: number): void {
++function paintScrollbar(box: LayoutBox, screen: string[], totalWidth: number, cache?: Map<string, string>): void {
+ 	const geometry = getScrollbarGeometry(box);
+ 	if (!geometry || !box.scrollView) return;
+ 
+@@ -330,11 +343,12 @@ function paintScrollbar(box: LayoutBox, screen: string[], totalWidth: number): v
+ 			totalWidth,
+ 			replacement,
+ 			box.scrollView.scrollbar !== "always",
++			cache,
+ 		);
+ 	}
+ }
+ 
+-function paintBox(box: LayoutBox, screen: string[], totalWidth: number): void {
++function paintBox(box: LayoutBox, screen: string[], totalWidth: number, scrollbarCache?: Map<string, string>): void {
+ 	if (box.lines) {
+ 		const offset = box.lineOffset ?? 0;
+ 		const firstRow = Math.max(box.rect.y, box.clip.y, 0);
+@@ -361,7 +375,7 @@ function paintBox(box: LayoutBox, screen: string[], totalWidth: number): void {
+ 			}
+ 		}
+ 	}
+-	for (const child of box.children) paintBox(child, screen, totalWidth);
++	for (const child of box.children) paintBox(child, screen, totalWidth, scrollbarCache);
+ 
+ 	if (box.scrollView && box.scrollContentLines && box.scrollView.scrollTop > 0 && box.rect.height > 0) {
+ 		// Find the nearest image line above the viewport. Placeholder rows below an
+@@ -384,7 +398,7 @@ function paintBox(box: LayoutBox, screen: string[], totalWidth: number): void {
+ 		}
+ 	}
+ 
+-	paintScrollbar(box, screen, totalWidth);
++	paintScrollbar(box, screen, totalWidth, scrollbarCache);
+ }
+ 
+ /**
+@@ -401,6 +415,7 @@ export function renderLayoutFrame(
+ 	height: number,
+ 	requestRender: () => void,
+ 	reusableOutput?: LayoutRenderCache,
++	scrollbarCache?: Map<string, string>,
+ ): LayoutFrame {
+ 	const safeWidth = Math.max(1, Math.floor(width));
+ 	const safeHeight = Math.max(1, Math.floor(height));
+@@ -419,7 +434,7 @@ export function renderLayoutFrame(
+ 		height: safeHeight,
+ 	});
+ 	const lines = Array.from({ length: safeHeight }, () => "");
+-	paintBox(rootBox, lines, safeWidth);
++	paintBox(rootBox, lines, safeWidth, scrollbarCache);
+ 	return {
+ 		root: rootBox,
+ 		width: safeWidth,
+diff --git a/packages/tui/src/tui-alt-screen.ts b/packages/tui/src/tui-alt-screen.ts
+index a376708..c61ca44 100644
+--- a/packages/tui/src/tui-alt-screen.ts
++++ b/packages/tui/src/tui-alt-screen.ts
+@@ -214,6 +214,7 @@ function terminalPastesOnRightClick(): boolean {
+ export class TuiAltScreen extends TuiBase implements ViewportTUI {
+ 	readonly mode = "fullscreen" as const;
+ 	readonly [VIEWPORT_TUI] = true as const;
++	private readonly scrollbarCache = new Map<string, string>();
+ 	private previousScreen: string[] = [];
+ 	private lastDocument: string[] = [];
+ 	private previousScreenWidth = 0;
+@@ -330,6 +331,7 @@ export class TuiAltScreen extends TuiBase implements ViewportTUI {
+ 
+ 	/** Drop the text selection and multi-click history, e.g. before the host replaces the transcript. */
+ 	resetTextSelection(): void {
++		this.scrollbarCache.clear();
+ 		this.clearTextSelection();
+ 		this.lastClick = undefined;
+ 	}
+@@ -341,6 +343,7 @@ export class TuiAltScreen extends TuiBase implements ViewportTUI {
+ 
+ 	setLayoutRoot(component: Component | undefined): void {
+ 		if (this.layoutRoot === component) return;
++		this.scrollbarCache.clear();
+ 		this.layoutRoot = component;
+ 		this.currentLayout = undefined;
+ 		this.requestRender();
+@@ -507,7 +510,13 @@ export class TuiAltScreen extends TuiBase implements ViewportTUI {
+ 		return { lines, evictedImageDeletion };
+ 	}
+ 
++	override invalidate(): void {
++		this.scrollbarCache.clear();
++		super.invalidate();
++	}
++
+ 	protected override resetRenderState(): void {
++		this.scrollbarCache.clear();
+ 		this.previousScreen = [];
+ 		this.previousScreenWidth = 0;
+ 		this.previousScreenHeight = 0;
+@@ -1781,9 +1790,9 @@ export class TuiAltScreen extends TuiBase implements ViewportTUI {
+ 		) {
+ 			this.getFocusedComponent()?.prepareViewRender?.(viewport);
+ 		}
+-		let nextLayout = renderLayoutFrame(root, width, height, requestViewRender, reusableOutput);
++		let nextLayout = renderLayoutFrame(root, width, height, requestViewRender, reusableOutput, this.scrollbarCache);
+ 		if (this.refreshSearch(nextLayout)) {
+-			nextLayout = renderLayoutFrame(root, width, height, requestViewRender, nextLayout.renderCache);
++			nextLayout = renderLayoutFrame(root, width, height, requestViewRender, nextLayout.renderCache, this.scrollbarCache);
+ 		}
+ 		// Resolve fake cursors before highlighting and compositing, which only track SGR codes
+ 		let screen = this.resolveFakeCursors(nextLayout.lines.map((line) => line.replace(OSC133_ZONE_PREFIX, "")));
