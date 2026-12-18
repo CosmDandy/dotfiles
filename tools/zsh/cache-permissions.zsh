@@ -117,10 +117,12 @@ _zsh_devpod_cache() {
 _zsh_load_devpod() {
     local REPLY _zsh_devpod_tools=${1:A:h:h:h}
     if _zsh_devpod_cache "$1" read 2>/dev/null; then
-        source "$REPLY"
-    else
-        source "$1"
+        local cached=$REPLY
+        source "$cached" && return 0
+        local rc=$?
+        (( rc == 127 )) && [[ ! -e $cached.zwc && ! -e $cached ]] || return $rc
     fi
+    source "$1"
 }
 
 if [[ $ZSH_EVAL_CONTEXT == toplevel ]]; then

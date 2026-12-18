@@ -57,6 +57,13 @@ zstat -A now +inode "$zwc"
 print 'PASS: standalone and compiled definitions, policy, disabled warming and idempotent activation'
 
 source "$loader"
+(
+    _zsh_devpod_cache() { REPLY=$tmp/vanished; }
+    _zsh_load_devpod "$file" 2>/dev/null
+    [[ $functions_source[dp] == $file ]]
+    print 'return 127' > "$tmp/vanished"
+    if _zsh_load_devpod "$file"; then exit 1; else [[ $? == 127 ]]; fi
+)
 if [[ ${1-} == bench ]]; then
     typeset -a raw cached
     for i in {1..33}; do
