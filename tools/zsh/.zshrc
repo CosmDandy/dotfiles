@@ -182,6 +182,14 @@ typeset -g _comp_fresh=0
 }
 
 autoload -Uz compinit
+_compdump_identity() {
+    local -A info
+    zmodload -F zsh/stat b:zstat || return 1
+    zstat -L -H info -F '%s.%N' -r "$@" || return 1
+    (( ${info[uid]%% *} == EUID && info[nlink] == 1 &&
+       (${info[mode]%% *} & 8#170022) == 8#100000 )) || return 1
+    REPLY="$info[device]:$info[inode]:$info[size]:$info[mtime]:$info[ctime]"
+}
 # NOTE: Queue `compinit` first, ahead of completion consumers. `(#q…)` requires `EXTENDED_GLOB`
 # here.
 _compinit_run() {
@@ -195,15 +203,30 @@ _compinit_run() {
     # without an operand — the condition is then false ALWAYS, including when
     # the left side of || is true.
     local -a stale=($dump(#qN.mh+24))
-    local mask=$(umask)
+    local mask=$(umask) REPLY before fd
     {
         umask 077
-        if [[ ! -f $dump ]] || (( $#stale )) || (( _comp_fresh )); then
-            compinit -d "$dump"     # missing / older than a day / a new file appeared
+        if [[ ! -e $dump && ! -L $dump ]]; then
+            compinit -d "$dump"
+            return $?
+        fi
+        _compdump_identity -- "$dump" || return 1
+        if (( $#stale )); then
+            before=$REPLY
+            zmodload -F zsh/system b:sysopen || return 1
+            sysopen -r -o nofollow,nonblock -u fd "$dump" || return 1
+            compinit -d "$dump" || return $?
+            if _compdump_identity -f "$fd" && [[ $REPLY == "$before" ]] &&
+               _compdump_identity -- "$dump" && [[ $REPLY == "$before" ]]; then
+                command touch -cm /dev/fd/$fd || true
+            fi
+        elif (( _comp_fresh )); then
+            compinit -d "$dump"
         else
             compinit -C -d "$dump"
         fi
     } always {
+        [[ -z ${fd:-} ]] || exec {fd}<&-
         umask "$mask"
         unset _comp_fresh
     }
@@ -353,11 +376,8 @@ _zinit_load() {
     # after the first command was run, and a fresh shell had no autosuggestions
     # at all until you typed something. Reported as "new session does not
     # suggest, old one does".
+    typeset -g ZSH_AUTOSUGGEST_MANUAL_REBIND=1
     source "$DOTFILES_DIR/tools/zsh/plugins.zsh"
-
-    # autosuggestions hooks itself on precmd; we are past the first one, so it
-    # needs the explicit start it used to get from the `atload` ice.
-    (( $+functions[_zsh_autosuggest_start] )) && _zsh_autosuggest_start
 }
 defer _zinit_load
 
@@ -408,7 +428,7 @@ _init_cached starship starship init zsh
 
 # NOTE: Skip system Git config only for Starship's prompt; normal Git still needs it.
 PROMPT=${PROMPT//'$('/'$(GIT_CONFIG_NOSYSTEM=1 '}
-RPROMPT=${RPROMPT//'$('/'$(GIT_CONFIG_NOSYSTEM=1 '}
+RPROMPT=
 
 # Starship replaces the continuation prompt with a bare `∙`, which hides what
 # zsh is waiting for. %_ names it (dquote, for, cmdsubst); the right side says
@@ -592,6 +612,7 @@ _bashcomp_init() {
     fi
 }
 defer _bashcomp_init
+defer '(( $+functions[_zsh_autosuggest_start] )) && _zsh_autosuggest_start'
 
 # Everything queued with `defer` runs from here, once the first prompt is on
 # screen. Last line of the file on purpose: whatever is queued after this point

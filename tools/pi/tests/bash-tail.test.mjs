@@ -89,6 +89,44 @@ const expanded = (id, result) => {
 };
 const text = value => ({ content: [{ type: "text", text: value }] });
 const log = Array.from({ length: 850 }, (_, i) => `\x1b[32m${i}\x1b[0m building package with colored output`).join("\n");
+const changing = expanded("changing", text(""));
+changing.setExpanded(false);
+if (!process.argv[2]) {
+  now += 249;
+  changing.updateResult(text("first data"), true);
+  assert.doesNotMatch(changing.render(112).map(plain).join(""), /first data/);
+  now++;
+  for (const tick of timers) tick();
+  assert.ok(changing.render(112).map(plain).includes("first data"));
+} else now += 601;
+const token = "ab!09~".repeat(8192);
+for (const [source, cleaned = source] of [
+  [token], [token + "\nend"], [token + "\n1\n2\n3\n4\n5"], ["a".repeat(90)], ["b".repeat(91)],
+  ["\x1b[32m" + token + "\x1b[0m\x1b[2J", token], ["one two  three ".repeat(90)],
+  ["abc\tdef\n\n" + "界e\u0301👨‍👦".repeat(100)], ["я".repeat(500) + "\n" + token + "\nend"],
+]) {
+  changing.updateResult(text(source), true);
+  for (const width of [20, 112]) {
+    changing.render(width);
+    if (process.argv[2] && !changing.rendererState.bashTail) continue;
+    const reference = wrapTextWithAnsi(cleaned, width - 2);
+    assert.deepEqual(changing.rendererState.bashTail.rows, reference.length > 5
+      ? [...reference.slice(-4), `… ${reference.length - 4} earlier lines`] : reference);
+  }
+}
+for (const [label, open, source] of [["48 KiB token", false, token], ["850 colored lines", true, log]]) {
+  changing.setExpanded(open);
+  const times = [];
+  for (let i = 0; i < 46; i++) {
+    const start = performance.now();
+    changing.updateResult(text(source + i), true);
+    changing.render(112);
+    if (i >= 5) times.push(performance.now() - start);
+  }
+  times.sort((a, b) => a - b);
+  console.log(`Changing ${label}: median ${times[20].toFixed(3)} ms, p95 ${times[38].toFixed(3)} ms (n=41)`);
+}
+changing.updateResult(text("done"), false);
 const cards = Array.from({ length: 4 }, (_, i) => expanded(`log-${i}`, text(log)));
 const first = cards.map(c => c.render(112));
 const bodies = cards.map(c => c.resultRendererComponent.render(112));

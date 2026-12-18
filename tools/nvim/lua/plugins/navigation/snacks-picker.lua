@@ -1,3 +1,11 @@
+local function plain_lines(opts)
+  local items = {}
+  for lnum, line in ipairs(vim.api.nvim_buf_get_lines(opts.buf, 0, -1, false)) do
+    items[lnum] = { buf = opts.buf, text = line, pos = { lnum, (line:find '%S' or 1) - 1 } }
+  end
+  return items
+end
+
 return {
   'folke/snacks.nvim',
   keys = require('config.keyboard').keys {
@@ -183,7 +191,12 @@ return {
     {
       '<leader>/',
       function()
-        Snacks.picker.lines()
+        local buf = vim.api.nvim_get_current_buf()
+        if vim.api.nvim_buf_line_count(buf) >= 1000 then
+          Snacks.picker.lines { buf = buf, finder = plain_lines }
+        else
+          Snacks.picker.lines()
+        end
       end,
       desc = '[/] Search in buffer',
     },

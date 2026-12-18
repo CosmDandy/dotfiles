@@ -15,45 +15,57 @@ fi
 
 gitleaks protect --staged --no-banner || exit 1
 
-# Pattern scanning can miss decrypted SOPS content. Check staged files for the expected metadata
-# marker; this is not encryption validation.
-sops_plaintext=""
-while IFS= read -r f; do
-  [ -z "$f" ] && continue
-  git show ":$f" 2>/dev/null | grep -q '^sops:' || sops_plaintext="$sops_plaintext $f"
-done < <(git diff --cached --name-only --diff-filter=ACM \
-  | grep -E '\.sops\.(yaml|yml|json)$' \
-  | grep -vE '(^|/)\.sops\.(yaml|yml)$' || true)  # сам конфиг .sops.yaml не шифруется
+listing=$(mktemp "${TMPDIR:-/tmp}/pre-commit.XXXXXXXX") || exit 1
+trap 'rm -f -- "$listing"' EXIT
+trap 'exit 1' HUP INT TERM
+if ! git diff --cached --name-only --diff-filter=ACM -z >"$listing"; then
+  echo "pre-commit: не удалось прочитать список файлов из индекса — коммит остановлен." >&2
+  exit 1
+fi
 
-if [ -n "$sops_plaintext" ]; then
+staged_sops=()
+unsafe=()
+staged_workflows=()
+staged_lua=()
+staged_nix=()
+while LC_ALL=C IFS= read -r -d '' f; do
+  name=${f##*/}
+  case "$name" in
+    .sops.yaml|.sops.yml) ;;
+    *.sops.yaml|*.sops.yml|*.sops.json) staged_sops+=("$f") ;;
+  esac
+  case "$name" in
+    *.example|*.sample|*.tpl|*.j2|*.tmpl) ;;
+    *.tfstate|*.tfstate.*|*.tfplan|tfplan|kubeconfig|*.kubeconfig|talosconfig|*.ovpn|\
+    *.pem|*.p12|*.pfx|*.jks|*.keystore|id_rsa|id_dsa|id_ecdsa|id_ed25519|\
+    .env|.env.*|.envrc.local|.vault-pass|.vault_pass|vault_password.txt|keys.txt)
+      unsafe+=("$f") ;;
+  esac
+  case "$f" in -*) f=./$f ;; esac
+  case "$f" in
+    .github/workflows/*.yaml|.github/workflows/*.yml) staged_workflows+=("$f") ;;
+    *.lua) staged_lua+=("$f") ;;
+    *.nix) staged_nix+=("$f") ;;
+  esac
+done <"$listing" || exit 1
+
+sops_plaintext=()
+for f in "${staged_sops[@]}"; do
+  if ! (set -o pipefail; git show ":0:$f" -- 2>/dev/null | grep '^sops:' >/dev/null); then
+    sops_plaintext+=("$f")
+  fi
+done
+
+if [ "${#sops_plaintext[@]}" -gt 0 ]; then
   echo "pre-commit: sops-файл не зашифрован — коммит остановлен:" >&2
-  for f in $sops_plaintext; do echo "  $f" >&2; done
+  printf '  %q\n' "${sops_plaintext[@]}" >&2
   echo "  зашифровать: sops -e -i <файл> && git add <файл>" >&2
   exit 1
 fi
 
-# Block sensitive files by name as well as by content. The global hook covers new repositories
-# and files already staged despite ignore rules.
-unsafe=""
-while IFS= read -r f; do
-  [ -z "$f" ] && continue
-  case "$f" in
-    *.example|*.sample|*.tpl|*.j2|*.tmpl) continue ;;  # шаблоны без значений
-  esac
-  case "${f##*/}" in
-    *.tfstate|*.tfstate.*|*.tfplan|tfplan) unsafe="$unsafe $f" ;;
-    kubeconfig|*.kubeconfig|talosconfig|*.ovpn) unsafe="$unsafe $f" ;;
-    *.pem|*.p12|*.pfx|*.jks|*.keystore) unsafe="$unsafe $f" ;;
-    id_rsa|id_dsa|id_ecdsa|id_ed25519) unsafe="$unsafe $f" ;;
-    .env|.env.*|.envrc.local) unsafe="$unsafe $f" ;;
-    .vault-pass|.vault_pass|vault_password.txt) unsafe="$unsafe $f" ;;
-    keys.txt) unsafe="$unsafe $f" ;;                   # age-ключ sops
-  esac
-done < <(git diff --cached --name-only --diff-filter=ACM || true)
-
-if [ -n "$unsafe" ]; then
+if [ "${#unsafe[@]}" -gt 0 ]; then
   echo "pre-commit: файлы с секретами/состоянием — коммит остановлен:" >&2
-  for f in $unsafe; do echo "  $f" >&2; done
+  printf '  %q\n' "${unsafe[@]}" >&2
   echo "  убрать из индекса: git restore --staged <файл> и добавить в .gitignore" >&2
   echo "  осознанно закоммитить: UNSAFE_FILES_OK=1 git commit ..." >&2
   [ "${UNSAFE_FILES_OK:-}" = "1" ] || exit 1
@@ -62,15 +74,13 @@ fi
 
 # Scan changed workflow files locally so findings can be fixed before commit. CI also scans
 # workflows.
-staged_workflows=$(git diff --cached --name-only --diff-filter=ACM \
-  | grep -E '^\.github/workflows/.*\.ya?ml$' || true)
-
-if [ -n "$staged_workflows" ]; then
+if [ "${#staged_workflows[@]}" -gt 0 ]; then
   if command -v zizmor &>/dev/null; then
-    # shellcheck disable=SC2086
-    zizmor --offline --quiet $staged_workflows || {
+    zizmor --offline --quiet "${staged_workflows[@]}" || {
       echo "pre-commit: zizmor нашёл проблемы в workflow — коммит остановлен." >&2
-      echo "  часть чинится автоматически: zizmor --fix $staged_workflows" >&2
+      printf '  часть чинится автоматически: zizmor --fix' >&2
+      printf ' %q' "${staged_workflows[@]}" >&2
+      printf '\n' >&2
       exit 1
     }
   else
@@ -80,18 +90,18 @@ if [ -n "$staged_workflows" ]; then
 fi
 
 # The index selects the paths; formatters read the working copies. Mason's StyLua may be off PATH.
-staged_lua=$(git diff --cached --name-only --diff-filter=ACM | grep -E '\.lua$' || true)
-if [ -n "$staged_lua" ]; then
+if [ "${#staged_lua[@]}" -gt 0 ]; then
   stylua_bin=""
   command -v stylua &>/dev/null && stylua_bin="stylua"
   [ -z "$stylua_bin" ] && [ -x "$HOME/.local/share/nvim/mason/bin/stylua" ] \
     && stylua_bin="$HOME/.local/share/nvim/mason/bin/stylua"
 
   if [ -n "$stylua_bin" ]; then
-    # shellcheck disable=SC2086
-    "$stylua_bin" --check $staged_lua || {
+    "$stylua_bin" --check "${staged_lua[@]}" || {
       echo "pre-commit: lua не отформатирован — коммит остановлен." >&2
-      echo "  починить: $stylua_bin ${staged_lua//$'\n'/ } && git add -u" >&2
+      printf '  починить: %q' "$stylua_bin" >&2
+      printf ' %q' "${staged_lua[@]}" >&2
+      echo ' && git add -u' >&2
       exit 1
     }
   else
@@ -99,13 +109,13 @@ if [ -n "$staged_lua" ]; then
   fi
 fi
 
-staged_nix=$(git diff --cached --name-only --diff-filter=ACM | grep -E '\.nix$' || true)
-if [ -n "$staged_nix" ]; then
+if [ "${#staged_nix[@]}" -gt 0 ]; then
   if command -v nixfmt &>/dev/null; then
-    # shellcheck disable=SC2086
-    nixfmt --check $staged_nix || {
+    nixfmt --check "${staged_nix[@]}" || {
       echo "pre-commit: nix не отформатирован — коммит остановлен." >&2
-      echo "  починить: nixfmt ${staged_nix//$'\n'/ } && git add -u" >&2
+      printf '  починить: nixfmt' >&2
+      printf ' %q' "${staged_nix[@]}" >&2
+      echo ' && git add -u' >&2
       echo "  или из корня nix: nix fmt" >&2
       exit 1
     }

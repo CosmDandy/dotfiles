@@ -13,6 +13,56 @@ env.update(DOTFILES_DIR=str(root), TERM='xterm-256color', ANSIBLE_CONFIG='/dev/n
 cmd = ['zsh', '-fc', 'source "$DOTFILES_DIR/tools/zsh/conf.d/activity.zsh"; activity "$@"', 'test']
 
 
+def context(kind, app, title):
+    return f'\x1b]7501;id={kind}:app={app}:state=idle:title='.encode() + base64.b64encode(title.encode()) + b'\x07'
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    home = Path(tmp).resolve()
+    (home / 'plain').mkdir()
+    (home / 'два слова').mkdir()
+    script = r'''
+        source "$DOTFILES_DIR/tools/zsh/conf.d/terminal-context.zsh"
+        base64() { print base64 >&2; command base64 }
+        tr() { print tr >&2; command tr "$@" }
+        unset ACTIVITY_ENV ACTIVITY_PROD_HOSTS
+        TERM=dumb _terminal_location
+        _terminal_location >/dev/null
+        _terminal_location
+        _terminal_location
+        cd plain && _terminal_location
+        cd '../два слова' && _terminal_location
+        _terminal_location
+        ACTIVITY_ENV=prod
+        _terminal_location
+        _terminal_connection 'ssh user@host'
+        _terminal_location
+        _terminal_location
+        unset ACTIVITY_ENV
+        _terminal_location
+        cd / && _terminal_location
+        [[ $parameters[_terminal_location_osc] != *export* && $parameters[_terminal_location_name] != *export* ]]
+    '''
+    master, slave = pty.openpty()
+    try:
+        proc = sp.run(['zsh', '-efc', script], cwd=home, env=dict(env, HOME=str(home)),
+                      stdout=slave, stderr=sp.PIPE, check=True, timeout=10)
+        os.set_blocking(master, False)
+        raw = os.read(master, 65536)
+    finally:
+        os.close(slave)
+        os.close(master)
+    location = lambda name: context('location', 'shell', name)
+    prod = location('PROD · два слова')
+    expected = (location('~') * 2 + location('plain') + location('два слова') * 2 + prod
+                + context('connection', 'ssh', 'PROD · host')
+                + b'\x1b]7501;id=connection:app=ssh:state=idle\x07\x1b]7501;id=connection:app=ssh:state=clear\x07'
+                + prod * 2 + location('два слова') + location('/'))
+    assert raw == expected, raw
+    assert sorted(proc.stderr.splitlines()) == [b'base64'] * 7 + [b'tr'] * 7, proc.stderr
+print('PASS: 10 location events, 6 encodings, uncached SSH lifecycle')
+
+
 def run(args, code):
     with tempfile.TemporaryFile() as output:
         master, slave = pty.openpty()

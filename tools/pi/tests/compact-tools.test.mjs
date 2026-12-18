@@ -895,7 +895,7 @@ try {
   now += 599;
   for (const tick of timers.values()) tick();
   assert.equal(rows(trace).length, 1, "fast calls must not flash child rows");
-  now += 121;
+  now++;
   for (const tick of timers.values()) tick();
   const childFrame = prefix => trace.render(100).find(line => plain(line).includes(prefix));
   const runningChild = childFrame('… shell · printf');
@@ -932,6 +932,16 @@ try {
   assert.match(rows(trace)[0], /1 search · codex +10\.5 s {3}$/, "the expanded summary shares the full width with its timer");
   assert.match(body(trace), /✓ read[\s\S]*✓ shell ·[\s\S]*✓ edit[\s\S]*Search failed[\s\S]*const calls[\s\S]*script answer/);
   assert.doesNotMatch(body(trace), /Wall time|Output:/);
+
+  const lateTrace = tool("codemode", { code: "text('late');" }, "late-trace");
+  lateTrace.markExecutionStarted();
+  lateTrace.updateResult({ content: [], details: { calls: [] } }, true);
+  now += 710;
+  for (const tick of timers.values()) tick();
+  assert.equal(rows(lateTrace).length, 1);
+  lateTrace.updateResult({ content: [], details: { calls: [nestedBash] } }, true);
+  assert.match(body(lateTrace), /… shell · printf/, "late children appear on their first update");
+  finish(lateTrace, "");
 
   const crowded = tool("codemode", { code: "text('crowded');" }, "crowded-trace");
   crowded.markExecutionStarted();
@@ -1200,7 +1210,7 @@ try {
   const sshTail = [...Array.from({ length: 9 }, (_, i) => `remote line ${i + 4}`), "… 3 earlier lines"];
   ssh.updateResult({ content: [{ type: "text", text: sshOutput }] }, true);
   assert.equal(rows(ssh).length, 1);
-  now += 600;
+  now += 250;
   for (const tick of timers.values()) tick();
   assert.deepEqual(rows(ssh).slice(1).map(row => row.trim()), sshTail);
   assert.doesNotMatch(ssh.render(100).join(""), /\x1b\[32m/);
@@ -1217,7 +1227,7 @@ try {
   quick.markExecutionStarted();
   now += 250;
   quick.updateResult({ content: [{ type: "text", text: "file.txt" }] }, true);
-  assert.equal(rows(quick).length, 1);
+  assert.match(body(quick), /file\.txt/, "the first data at 250 ms is visible immediately");
   finish(quick, "file.txt", false, undefined, 250);
   assert.match(body(quick), /ls$/);
   assert.doesNotMatch(body(quick), /file\.txt/);
@@ -1491,7 +1501,7 @@ try {
   assert.equal(live.render(100).length, idleHeight, "no space reserved before results");
   live.updateResult({ content: [] }, true);
   assert.equal(live.render(100).length, idleHeight, "an empty update adds no rows");
-  now += 599;
+  now += 249;
   live.updateResult({ content: [{ type: "text", text: "first line" }] }, true);
   assert.equal(live.render(100).length, idleHeight, "short runs never flash a live tail");
   now++;
@@ -1522,6 +1532,20 @@ try {
   assert.equal(live.render(100).length, idleHeight, "the live tail disappears when the call finishes");
   live.setExpanded(true);
   assert.match(body(live), /completed/);
+  const late = tool("bash", { command: "sleep 1" }, "late-tail");
+  late.markExecutionStarted();
+  late.updateResult({ content: [] }, true);
+  now += 310;
+  for (const tick of timers.values()) tick();
+  assert.equal(late.render(100).length, idleHeight);
+  late.updateResult({ content: [{ type: "text", text: " \n\t" }] }, true);
+  assert.equal(late.render(100).length, idleHeight);
+  late.updateResult({ content: [{ type: "text", text: "late output" }] }, true);
+  assert.match(body(late), /late output/);
+  late.updateResult({ content: [{ type: "text", text: "exit code: 9" }], isError: true }, false);
+  assert.doesNotMatch(body(late), /late output/);
+  assert.equal(late.rendererState.bashTail, undefined);
+
   const cacheStream = tool("bash", { command: "printf example" }, "cache-stream");
   cacheStream.setExpanded(true);
   cacheStream.updateResult({ content: [{ type: "text", text: "intermediate result" }] }, true);

@@ -1,0 +1,100 @@
+--- a/packages/tui/src/components/editor.ts
++++ b/packages/tui/src/components/editor.ts
+@@ -342,6 +342,11 @@
+ 	// Paste tracking for large pastes
+ 	private pastes: Map<number, string> = new Map();
+ 	private pasteCounter: number = 0;
++	private wrapCache?: {
++		width: number;
++		pasteIds: number[];
++		lines: { text: string; chunks: TextChunk[] | undefined }[];
++	};
+ 
+ 	// Bracketed paste mode buffering
+ 	private pasteBuffer: string = "";
+@@ -511,7 +516,7 @@
+ 	}
+ 
+ 	invalidate(): void {
+-		// No cached state to invalidate currently
++		this.wrapCache = undefined;
+ 	}
+ 
+ 	protected renderTopBorder(width: number, hiddenLineCount: number): string {
+@@ -975,8 +980,30 @@
+ 		}
+ 	}
+ 
++	private wrappedLines(width: number) {
++		const cache = this.wrapCache;
++		const { lines } = this.state;
++		if (
++			cache?.width === width &&
++			cache.lines.length === lines.length &&
++			cache.pasteIds.length === this.pastes.size &&
++			cache.lines.every(({ text }, i) => text === lines[i]) &&
++			cache.pasteIds.every((id) => this.pastes.has(id))
++		) {
++			return cache.lines;
++		}
++
++		const wrapped = lines.map((text) => ({
++			text,
++			chunks: visibleWidth(text) > width ? wordWrapLine(text, width, [...this.segment(text, "grapheme")]) : undefined,
++		}));
++		this.wrapCache = { width, pasteIds: [...this.pastes.keys()], lines: wrapped };
++		return wrapped;
++	}
++
+ 	private layoutText(contentWidth: number): LayoutLine[] {
+ 		const layoutLines: LayoutLine[] = [];
++		const lines = this.wrappedLines(contentWidth);
+ 
+ 		if (this.state.lines.length === 0 || (this.state.lines.length === 1 && this.state.lines[0] === "")) {
+ 			// Empty editor
+@@ -989,12 +1016,10 @@
+ 		}
+ 
+ 		// Process each logical line
+-		for (let i = 0; i < this.state.lines.length; i++) {
+-			const line = this.state.lines[i] || "";
++		for (const [i, { text: line, chunks }] of lines.entries()) {
+ 			const isCurrentLine = i === this.state.cursorLine;
+-			const lineVisibleWidth = visibleWidth(line);
+ 
+-			if (lineVisibleWidth <= contentWidth) {
++			if (!chunks) {
+ 				// Line fits in one layout line
+ 				if (isCurrentLine) {
+ 					layoutLines.push({
+@@ -1009,9 +1034,6 @@
+ 					});
+ 				}
+ 			} else {
+-				// Line needs wrapping - use word-aware wrapping
+-				const chunks = wordWrapLine(line, contentWidth, [...this.segment(line, "grapheme")]);
+-
+ 				for (let chunkIndex = 0; chunkIndex < chunks.length; chunkIndex++) {
+ 					const chunk = chunks[chunkIndex];
+ 					if (!chunk) continue;
+@@ -1816,17 +1838,10 @@
+ 	private buildVisualLineMap(width: number): Array<{ logicalLine: number; startCol: number; length: number }> {
+ 		const visualLines: Array<{ logicalLine: number; startCol: number; length: number }> = [];
+ 
+-		for (let i = 0; i < this.state.lines.length; i++) {
+-			const line = this.state.lines[i] || "";
+-			const lineVisWidth = visibleWidth(line);
+-			if (line.length === 0) {
+-				// Empty line still takes one visual line
+-				visualLines.push({ logicalLine: i, startCol: 0, length: 0 });
+-			} else if (lineVisWidth <= width) {
+-				visualLines.push({ logicalLine: i, startCol: 0, length: line.length });
++		for (const [i, { text, chunks }] of this.wrappedLines(width).entries()) {
++			if (!chunks) {
++				visualLines.push({ logicalLine: i, startCol: 0, length: text.length });
+ 			} else {
+-				// Line needs wrapping - use word-aware wrapping
+-				const chunks = wordWrapLine(line, width, [...this.segment(line, "grapheme")]);
+ 				for (const chunk of chunks) {
+ 					visualLines.push({
+ 						logicalLine: i,
