@@ -1023,6 +1023,16 @@ function bashTail(output: string, columns: number, limit: number): string[] {
   return [...rows.slice(-visible), `… ${hidden} earlier ${hidden === 1 ? "line" : "lines"}`];
 }
 
+type BashLayout = {
+  log: string;
+  width: number;
+  padding: string;
+  colors: Theme["colors"];
+  appearance: Theme["appearance"];
+  background: string;
+  rows: string[];
+};
+
 function cacheLines(render: (width: number) => string[]) {
   let cached: { width: number; lines: string[] } | undefined;
   return {
@@ -1249,6 +1259,7 @@ export default function compactTools(pi: ExtensionAPI) {
       renderShell: "self",
       renderCall(args, theme, context) {
         const expanded = context.expanded;
+        if (bash && (!expanded || context.isError)) delete context.state.bashLayout;
         const running = context.isPartial && context.executionStarted && interactive && active;
         const smooth = expanded && codemode;
         if (running) {
@@ -1515,6 +1526,8 @@ export default function compactTools(pi: ExtensionAPI) {
           ? typeof command === "string" && shellProgram(command) === "ssh" ? sshTailRows : bashTailRows
           : 0;
         if (bash && !tailRows) delete context.state.bashTail;
+        let layout = bash && expanded && !context.isError ? context.state.bashLayout as BashLayout | undefined : undefined;
+        if (bash && (!expanded || !isPartial || context.isError)) delete context.state.bashLayout;
         if (toolName === "bash" && !expanded && !search && !tailRows) return new Text("", 0, 0);
         const details = result.details as { diff?: unknown; patch?: unknown; scopeLabels?: DiffScopeLabels } | undefined;
         const diff = typeof details?.diff === "string" ? clean(details.diff) : undefined;
@@ -1687,7 +1700,16 @@ export default function compactTools(pi: ExtensionAPI) {
           }
           if (bash) {
             const log = theme.fg("toolOutput", output) + (output.includes("\x1b[") ? "\x1b[0m" : "");
-            return output ? paint(["", ...indentedLines(log, padding, width)]) : [];
+            const previous = layout;
+            if (!isPartial) layout = undefined;
+            const background = theme.style("", { bg: expandedBackgrounds[theme.appearance] });
+            if (previous && previous.width === width && previous.padding === padding && previous.colors === theme.colors &&
+              previous.appearance === theme.appearance && previous.background === background && previous.log === log) return previous.rows;
+            const rows = output ? paint(["", ...indentedLines(log, padding, width)]) : [];
+            if (expanded && isPartial && !context.isError) {
+              context.state.bashLayout = layout = { log, width, padding, colors: theme.colors, appearance: theme.appearance, background, rows };
+            }
+            return rows;
           }
           const plain = (text: string) => context.isError ? theme.style(text, toolStatusStyle(theme, "error")) : theme.fg("toolOutput", text);
           const outputLanguage = toolName === "read" && !isPartial && !context.isError ? language : undefined;
