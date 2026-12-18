@@ -19,7 +19,7 @@ name = pathlib.Path(sys.argv[0]).name
 args = sys.argv[1:]
 with open(os.environ['UPD_LOG'], 'a') as out:
     out.write(json.dumps([name, *args]) + '\\n')
-if os.environ.get('UPD_FAIL') == ' '.join([name, *args[:2]]):
+if os.environ.get('UPD_FAIL') in (' '.join([name, *args[:2]]), ' '.join([name, *args])):
     sys.exit(int(os.environ.get('UPD_FAIL_CODE', '7')))
 if os.environ.get('UPD_WAIT') == ' '.join([name, *args[:2]]):
     pathlib.Path(os.environ['UPD_LOG'] + '.waiting').touch()
@@ -216,6 +216,17 @@ class UpdateTest(unittest.TestCase):
         self.assertEqual(default[rebuild + 1:rebuild + 5], [
             ['sudo', *preview], preview, ['sudo', *apply], apply
         ])
+
+    def test_failed_cask_does_not_skip_later_upgrades(self):
+        self.env['UPD_FAIL'] = 'brew upgrade --cask --greedy ghostty'
+        result, calls = self.run_upd()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual([c[3:] for c in calls if c[:3] == ['brew', 'upgrade', '--cask']],
+                         [['--greedy', 'ghostty'], ['--greedy', 'rex-app']])
+        self.assertIn('Failed casks: ghostty', result.stderr.splitlines())
+        self.assertIn('Check casks: 2 outdated', result.stdout)
+        self.assertIn('Upgrade rex-app (', result.stdout)
+        self.assertFalse(any(c[0] == 'softwareupdate' for c in calls))
 
     def test_terminal_activity_transitions_once_per_stage(self):
         plain, plain_calls = self.run_upd()

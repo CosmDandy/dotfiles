@@ -44,12 +44,16 @@ _upd_clt() {
 _upd_casks() {
   local out cask
   local -a outdated failed
+  local -F start=$EPOCHREALTIME
   out=$(NO_COLOR=1 brew outdated --cask --greedy --quiet) || return
   outdated=(${(f)out})
+  printf '    Check casks: %d outdated (%.1fs)\n' "${#outdated}" "$(( EPOCHREALTIME - start ))"
   (( ${#outdated} )) || return 0
   sudo -v || return
   for cask in "${outdated[@]}"; do
+    start=$EPOCHREALTIME
     brew upgrade --cask --greedy "$cask" || failed+=("$cask")
+    printf '    Upgrade %s (%.1fs)\n' "$cask" "$(( EPOCHREALTIME - start ))"
   done
   if (( ${#failed} )); then
     print -u2 -r -- "Failed casks: ${failed[*]}"
