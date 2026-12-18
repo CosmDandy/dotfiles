@@ -1818,8 +1818,10 @@ if [[ -o interactive ]] && (( DP_WARM_AFTER > 0 )); then
     if _dp_cache_dir; then
       rmdir -- $DP_CACHE_DIR/warm.lock(N.mm+5) 2>/dev/null
       if mkdir -- $DP_CACHE_DIR/warm.lock 2>/dev/null; then
-        setopt local_options no_monitor
-        { _dp_snapshot_refresh; rmdir -- $DP_CACHE_DIR/warm.lock } >/dev/null 2>&1 &!
+        () {
+          setopt local_options no_monitor
+          { _dp_snapshot_refresh; rmdir -- $DP_CACHE_DIR/warm.lock } >/dev/null 2>&1 &!
+        }
       fi
     fi
   fi
