@@ -53,8 +53,13 @@ def run(home, script, answers=(), pending=b'', after=b''):
                 after = b''
             if data.count(query) > sent:
                 assert b'ready' in data.split(query)[0] and sent < len(answers), data
-                if answers[sent]:
-                    os.write(fd, answers[sent])
+                answer = answers[sent]
+                if isinstance(answer, list):
+                    for delay, part in answer:
+                        time.sleep(delay)
+                        os.write(fd, part)
+                elif answer:
+                    os.write(fd, answer)
                 sent += 1
         assert termios.tcgetattr(fd) == original, data
     finally:
@@ -102,6 +107,9 @@ lg
         assert b'key=x' in data, data
     data = run(home, 'lg; print waiting-for-key; read -r -k 1 -t 1 key && print key=$key', [None], after=b'x')
     assert b'key=x' in data, data
+    for split in [11, 19]:
+        data = run(home, read_key, [[(0.5, light[:split]), (0.15, light[split:] + b'x')]])
+        assert b'theme-light.yml' in data and b'key=x' in data, data
     data = run(home, 'lg; print rc=$?', [b'\x03'])
     assert b'rc=130' in data and b'theme-' not in data, data
     print('PASS: isolated PTY replies, timeout, input, interrupt, overrides, redirection, pane and expiry')

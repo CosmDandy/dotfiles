@@ -9,12 +9,13 @@ _term_bg_probe() {
     {
         stty -echo -icanon min 1 time 0 || return 2
         zselect -t 0 0 && return 2
-        stty min ${#shortest} || return 2
         print -rn -- $'\e]11;?\e\\'
         zselect -t 60 0 || return 2
+        stty min ${#shortest} || return 2
+        zselect -t 20 0 || return 2
         stty min 1 || return 2
         while (( ${#resp} < 32 )); do
-            sysread -s 1 -t 0.05 c || return 2
+            sysread -s 1 -t 0.2 c || return 2
             resp+=$c
             [[ $c == $'\a' || $resp == *$'\e\\' ]] && break
         done
