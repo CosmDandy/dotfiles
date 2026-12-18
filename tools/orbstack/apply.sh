@@ -34,9 +34,18 @@ apply_orb_config() {
   orb start
 
   local key value current
+  local -A snapshot
+  for key in ${(k)ORB_CONFIG}; do
+    if ! current=$(orb config get "$key") || [[ -z $current ]]; then
+      print -u2 -r -- "Failed to read OrbStack setting: $key"
+      return 1
+    fi
+    snapshot[$key]=$current
+  done
+
   for key in ${(k)ORB_CONFIG}; do
     value="${ORB_CONFIG[$key]}"
-    current="$(orb config get "$key" 2>/dev/null || true)"
+    current="${snapshot[$key]}"
     if [[ "$current" == "$value" ]]; then
       echo "✓ $key = $value"
     else
