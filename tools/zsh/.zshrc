@@ -25,7 +25,9 @@ source "${${(%):-%x}:A:h}/cache-permissions.zsh" || return 1
 # been drawn. A precmd hook cannot do this — precmd runs BEFORE the prompt, so
 # work moved there delays exactly what it was meant to speed up.
 typeset -ga _deferred
-defer() { _deferred+=("${(j: :)@}") }
+typeset -gi _defer_redraw=0 _starship_known=0
+_defer_builtin() { _deferred+=("${(j: :)@}") }
+defer() { _defer_redraw=1; _defer_builtin "$@" }
 _defer_run() {
     emulate -L zsh
     zle -F $1 2>/dev/null          # unregister first: this must never run twice
@@ -33,15 +35,15 @@ _defer_run() {
     # redirection to the SHELL itself, permanently — every later error in the
     # interactive session goes to /dev/null. The group keeps it to this line.
     { exec {1}>&- } 2>/dev/null
-    local cmd
+    local cmd _left=$PROMPT _right=$RPROMPT _width=$COLUMNS
     for cmd in $_deferred; do
         eval $cmd
     done
     _deferred=()
-    # NOTE: the prompt on screen was drawn before any of this existed. Ask zle
-    # to draw it again, or a prompt that depends on what just loaded stays stale
-    # until the next command.
-    zle reset-prompt 2>/dev/null
+    if (( _defer_redraw || ! _starship_known )) ||
+       [[ $_left != "$PROMPT" || $_right != "$RPROMPT" || $_width != $COLUMNS ]]; then
+        zle reset-prompt 2>/dev/null
+    fi
 }
 _defer_arm() {
     emulate -L zsh
@@ -232,7 +234,7 @@ _compinit_run() {
         unset _comp_fresh
     }
 }
-defer _compinit_run
+_defer_builtin _compinit_run
 
 # Navigation
 
@@ -380,7 +382,7 @@ _zinit_load() {
     typeset -g ZSH_AUTOSUGGEST_MANUAL_REBIND=1
     source "$DOTFILES_DIR/tools/zsh/plugins.zsh"
 }
-defer _zinit_load
+_defer_builtin _zinit_load
 
 # conf.d modules
 
@@ -389,12 +391,28 @@ defer _zinit_load
 # care about order. Platform files decide for themselves whether to load.
 for f in "$DOTFILES_DIR/tools/zsh/conf.d/"*.zsh(N); do source "$f"; done
 
-for f in "$DOTFILES_DIR/private/zsh/"*.sh(N-.); do source "$f"; done
+for f in "$DOTFILES_DIR/private/zsh/"*.sh(N-.); do
+    _defer_redraw=1
+    source "$f"
+done
 
 autoload -Uz _zinit
 ((${+_comps})) && _comps[zinit]=_zinit
 
 # External tool integrations
+
+_starship_trim() {
+    local bin=$commands[starship] script suffix digest
+    [[ $bin == /* && $bin != *[^a-zA-Z0-9._/+:-]* ]] || return 0
+    IFS= read -r -d '' script < "$1" && return 0
+    suffix=$'\nPROMPT2="$('"$bin"$' prompt --continuation)"\n'
+    [[ $script == *"$suffix" && $script != *@starship@* ]] || return 0
+    digest=$(print -rn -- "${script//$bin/@starship@}" | openssl dgst -sha256) || return 0
+    local starship_1_28_sha256=69ec06accb7ffd63ed93b0ab26314fedfce4a6164597c3d9a86d7770eef166fc
+    [[ ${digest##* } == $starship_1_28_sha256 ]] || return 0
+    _zsh_cache_write "$1" print -r -- "${script%"$suffix"}" || return 1
+    _starship_known=1
+}
 
 # Cache generated init scripts; Atuin and Starship assign their session IDs when sourced, not
 # when generated.
@@ -410,11 +428,22 @@ _init_cached() {
     # hooks can point into a collected store path.
     local real=${commands[$tool]:A} stamp="$file.src" prev=
     [[ -r $stamp ]] && prev=$(<$stamp)
+    if [[ $tool == starship ]]; then
+        real+=:prompt-v1
+        _starship_known=0
+        if [[ -s $file && $prev == "${real}:trimmed" ]]; then
+            _starship_known=1
+            prev=$real
+        fi
+    fi
     if [[ ! -s $file || $prev != $real ]]; then
-        if _zsh_cache_write "$file.new" "$@" 2>/dev/null; then
-            mv -f "$file.new" "$file"
+        if _zsh_cache_write "$file.new" "$@" 2>/dev/null &&
+           { [[ $tool != starship ]] || _starship_trim "$file.new" 2>/dev/null } &&
+           mv -f "$file.new" "$file"; then
+            [[ $tool == starship && $_starship_known == 1 ]] && real+=:trimmed
             _zsh_cache_write "$stamp" print -r -- "$real"
         else
+            [[ $tool == starship ]] && _starship_known=0
             rm -f "$file.new"
             eval "$("$@")"      # cache unusable: fall back to the old way
             return 0
@@ -586,10 +615,10 @@ _atuin_setup() {
     # Install the widget override from `conf.d/atuin.zsh` after Atuin creates its widgets.
     _atuin_inline_height
 }
-defer _atuin_setup
+_defer_builtin _atuin_setup
 
 # NOTE: Deferred direnv first sees `.envrc` at the next prompt.
-defer _init_cached direnv direnv hook zsh
+_defer_builtin _init_cached direnv direnv hook zsh
 
 # Run Bash-style completion registration after `compinit`.
 _bashcomp_init() {
@@ -612,8 +641,8 @@ _bashcomp_init() {
         [[ -s "$af" ]] && source "$af"
     fi
 }
-defer _bashcomp_init
-defer '(( $+functions[_zsh_autosuggest_start] )) && _zsh_autosuggest_start'
+_defer_builtin _bashcomp_init
+_defer_builtin '(( $+functions[_zsh_autosuggest_start] )) && _zsh_autosuggest_start'
 
 # Everything queued with `defer` runs from here, once the first prompt is on
 # screen. Last line of the file on purpose: whatever is queued after this point
