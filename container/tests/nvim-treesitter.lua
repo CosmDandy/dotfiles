@@ -11,14 +11,15 @@ local function task(name, langs)
 				error("timeout")
 			end
 			if langs then
-				installed = vim.deepcopy(langs)
+				vim.list_extend(installed, langs)
 			end
 			return failure ~= name
 		end,
 	}
 end
 package.loaded["nvim-treesitter"] = {
-	install = function(langs)
+	install = function(langs, opts)
+		assert(opts.force and (#installed == 0 or #langs == 1 and langs[1] == "python"))
 		return task("install", langs)
 	end,
 	update = function()
@@ -47,18 +48,19 @@ assert(#calls == 0 and not package.loaded["plugins.treesitter"])
 vim.treesitter.language.add = function(lang)
 	return lang ~= failure
 end
-for _ = 1, 2 do
-	calls = {}
-	vim.cmd("TSInstallMissing")
-	assert(#installed == 38)
-	assert(vim.deep_equal(calls, { "install", "install:wait", "check" }))
-end
+vim.cmd("TSInstallMissing")
+assert(#installed == 38)
+assert(vim.deep_equal(calls, { "check", "install", "install:wait", "check" }))
+calls = {}
+vim.cmd("TSInstallMissing")
+assert(vim.deep_equal(calls, { "check", "check" }))
+assert(table.remove(installed, 1) == "python")
 local sync = require("plugins.treesitter").install
 calls = {}
 sync(true)
-assert(vim.deep_equal(calls, { "install", "install:wait", "update", "update:wait", "check" }))
+assert(vim.deep_equal(calls, { "check", "install", "install:wait", "update", "update:wait", "check" }))
 for _, cause in ipairs({ "install", "update", "timeout", "yaml", "missing" }) do
-	calls, failure = {}, cause
+	calls, failure, installed = {}, cause, {}
 	local ok, err = pcall(sync, true)
 	assert(not ok)
 	if cause == "missing" then

@@ -41,19 +41,24 @@ local ensure = {
 
 local ts = require 'nvim-treesitter'
 
-local function install(update)
-  local success = ts.install(ensure):wait(600000)
-  if update and success then
-    success = ts.update():wait(600000)
-  end
+local function missing()
   local installed = ts.get_installed 'parsers'
-  local absent = vim.tbl_filter(function(lang)
+  return vim.tbl_filter(function(lang)
     if not vim.list_contains(installed, lang) then
       return true
     end
     local ok, loaded = pcall(vim.treesitter.language.add, lang)
     return not (ok and loaded)
   end, ensure)
+end
+
+local function install(update)
+  local absent = missing()
+  local success = #absent == 0 or ts.install(absent, { force = true }):wait(600000)
+  if update and success then
+    success = ts.update():wait(600000)
+  end
+  absent = missing()
   assert(#absent == 0, 'Missing Treesitter parsers: ' .. table.concat(absent, ', '))
   assert(success, 'Treesitter parser maintenance failed')
 end
