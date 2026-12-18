@@ -113,8 +113,6 @@ local apps = {
 	npm = "npm",
 	npx = "npx",
 }
-local dots = { "⠋", "⠙", "⠸", "⠴", "⠦", "⠇" }
-local phase = 1
 local icons = { deploy = "↑", download = "↓", sync = "⟳" }
 local shells = { zsh = true, bash = true, sh = true, fish = true }
 local priority = { error = 4, blocked = 3, working = 2, done = 1 }
@@ -258,6 +256,12 @@ local function context(block)
 	return name, prod
 end
 
+local function showDuration(item)
+	return timed[item.app]
+		or (item.app == "docker" and item.key == "build")
+		or ((item.app == "gh" or item.app == "glab" or item.app == "gitlab") and item.key == "ci")
+end
+
 local function caption(block, manual, item, width)
 	local name, prod = context(block)
 	local host = block.ssh
@@ -296,18 +300,8 @@ local function caption(block, manual, item, width)
 			local seconds = os.time() - item.started
 			if item.progress then
 				suffix = " · " .. item.progress .. "%"
-			elseif
-				state == "working"
-				and apps[app]
-				and seconds >= 1
-				and not (label == "Ansible" and item.msg:match("Task %d+/%d+"))
-			then
-				suffix = " " .. dots[phase]
 			end
-			local long = timed[app]
-				or (app == "docker" and item.key == "build")
-				or ((app == "gh" or app == "glab" or app == "gitlab") and item.key == "ci")
-			if long and seconds >= 60 then
+			if showDuration(item) and seconds >= 60 then
 				suffix = suffix .. " · " .. duration(seconds)
 			end
 		end
@@ -387,13 +381,16 @@ local function render(sid)
 							if current and focused and rank > score then
 								best, score = item, rank
 							end
-							if item.state == "done" or (current and (item.state ~= "error" or visible)) then
+							if item.state == "done" or (current and visible and item.state == "error") then
 								ticking = true
 							end
 						end
 					end
 				end
 			end
+		end
+		if best and not manual and showDuration(best) and (best.state == "working" or best.state == "blocked") then
+			ticking = true
 		end
 		local name = selected and caption(selected, manual, best, width) or manual or ""
 		local target = name == "" and default or name
@@ -473,8 +470,7 @@ rex.after(0, function()
 		refresh(session.session_id)
 	end
 end)
-rex.every(0.2, function()
-	phase = phase % #dots + 1
+rex.every(1, function()
 	for sid, view in pairs(sessions) do
 		if view.ticking and not pending[sid] then
 			render(sid)

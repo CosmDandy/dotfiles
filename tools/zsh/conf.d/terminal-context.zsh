@@ -11,16 +11,9 @@ _terminal_context() {
 _terminal_location() {
     emulate -L zsh
     [[ -t 1 && $TERM != dumb ]] || return 0
-    local name=${PWD:t} branch
+    local name=${PWD:t}
     [[ $PWD == $HOME ]] && name='~'
     [[ -n $name ]] || name=/
-    if (( $+commands[git] )); then
-        branch=$(command git symbolic-ref -q --short HEAD 2>/dev/null || command git rev-parse --short HEAD 2>/dev/null)
-        case $branch in
-            ''|main|master) ;;
-            *) name+=" · $branch" ;;
-        esac
-    fi
     [[ $ACTIVITY_ENV == prod ]] && name="PROD · $name"
     if [[ -n $_terminal_connected ]]; then
         printf '\033]7501;id=connection:app=ssh:state=idle\007\033]7501;id=connection:app=ssh:state=clear\007'

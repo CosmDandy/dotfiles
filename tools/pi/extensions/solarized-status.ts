@@ -67,8 +67,7 @@ function footerModelName(model: ExtensionContext["model"]): string {
   return model?.name ?? model?.id ?? "No model";
 }
 
-function ribbonRows([left, activity, limits]: [string, string, string], columns: number): string[] {
-  const right = [activity, limits].filter(Boolean).join(ribbonSeparator);
+function ribbonRows(left: string, right: string, columns: number): string[] {
   if (!right) return [left];
   const gap = columns - visibleWidth(left) - visibleWidth(right);
   return gap >= 2 ? [left + " ".repeat(gap) + right] : [left, right];
@@ -519,22 +518,30 @@ export default function (pi: ExtensionAPI) {
           const palette = lightColor === undefined ? darkNotice : lightNotice;
           const notice = warning && theme.style(warning.left, { fg: warning.risk ? palette.risk : palette.warn });
           if (layout && layout.line === line && layout.columns === columns && layout.lightColor === lightColor && layout.notice === notice) return layout.rows;
-          const withIndicators = (left: string) => {
+          const withIndicators = (left: string, reserved = 0) => {
             if (!warning && !fleetLabel) return left;
             const fleet = fleetLabel?.includes("?") ? theme.fg("warning", fleetLabel) : fleetLabel ? `${ribbonGray}${fleetLabel}\x1b[0m` : "";
             const join = (...parts: string[]) => parts.filter(Boolean).join(ribbonSeparator);
             const full = warning ? theme.style(warning.left + " to compact", { fg: warning.risk ? palette.risk : palette.warn }) : "";
             const all = join(left, full, fleet);
-            if (visibleWidth(all) <= innerWidth) return all;
-            let tail = join(notice ?? "", fleet);
-            if (visibleWidth(tail) > innerWidth) tail = notice ?? fleet;
+            const width = visibleWidth(all);
+            if (width + reserved <= innerWidth) return all;
+            const short = fleet.replace(/ agents? /, " ");
+            const compact = join(left, full, short);
+            const compactWidth = visibleWidth(compact);
+            if (compactWidth + reserved <= innerWidth) return compact;
+            if (width <= innerWidth) return all;
+            if (compactWidth <= innerWidth) return compact;
+            let tail = join(notice ?? "", short);
+            if (visibleWidth(tail) > innerWidth) tail = notice ?? short;
             const room = innerWidth - visibleWidth(tail) - visibleWidth(ribbonSeparator);
             return room >= 4 ? join(truncateToWidth(left, room), tail) : tail;
           };
           let rows: string[];
           if (hasSegments) {
             const [left, activity, limits] = JSON.parse(line);
-            rows = ribbonRows([withIndicators(left), activity, limits], innerWidth);
+            const right = [activity, limits].filter(Boolean).join(ribbonSeparator);
+            rows = ribbonRows(withIndicators(left, right ? visibleWidth(right) + 2 : 0), right, innerWidth);
           } else {
             rows = line.split("\n");
             const row = rows[0];
@@ -543,8 +550,8 @@ export default function (pi: ExtensionAPI) {
               ? [...row.matchAll(/ {2,}/g)].reduce<RegExpMatchArray | undefined>((longest, match) =>
                 !longest || match[0].length > longest[0].length ? match : longest, undefined) : undefined;
             if (gap?.index !== undefined) {
-              const left = withIndicators(row.slice(0, gap.index));
               const right = row.slice(gap.index + gap[0].length);
+              const left = withIndicators(row.slice(0, gap.index), visibleWidth(right) + 1);
               const size = innerWidth - visibleWidth(left) - visibleWidth(right);
               if (size > 0) rows[0] = left + " ".repeat(size) + right;
               else if (fleetLabel || warning) rows = right ? [left, right] : [left];

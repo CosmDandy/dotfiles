@@ -89,10 +89,7 @@ rex.after(0,function() log('ready') end)
 for _, scene in ipairs(rex.args.scenes) do
     local item = { app = scene[1], state = 'working', msg = '', title = '' }
     item.started = os.time() - 2
-    for i, symbol in ipairs({ "⠋", "⠙", "⠸", "⠴", "⠦", "⠇" }) do
-        phase = i
-        assert(caption({}, nil, item, 24) == scene[2] .. ' ' .. symbol .. marker, scene[1])
-    end
+    assert(caption({}, nil, item, 24) == scene[2] .. marker, scene[1])
     item.progress = 65
     assert(caption({}, nil, item, 24) == scene[2] .. ' · 65%' .. marker, scene[1])
     item.started = os.time() - 70
@@ -115,9 +112,7 @@ end
         status(second, 'blocked')
         wait(lambda: labels()[2] == 'Review')
         status(first, 'working', msg='Fix auth')
-        wait(lambda: labels()[1].startswith('pi · Fix auth '))
-        frame = labels()[1]
-        wait(lambda: labels()[1].startswith('pi · Fix auth ') and labels()[1] != frame)
+        wait(lambda: labels()[1] == 'pi · Fix auth')
         status(first, 'done')
         wait(lambda: labels()[1] == 'pi')
         status(first, 'done')
@@ -145,8 +140,8 @@ end
         status(first, 'done', 'glab', 'ci')
         wait(lambda: labels()[1] == 'GitLab')
         status(first, 'idle', 'glab', 'ci')
-        status(first, 'idle', 'shell', 'location', title='backend · feat/auth')
-        wait(lambda: labels()[1] == 'backend · feat/auth')
+        status(first, 'idle', 'shell', 'location', title='frontend')
+        wait(lambda: labels()[1] == 'frontend')
         status(first, 'idle', 'ssh', 'connection', title='PROD · db-01')
         wait(lambda: labels()[1] == '⚠ PROD · db-01')
         status(first, 'idle', 'shell', 'location', title='backend')
@@ -162,11 +157,11 @@ end
         for app, label in [('nix', 'Nix'), ('brew', 'Homebrew'), ('softwareupdate', 'Command Line Tools'),
                            ('mas', 'App Store'), ('apt-get', 'APT'), ('nvim', 'Neovim'), ('zinit', 'zinit')]:
             status(first, 'working', app, 'upd')
-            wait(lambda: re.sub(r' [⠋⠙⠸⠴⠦⠇]$', '', labels()[1]) == label)
+            wait(lambda: labels()[1] == label)
         status(first, 'clear', 'zinit', 'upd')
         wait(lambda: labels()[1] == 'backend')
         status(first, 'working', 'nix', 'upd')
-        wait(lambda: labels()[1].split(' ', 1)[0] == 'Nix')
+        wait(lambda: labels()[1] == 'Nix')
         status(first, 'done', 'upd', 'upd')
         wait(lambda: labels()[1] == 'upd')
         wait(lambda: labels()[1] == 'backend')
@@ -177,17 +172,17 @@ end
         repo = Path(tmp, 'project')
         sp.run(['git', 'init', '-q', '-b', 'feat/test', repo], check=True)
         execute(f'cd {repo}; source {shlex.quote(str(root / "tools/zsh/conf.d/terminal-context.zsh"))}')
-        wait(lambda: labels()[1] == 'project · feat/test')
+        wait(lambda: labels()[1] == 'project')
         execute('ACTIVITY_PROD_HOSTS=db-01; _terminal_connection "ssh -p 2222 user@db-01"; sleep 2')
         wait(lambda: labels()[1] == '⚠ PROD · db-01')
-        wait(lambda: labels()[1] == 'project · feat/test')
+        wait(lambda: labels()[1] == 'project')
         watcher.terminate()
         watcher.wait(timeout=5)
         watcher = sp.Popen(watcher.args, env=env)
-        execute('git symbolic-ref HEAD refs/heads/main')
+        execute('mkdir src && cd src')
+        wait(lambda: labels()[1] == 'src')
+        execute('cd ..')
         wait(lambda: labels()[1] == 'project')
-        execute('git symbolic-ref HEAD refs/heads/feat/test')
-        wait(lambda: labels()[1] == 'project · feat/test')
         execute(f'nvim -u NONE -i NONE -c "luafile {root}/tools/nvim/lua/config/options.lua" main.go')
         wait(lambda: labels()[1] == 'nvim · main.go')
         execute(':tabnew')
@@ -197,7 +192,7 @@ end
         execute(':setfiletype oil')
         wait(lambda: labels()[1] == 'nvim')
         execute(':qa!')
-        wait(lambda: labels()[1] == 'project · feat/test')
+        wait(lambda: labels()[1] == 'project')
         print('PASS: native Rex events, focus, deduplication, timers, SSH, Git, Neovim, manual labels and restoration')
         Path(tmp, '.dotfiles').symlink_to(root)
         socket = tmp + '/tmux.sock'
@@ -211,27 +206,27 @@ end
             mux('new-window', '-d', '/bin/zsh -f')
             wait(lambda: mux('list-panes', '-a', '-F', '#{pane_pipe}').splitlines() == ['1', '1'])
             send('%0', f'source {root}/tools/zsh/conf.d/terminal-context.zsh')
-            wait(lambda: labels()[1] == 'project · feat/test')
+            wait(lambda: labels()[1] == 'project')
             assert mux('show-environment', '-g', 'PI_PROGRAM_STATUS') == 'PI_PROGRAM_STATUS=1'
             mux('split-window', '-d', '/bin/zsh -f')
             send('%2', r"printf '\033]7501;app=terraform:state=working\007'")
             mux('select-pane', '-t', '%2')
-            wait(lambda: labels()[1].startswith('Terraform'))
+            wait(lambda: labels()[1] == 'Terraform')
             mux('select-pane', '-t', '%0')
-            wait(lambda: labels()[1] == 'project · feat/test')
+            wait(lambda: labels()[1] == 'project')
             send('%1', r"printf '\033]7501;app=pi:state=blocked\033\\'")
             wait(lambda: log.read_text().splitlines()[-1] == first)
-            assert labels()[1] == 'project · feat/test'
+            assert labels()[1] == 'project'
             mux('select-window', '-t', ':2')
             wait(lambda: labels()[1] == 'pi')
             mux('select-window', '-t', ':1')
-            wait(lambda: labels()[1] == 'project · feat/test')
+            wait(lambda: labels()[1] == 'project')
             send('%0', f'source {root}/tools/zsh/conf.d/activity.zsh; nix() {{ sleep 3; }}; activity nix build')
-            wait(lambda: labels()[1].startswith('Nix'))
+            wait(lambda: labels()[1] == 'Nix')
             mux('select-window', '-t', ':2')
             wait(lambda: labels()[1] == 'pi')
             mux('detach-client', '-s', mux('display-message', '-p', '#{session_id}'))
-            wait(lambda: labels()[1] == 'project · feat/test')
+            wait(lambda: labels()[1] == 'project')
             before = log.read_text()
             assert not mux('list-clients')
             send('%1', r"printf '\033]7501;app=pi:state=error\007'; tmux wait-for -S emitted")
@@ -240,7 +235,7 @@ end
             execute(f'HOME={tmp} tmux -S {socket} attach')
             wait(lambda: labels()[1] == 'tmux')
             send('%1', r"printf '\033]7501;app=pi:state=working\007'")
-            wait(lambda: labels()[1].startswith('pi '))
+            wait(lambda: labels()[1] == 'pi')
             assert log.read_text() == before
             print('PASS: tmux visible and hidden windows, splits, detach and reattach without replay')
         finally:

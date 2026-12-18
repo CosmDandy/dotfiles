@@ -291,7 +291,7 @@ try {
   assert.doesNotMatch(top(24), /5\.9k/);
   events.emit("dotfiles:fleet-footer", { label: "2 agents ↓" });
   await waitForRibbon(/medium · 5\.9k to compact · 2 agents ↓/);
-  await waitForRibbon(/5\.9k · 2 agents ↓/, 30);
+  await waitForRibbon(/5\.9k · 2 ↓/, 30);
   events.emit("dotfiles:fleet-footer", {});
   editor.handleInput("a");
   assert.equal(editor.render(36).length, 3);
@@ -358,11 +358,14 @@ try {
     assert.match(fleetFrame()[0], /^ {3}GPT-6\.1 SOL · medium · 2 agents ↓ +$/);
     assert.equal(fleetFrame().length, idleFrame.length);
     assert.doesNotMatch(top(), /agents ↓/);
-    assert.match(fleetFrame(30)[0], /2 agents ↓/);
+    assert.match(fleetFrame(30)[0], /2 ↓/);
     assert.ok(footer.render(30).every(row => visibleWidth(row) <= 30));
     first.status = "complete";
     fleetState.activeAsyncCapacity.used = 1;
     roster.refresh();
+    assert.match(fleetFrame(38)[0], /medium · 1 agent ↓ +$/);
+    assert.match(fleetFrame(37)[0], /medium · 1 ↓ +$/);
+    assert.match(fleetFrame(12)[0], /1 ↓/);
     assert.match(fleetFrame()[0], / · 1 agent ↓ +$/);
     second.status = "complete";
     // The just-finished run can still occupy a slot in the latest capacity snapshot.
@@ -400,6 +403,7 @@ try {
 
     mountFleetSummary(["  2 active agents · 1 waiting · ↓/← to inspect"]);
     assert.match(fleetFrame()[0], /2 agents · \? 1 ↓/);
+    assert.match(fleetFrame(30)[0], /2 · \? 1 ↓/);
     mountFleetSummary([themes.theme.fg("muted", "  0 active agents · ↓/← to inspect")]);
     assert.deepEqual({ retainedCapacity, narrowCapacity, explicitZero: fleetFrame() },
       { retainedCapacity: idleFrame, narrowCapacity: narrowIdleFrame, explicitZero: idleFrame });
