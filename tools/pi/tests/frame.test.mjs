@@ -791,6 +791,18 @@ try {
     assert.match(ribbon, /GPT-6.1 SOL/);
     assert.match(ribbon, /◎ 20% · .*22%.* · .*9%/);
     assert.doesNotMatch(ribbon, /[◉○] \d+/);
+    const beforeResize = providerScans;
+    for (const columns of [150, 128, 112, 106]) {
+      assert.match(footer.render(columns).map(plain).join(""), /◎ 20%/);
+    }
+    assert.equal(providerScans, beforeResize);
+    await waitForRibbon(/^(?![\s\S]*◎)[\s\S]*22%/, 105);
+    for (const columns of [104, 100, 91, 80, 105]) {
+      assert.doesNotMatch(footer.render(columns).map(plain).join(""), /◎/);
+    }
+    assert.equal(providerScans, beforeResize + 1);
+    await waitForRibbon(/◎ 20%/, 106);
+    assert.equal(providerScans, beforeResize + 2);
   } finally {
     sessionName = undefined;
     ctx.sessionManager.getBranch = getBranch;
