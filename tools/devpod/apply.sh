@@ -69,7 +69,7 @@ apply_devpod_config() {
   # fail activation.
   if devpod provider list 2>/dev/null | grep -q "kvt-d-01-ssh"; then
     echo "✓ provider kvt-d-01-ssh"
-  elif devpod provider add ssh --name kvt-d-01-ssh -o HOST=kvt-d-01; then
+  elif devpod provider add ssh --name kvt-d-01-ssh -o HOST=kvt-vm-dev; then
     echo "→ provider kvt-d-01-ssh добавлен"
   else
     echo "⊘ provider kvt-d-01-ssh пропущен (нет ~/.ssh/config или хост недоступен)"

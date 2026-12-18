@@ -27,7 +27,6 @@
       "onyx"
       "betterdisplay"
       "nikitabobko/tap/aerospace"
-      "spokenly"
       "tailscale-app"
     ];
     brews = [
