@@ -170,6 +170,83 @@ test('Markdown wraps prose on a hard line following an inline image', async () =
   assert.equal(lines.slice(1).map(row => stripVTControlCharacters(row).trim()).join(' '), prose);
 });
 
+test('assistant commentary uses the margin and only a final answer gets a horizontal rule', async () => {
+  const { AssistantMessageComponent } = await load('pi-coding-agent/dist/modes/interactive/components/assistant-message.js');
+  const themes = await load('pi-coding-agent/dist/modes/interactive/theme/theme.js');
+  const { visibleWidth } = await load('pi-tui/dist/index.js');
+  const text = (text, phase) => ({ type: 'text', text, textSignature: phase && JSON.stringify({ v: 1, id: 'm', phase }) });
+  const message = (stopReason, ...content) => ({ role: 'assistant', stopReason, content });
+  const plain = rows => rows.map(row => stripVTControlCharacters(row).trimEnd());
+  const comment = text('Checking 界 and wrapping.', 'commentary');
+  const answer = text('Found `it`.', 'final_answer');
+  const call = { type: 'toolCall', id: 'a', name: 'read', arguments: {} };
+  const component = new AssistantMessageComponent(undefined, true, undefined, '');
+  for (const mode of ['dark', 'light']) {
+    const path = fileURLToPath(new URL(`../themes/solarized-${mode}.json`, import.meta.url));
+    themes.setThemeInstance(themes.loadThemeFromPath(path, 'truecolor'));
+    component.invalidate();
+    assert.equal(themes.theme.getFgAnsi('toolTitle'), themes.theme.getFgAnsi('muted'));
+    component.updateContent(message('pending', text(comment.text)), true);
+    const pending = component.render(16);
+    assert.ok(pending.length >= 3 && plain(pending).slice(1).every(row => row.startsWith('│')));
+    assert.ok(pending.every(row => visibleWidth(row) <= 16));
+    assert.equal(component.render(16), pending);
+    component.updateContent(message('toolUse', comment, call), false);
+    const progress = component.render(44);
+    assert.deepEqual(plain(progress), ['', '│' + comment.text]);
+    assert.ok(progress[1].includes(themes.theme.getFgAnsi('text')));
+    assert.doesNotMatch(progress.join(''), /\x1b\]133;/);
+    component.updateContent(message('stop', comment, answer, text('Next.')));
+    const mixed = component.render(44);
+    assert.deepEqual(plain(mixed), ['', '│' + comment.text, ' ' + '─'.repeat(42), ' Found it.', ' Next.']);
+    assert.ok(mixed[2].includes(themes.theme.getFgAnsi('mdCode')));
+    assert.ok(mixed[3].includes(themes.theme.fg('mdCode', 'it')));
+    assert.ok(!mixed[4].includes(themes.theme.getFgAnsi('text')));
+    component.updateContent(message('stop', { type: 'thinking', thinking: 'hidden' }, answer));
+    const final = component.render(24);
+    assert.deepEqual(plain(final), [' ' + '─'.repeat(22), ' Found it.']);
+    assert.match(final[0], /^\x1b\]133;A\x07/);
+    assert.match(final[1], /^\x1b\]133;B\x07\x1b\]133;C\x07/);
+    assert.equal(plain(component.render(40))[0], ' ' + '─'.repeat(38));
+    for (const reason of ['toolUse', 'stop']) {
+      component.updateContent(message(reason, text('See [docs](https://example.com) now.')));
+      const row = component.render(64)[1];
+      const label = row.slice(0, row.indexOf('docs'));
+      const fg = label.match(/\x1b\[(?:38;[\d;]+|39|0)m/g)?.at(-1);
+      assert.equal(fg, themes.theme.getFgAnsi('mdLink'), mode + ': link color must win over prose');
+    }
+  }
+  component.setOutputPad(0);
+  component.updateContent(message('stop', text('Untagged')));
+  assert.deepEqual(plain(component.render(12)), ['─'.repeat(12), 'Untagged']);
+  for (const reason of ['error', 'aborted', 'length']) {
+    component.updateContent(message(reason, answer));
+    assert.match(plain(component.render(40))[1], /^│Found/);
+    assert.doesNotMatch(plain(component.render(40)).join(''), /──/);
+  }
+  component.updateContent(message('toolUse', call));
+  assert.deepEqual(component.render(40), []);
+});
+
+test('Vim yanks assistant text, not its margin or divider', async () => {
+  const { AssistantMessageComponent } = await load('pi-coding-agent/dist/modes/interactive/components/assistant-message.js');
+  const { VimTranscript } = await load('pi-coding-agent/dist/modes/interactive/vim-transcript.js');
+  const { initTheme } = await load('pi-coding-agent/dist/modes/interactive/theme/theme.js');
+  initTheme('dark', false);
+  const viewport = { scrollTop: 0, viewportHeight: 20, scrollTo() {} };
+  const chat = new VimTranscript(() => viewport, () => 0, () => {}, () => {}, assert.fail);
+  const copies = [];
+  chat.copyText = text => copies.push(text.trim());
+  for (const [stopReason, text] of [['toolUse', 'Checking'], ['stop', 'Done']]) {
+    chat.addChild(new AssistantMessageComponent({ role: 'assistant', stopReason, content: [{ type: 'text', text }] }));
+  }
+  chat.render(32);
+  assert.equal(chat.enter(), true);
+  chat.focused = true;
+  for (const key of ['y', 'k', 'y', '\r', 'y']) chat.handleInput(key);
+  assert.deepEqual(copies, ['Done', 'Checking', 'Checking']);
+});
+
 test('fullscreen drag copies text across display wraps without copying margins', async () => {
   const { AssistantMessageComponent } = await load('pi-coding-agent/dist/modes/interactive/components/assistant-message.js');
   const { CustomMessageComponent } = await load('pi-coding-agent/dist/modes/interactive/components/custom-message.js');
@@ -210,11 +287,20 @@ test('fullscreen drag copies text across display wraps without copying margins',
   const second = 'Final paragraph.';
   ui.start();
   try {
-    const assistant = new AssistantMessageComponent({ role: 'assistant', content: [{ type: 'text', text: paragraph + '\n\n' + second }] });
+    const content = [{ type: 'text', text: paragraph + '\n\n' + second }];
+    const assistant = new AssistantMessageComponent({ role: 'assistant', stopReason: 'toolUse', content });
+    show(assistant);
+    drag(point('│Start'), point(second, true), plain + '\n\n' + second);
+    assistant.updateContent({ role: 'assistant', stopReason: 'stop', content });
     show(assistant);
     assert.notEqual(point('Start').split(';')[1], point('end.').split(';')[1], 'the paragraph spans screen rows');
     drag(point('Start'), point(second, true), plain + '\n\n' + second);
     drag(point('end.', true), point('beta'), plain.slice(plain.indexOf('beta')));
+    const conversation = new Container();
+    conversation.addChild(new AssistantMessageComponent({ role: 'assistant', stopReason: 'toolUse', content: [{ type: 'text', text: 'Progress' }] }));
+    conversation.addChild(assistant);
+    show(conversation);
+    drag(point('Progress'), point(second, true), 'Progress\n\n' + plain + '\n\n' + second);
     term.columns = 96;
     show(assistant);
     drag(point('Start'), point(second, true), plain + '\n\n' + second);
@@ -256,7 +342,7 @@ test('fullscreen drag copies text across display wraps without copying margins',
     const source = ['if ready:', '\tprint("' + longWord + '")', '', '    next_step()'].join('\n');
     for (const language of ['python', 'bash', 'not-a-language', '']) {
       const text = ['Before', '', fence + language, source, fence, '', 'After', '', fence, 'separate', fence].join('\n');
-      show(new AssistantMessageComponent({ role: 'assistant', content: [{ type: 'text', text }] }));
+      show(new AssistantMessageComponent({ role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text }] }));
       const screen = ui.getScreenLines().map(stripVTControlCharacters);
       assert.ok(!screen.join('\n').includes(fence));
       const column = needle => screen.find(line => line.includes(needle)).indexOf(needle);
@@ -647,14 +733,13 @@ test('the folded status editor frees two rows and Jump to latest uses the existi
     assert.fail(`Unexpected editor frame:\n${frame}`);
   }
   const row = (frame, text) => frame.split('\n').findIndex(line => line.includes(text)) + 1;
-  const click = (frame, text) => {
-    const y = row(frame, text);
-    assert.ok(y > 0, `Cannot click ${text}:\n${frame}`);
+  const click = y => {
+    assert.ok(y > 0);
     send('-l', `\x1b[<0;6;${y}M\x1b[<0;6;${y}m`);
   };
   const open = frame => frame.includes('╭─') && frame.includes('╰─');
-  const line = '─'.repeat(12);
-  const folded = frame => !frame.includes('╭─') && !frame.includes('╰─') && frame.includes(line);
+  const editorRow = frame => row(frame, 'Pane fixture') - 1;
+  const folded = frame => !open(frame) && frame.split('\n')[editorRow(frame) - 1]?.includes('─'.repeat(12));
   try {
     mkdirSync(join(agent, 'bin'), { recursive: true });
     symlinkSync(process.env.PI_TEST_STATUSLINE ?? join(homedir(), '.pi', 'agent', 'bin', 'solarized-statusline'),
@@ -678,9 +763,9 @@ test('the folded status editor frees two rows and Jump to latest uses the existi
     const scrolled = await waitFor(frame => folded(frame) && row(frame, 'Answer:') > row(narrow, 'Answer:'));
     const label = 'Jump to latest ↓';
     const y = row(scrolled, label);
-    assert.equal(y, row(scrolled, line) - 1, scrolled);
+    assert.equal(y, editorRow(scrolled) - 1, scrolled);
     assert.equal(scrolled.split('\n')[y - 1], label.padStart(36));
-    assert.equal(row(scrolled, line), row(narrow, line));
+    assert.equal(editorRow(scrolled), editorRow(narrow));
     assert.equal(narrow.split('\n')[y - 1].trim(), '');
     const styled = () => tmux('capture-pane', '-e', '-p', '-t', pane).split('\n')[y - 1];
     const muted = styled();
@@ -692,7 +777,7 @@ test('the folded status editor frees two rows and Jump to latest uses the existi
     await waitFor(frame => !frame.includes(label) && row(frame, 'Answer:') === row(initial, 'Answer:'));
     send('-l', '\x1b[<64;5;4M');
     const again = await waitFor(frame => folded(frame) && frame.includes(label));
-    click(again, line);
+    click(editorRow(again));
     send('-l', 'x');
     const restored = await waitFor(frame => open(frame) && frame.includes('│ x'));
     assert.equal(row(restored, 'Answer:'), row(again, 'Answer:'));
@@ -705,7 +790,7 @@ test('the folded status editor frees two rows and Jump to latest uses the existi
     send('i');
     await waitFor(frame => folded(frame) && !frame.includes('VISUAL') && !frame.includes('NORMAL'));
     send('Escape');
-    click(await waitFor(frame => folded(frame) && frame.includes('NORMAL')), line);
+    click(editorRow(await waitFor(frame => folded(frame) && frame.includes('NORMAL'))));
     await waitFor(frame => folded(frame) && !frame.includes('NORMAL') && frame.includes('Second paragraph.'));
     send('-l', '\x1b[<64;5;4M');
     await waitFor(frame => frame.includes(label));
@@ -716,10 +801,10 @@ test('the folded status editor frees two rows and Jump to latest uses the existi
     send('-l', '\x1b[<0;15;' + arrowRow + 'M\x1b[<0;15;' + arrowRow + 'm');
     await waitFor(frame => !frame.includes(arrow) && frame.includes('paragraph.'));
     tmux('resize-window', '-t', pane, '-x', '115');
-    await waitFor(frame => folded(frame) && frame.includes('─'.repeat(100)));
+    await waitFor(frame => folded(frame) && frame.split('\n')[editorRow(frame) - 1].includes('─'.repeat(100)));
     send('-l', 'draft');
     const draft = await waitFor(frame => open(frame) && frame.includes('│ draft'));
-    click(draft, 'Second paragraph.');
+    click(row(draft, 'Second paragraph.'));
     send('Escape');
     await waitFor(frame => open(frame) && frame.includes('NORMAL') && frame.includes('│ draft'));
     send('i');
@@ -826,6 +911,7 @@ test('fullscreen Vim navigation operates on the real transcript and preserves th
     const footerStyle = frame => frame.split('\n').find(line => line.includes('↑12 ↓12'));
     const insertDock = screen(true);
     const header = frame => frame.split('\n').find(line => line.includes('fixture-11.txt'));
+    assert.match(insert, /^ *─{90,} *\n +Answer: alpha_beta/m, 'restored answers reuse the leading spacer');
     const blockColumn = header(insert).indexOf('$');
     assert.ok(blockColumn >= 0 && blockColumn <= 1, 'the transcript uses its native left padding');
     const insertHeader = header(screen(true));
