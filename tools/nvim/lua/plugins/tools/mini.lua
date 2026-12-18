@@ -149,16 +149,10 @@ return {
         return ''
       end
 
-      local function get_severity(s)
-        return #vim.diagnostic.get(0, { severity = s })
-      end
-
-      local result = {
-        errors = get_severity(vim.diagnostic.severity.ERROR),
-        warnings = get_severity(vim.diagnostic.severity.WARN),
-      }
-
-      return string.format(' %%#DiagnosticError#%s %%#DiagnosticWarn#%s ', result.errors, result.warnings)
+      local counts = vim.diagnostic.count(0)
+      local errors = counts[vim.diagnostic.severity.ERROR] or 0
+      local warnings = counts[vim.diagnostic.severity.WARN] or 0
+      return string.format(' %%#DiagnosticError#%s %%#DiagnosticWarn#%s ', errors, warnings)
     end
 
     local function get_fileinfo()
