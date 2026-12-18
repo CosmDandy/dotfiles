@@ -113,9 +113,9 @@ test("FleetView groups completed workflow steps and lays out actual child tokens
     const rows = plain(frame);
     assert.equal(rows.length, 4);
     assert.match(rows[0], /^  Agents  3\/6 done · 7m 35s +Progress +Model +Time +Context +Tokens *$/);
-    assert.match(rows[1], /^ {6}● skeptic #1 +1\/3 +Astra xhigh +48s +26% +28\.7k$/);
-    assert.match(rows[2], /^ {6}● performance-audit +0\/2 +Astra xhigh +48s +7% +19\.6k$/);
-    assert.match(rows[3], /^ {6}● skeptic #2 +— +Astra xhigh +48s +— +40\.8k$/);
+    assert.match(rows[1], /^ {4}● skeptic #1 +1\/3 +Astra xhigh +48s +26% +28\.7k$/);
+    assert.match(rows[2], /^ {4}● performance-audit +0\/2 +Astra xhigh +48s +7% +19\.6k$/);
+    assert.match(rows[3], /^ {4}● skeptic #2 +— +Astra xhigh +48s +— +40\.8k$/);
     assert.equal(rows[1].indexOf("Astra"), rows[0].indexOf("Model"));
     assert.equal(rows[2].length, rows[3].length);
     assert.doesNotMatch(rows.join("\n"), /checklist|old-[0-9]|bottleneck|main|workflow|inspect|more rows|openai-codex|[├└]/);

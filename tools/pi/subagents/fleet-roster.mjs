@@ -95,7 +95,7 @@ export function createFleetRosterPaint(tree, available, theme, now) {
 
   const compact = available < 76;
   const margin = compact ? 1 : 2;
-  const indent = compact ? 2 : 6;
+  const indent = compact ? 2 : 4;
   const agents = new Map();
   const duplicates = new Map();
   const groups = new Map();
