@@ -1086,7 +1086,7 @@ try {
     ["docker --context lab system prune --force", "docker system prune --force · lab"],
     ["ssh -o BatchMode=yes -T web 'journalctl -u nginx --since today --no-pager'", "ssh web › journalctl -u nginx --since today"],
     ["ssh -i key host 'cd /srv && docker compose ps'", "ssh host › docker compose ps · guarded · cwd /srv"],
-    ["ssh host bash -s <<'SH'\nrm files\nSH", "ssh host › bash -s · heredoc"],
+    ["ssh host bash -s <<'SH'\nrm files\nSH", "ssh host › bash -s <<'SH' · 1 line"],
     ["ssh -p 2222 user@web sudo ss -lntp", "ssh -p 2222 user@web › sudo ss -lntp"],
     ["kubectl --token secret --context staging -n pay get pods --selector app=api -o wide", "kubectl get pods -l app=api -o wide · staging/pay"],
     ["kubectl -n app logs -f nginx --tail=80", "kubectl logs -f nginx --tail=80 · app"],
@@ -1155,6 +1155,67 @@ try {
   finish(check, "result", false, { calls: [child("bash", JSON.stringify({ command: "helm upgrade --install api ./chart -f values.yaml --dry-run" }), "ok")] });
   assert.match(rows(check, 80)[0], /helm upgrade .*--dry-run$/);
   assert.match(rows(check, 61)[0], /helm upgrade .*--dry-run$/);
+  const wrap = (commands, id = "wrapped", status = "ok") => {
+    const item = tool("codemode", { code: "await run()" }, id);
+    finish(item, "hidden output", false, { calls: commands.map((command, i) => ({
+      ...child("bash", JSON.stringify({ command }), i ? "ok" : status), id: id + "/" + (i + 1),
+    })) });
+    return item;
+  };
+  const prologue = "cd /tmp/project && export TEST_BIN=/long/test/path MODE='local test' && ";
+  const script = "node tools/pi/tests/compact-tools.test.mjs";
+  const wrapped = wrap([prologue + script, "git status", "git diff", "pwd"], "failed-preview", "error");
+  for (const width of [80, 100]) {
+    assert.match(rows(wrapped, width)[0], /^ codemode · node …\/compact-tools.test.mjs .*\+3 calls · 1 failed$/);
+    assert.doesNotMatch(rows(wrapped, width)[0], /export|TEST_BIN|cd |hidden output/);
+  }
+  assert.match(rows(wrapped, 48)[0], /node .*compact.*1 failed/);
+  wrapped.setExpanded(true, true);
+  assert.ok(rows(wrapped, 160).some(line => line.includes(prologue + script)));
+  assert.doesNotMatch(body(wrapped), /hidden output/);
+  for (const command of ["curl -H <<'END' 'Authorization: Bearer DEMO' https://example.test\nbody\nEND",
+    "<<'END' curl -H 'Authorization: Bearer DEMO' https://example.test\nbody\nEND",
+    'cd /tmp && export TOKEN=/example/very/long/secret/path/to/DEMO_VALUE && echo "$TOKEN"']) {
+    for (const item of [shellCase(command, command), wrap([command])]) {
+      assert.doesNotMatch(body(item), /DEMO|Authorization|body/);
+      assert.match(body(item), /curl https:\/\/example.test <<'END' · 1 line|echo "\$TOKEN"/);
+      item.setExpanded(true, true);
+      assert.match(body(item), /DEMO/);
+    }
+  }
+  const cycle = prologue + "node --check /tmp/tmpdir/commands.mjs && node /tmp/tmpdir/commands.mjs";
+  assert.match(rows(wrap([cycle, "pwd", "ls"], "check-file", "error"), 80)[0], /node --check …\/commands.mjs .*1 failed/);
+  for (const prefix of [prologue, "export TEST=1; ", "env TEST=1 ", "set -o pipefail; FOO=bar; export TEST=1 && "]) {
+    const call = shellCase(prefix + "CACHE=1 " + script, prefix);
+    assert.match(body(call), /^ node .*compact-tools.test.mjs/);
+    assert.doesNotMatch(body(call), /TEST|CACHE/);
+  }
+  for (const command of ["cd /tmp", "export MODE=test", "export -p && pwd", "env -i foo=bar node index.js", "export MODE=test || echo failed", "export MODE=test >log && pwd", "cd /tmp && pwd || exit 1"]) {
+    assert.ok(body(shellCase(command, command)).trim().startsWith(command.split(" ")[0] + " "), command);
+  }
+  const searchFile = "cd /very/long/working/directory && rg -n 'rendererState|groupCalls' tools/pi/patches/vim-transcript.patch | tail -20; pwd";
+  const findFile = wrap([searchFile, "pwd"]);
+  assert.match(rows(findFile, 80)[0], /… && rg -n 'renderer.*…' …\/vim-transcript.patch/);
+  assert.doesNotMatch(body(findFile), /guarded|cwd|&& pwd/);
+  assert.doesNotMatch(findFile.rendererState.commands[0].steps[0].brief, /\x1b/);
+  const manyFiles = wrap([prologue + "node --test --test-concurrency=1 tools/pi/tests/vim-transcript.test.mjs tools/pi/tests/which-key.test.mjs", "ls", "pwd"]);
+  assert.match(rows(manyFiles, 80)[0], /node --test …\/vim-transcript.test.mjs …/);
+  const manyPatterns = wrap(["cd /tmp && rg -n -F -e 'rendererState' -e 'status' tools/pi/tests/compact-tools.test.mjs | head; pwd", "ls", "pwd"]);
+  assert.match(rows(manyPatterns, 80)[0], /… && rg -n -F -e 'rendererS…' … …\/compact-tools.test.mjs/);
+  assert.match(body(shellCase("cd /tmp && git diff --stat HEAD main -- tools/pi; pwd", "mixed-dir")), /… && git diff --stat HEAD main -- tools\/pi ; pwd/);
+  for (const flag of ["-i", "-v"]) {
+    const search = shellCase(`rg abcdefghijklmnop ${flag} path/to/file.js`, flag);
+    assert.ok(rows(search, 36)[0].includes(` ${flag} …/file.js`));
+  }
+  const redirect = shellCase("rg abcdefghijklmnop path/to/file.js > out.log", "redirect");
+  assert.doesNotMatch(rows(redirect, 44)[0], /… out.log/);
+  assert.match(body(redirect), /path\/to\/file.js > out.log/);
+  const complex = wrap(['git status -sb && git log -3 --oneline && printf "%s" "$(date)"']);
+  assert.match(body(complex), /^ codemode · git status -sb && …$/);
+  assert.equal(complex.rendererState.foldConsecutive, false);
+  const mixedSetup = wrap(['cd /tmp && echo "$(date)"', 'cd /project && git status --short; pwd']);
+  assert.match(body(mixedSetup), /codemode · … && git status --short/);
+  assert.doesNotMatch(body(wrap(["echo 'git status && foo' \"$(date)\""])), /status && …/);
   const setupShell = shellCase("set -euo pipefail\ncd tools/pi\ngit status --short", "shell-setup");
   assert.match(body(setupShell), /^\s*git status --short · cwd tools\/pi$/);
   assert.doesNotMatch(body(setupShell), /set -|cd tools/);
@@ -1196,13 +1257,34 @@ try {
   assert.match(body(shellCase("printf '%s' 'x && y | z ; q' | head", "shell-quoted")), /'x && y \| z ; q' \| head/);
   assert.match(body(shellCase("show \\#not-comment | head # comment", "shell-comment")), /show \\#not-comment \| head/);
 
+  const viaStdin = (check, source) => "node --input-type=module " + (check ? "--check " : "") + "- <<'JS'\n" + source + "\nJS";
+  const sources = ["const privateName = 1;\nvoid privateName;", "console.log(42);"];
+  const checked = viaStdin(true, sources[0]);
+  const run = viaStdin(false, sources[0]);
+  const twice = wrap([checked, run]);
+  for (const width of [80, 100, 160]) {
+    const header = rows(twice, width)[0];
+    assert.match(header, /node --check - · node --input-type=module - <<'JS' · 2 lines/);
+    assert.doesNotMatch(header, /heredoc|privateName|&&|\+1 call/);
+  }
+  assert.match(body(shellCase(run, "stdin")), /node --input-type=module - <<'JS' · 2 lines$/);
+  assert.match(rows(wrap([checked, run], "failed-check", "error"), 200)[0], /--check - <<'JS' · 2 lines · node .*<<'JS' · 2 lines · 1 failed/);
+  assert.match(rows(wrap([viaStdin(true, "void 1;"), viaStdin(false, "void 2;")]), 200)[0], /--check - <<'JS' · 1 line · node .*<<'JS' · 1 line/);
+  assert.match(rows(wrap([checked, viaStdin(false, sources[1])]), 200)[0], /--check - <<'JS' · 2 lines · node .*<<'JS' · 1 line/);
+  const checkOnly = checked.replace("--check -", "--check  -");
+  assert.equal(rows(wrap([checkOnly, checkOnly]), 200)[0].split("<<'JS'").length, 3);
+  const control = run.replace("void", "\x1b[0mvoid");
+  assert.equal(rows(wrap([checked, control]), 200)[0].split("<<'JS'").length, 3);
+  twice.setExpanded(true, true);
+  assert.match(body(twice), /--check - <<'JS'[\s\S]*privateName[\s\S]*node --input-type=module - <<'JS'[\s\S]*privateName/);
+  assert.doesNotMatch(body(twice), /hidden output/);
   const hdoc = shellCase("uv run - <<'PY' | head\nprint('do not render fake | head')\nPY\nprintf 'after'\n", "shell-heredoc");
-  assert.match(body(hdoc), /uv run - \| head · heredoc · \+1 step$/);
+  assert.match(body(hdoc), /uv run - <<'PY' \| head · 1 line · \+1 step$/);
   assert.ok(hdoc.render(100).join("\n").includes(themes.theme.style(" · +1 step", darkMetadata)));
-  assert.doesNotMatch(body(hdoc), /do not render|<<|after/);
+  assert.doesNotMatch(body(hdoc), /do not render|heredoc|after/);
   hdoc.setExpanded(true);
   assert.match(body(hdoc), /<<'PY' \| head[\s\S]*print\('do not render fake \| head'\)[\s\S]*\bPY\b[\s\S]*printf 'after'/);
-  assert.match(body(shellCase("node <<-'JS'\n\tA\n\tJS\ntrue", "shell-tab-heredoc")), /node ; true · heredoc/);
+  assert.match(body(shellCase("node <<-'JS'\n\tA\n\tJS\ntrue", "shell-tab-heredoc")), /node <<-'JS' ; true · 1 line/);
   assert.match(body(shellCase("<<'EOF'\nstdin only\nEOF\nprintf done", "shell-heredoc-only")), /shell · <<'EOF'.*\+3 lines/);
   const fdContinuation = shellCase("printf '%s\\n' OK 2\\\n>/dev/null; printf after", "shell-fd-continuation");
   assert.match(body(fdContinuation), /2\\.*\+1 line$/);
@@ -1265,6 +1347,27 @@ try {
   assert.match(body(restored), /TOKEN="x{18,}[\s\S]*printf beta && wc/);
   sessionEntries = [];
 
+  const recoveredArgs = { command: "cd /tmp && export ROOT=" + "a".repeat(240) + " && " + script };
+  sessionEntries = [{ type: "message", message: { role: "toolResult", toolName: "codemode", toolCallId: "replay",
+    nestedCalls: { calls: [{ id: "replay/1", name: "bash", arguments: recoveredArgs }] } } }];
+  await emit("session_start");
+  await emit("agent_start");
+  const replay = tool("codemode", { code: "await launch()" }, "replay");
+  finish(replay, "done", false, { calls: [{ ...childResult("replay/1", "ok"), args: JSON.stringify(recoveredArgs).slice(0, 197) + "..." }] });
+  assert.match(rows(replay, 80)[0], /codemode · node .*compact-tools.test.mjs/);
+  const cut = tool("codemode", { code: "await launch()" }, "cut");
+  finish(cut, "done", false, { calls: [checked, run].map((command, i) => ({ ...childResult("cut/" + (i + 1), "ok"),
+    args: JSON.stringify({ command: command.replace("privateName", "x".repeat(220)) }).slice(0, 197) + "..." })) });
+  assert.match(rows(cut, 200)[0], /--check - <<'JS' … · node .*<<'JS' …/);
+  assert.doesNotMatch(body(cut), /xxx|heredoc|\d+ lines/);
+  cut.setExpanded(true, true);
+  assert.match(body(cut), /xxx.*\.\.\./s);
+  sessionEntries = [];
+  for (const item of [wrapped, findFile, twice, replay, cut, complex]) {
+    item.setExpanded(false);
+    for (const width of [1, 8, 24, 40, 48, 80, 100, 160]) assert.ok(rows(item, width).every(line => visibleWidth(line) <= width));
+  }
+
   const thrown = tool("codemode", { code: 'text(12); throw Error("bad input");' });
   thrown.updateResult({ content: [{ type: "text", text: "Script failed\nWall time 0.1 seconds\nOutput:\n" },
     { type: "text", text: "12\n\nScript error:\nError: bad input\nmore details" }], isError: true, details: { calls: [nestedFailure] } });
@@ -1307,7 +1410,7 @@ try {
   ]) {
     const failed = tool("codemode", { code: "await run();" }, "bad");
     finish(failed, "done", false, { calls: [{ ...patchCall, id: "bad/1", args: JSON.stringify({ command }), error, shellOutcome: outcome }] });
-    assert.match(body(failed), /^ codemode · (?:git diff|cd \/tmp\/project|false).* · 1 failed$/);
+    assert.match(body(failed), /^ codemode · (?:(?:… && )?git diff|false).* · 1 failed$/);
   }
 
   const fallbackCommand = "set -e\nif true; then printf '%s' x; fi";

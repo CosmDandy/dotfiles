@@ -1,6 +1,7 @@
 import { basename } from "node:path";
+import { sliceByColumn, visibleWidth } from "@earendil-works/pi-tui";
 
-export type CommandPreview = { text: string; brief: string; scope: string; priority?: string[]; change?: boolean };
+export type CommandPreview = { text: string; brief: string; scope: string; priority?: string[]; change?: boolean; file?: boolean };
 
 const programs = new Set(`
   git gh glab docker docker-compose podman nerdctl crictl ctr buildctl skopeo
@@ -84,6 +85,36 @@ function fileLabel(path: string) {
   return quote ? quote[1] + label + quote[1] : label;
 }
 
+function fileArgs(program: string, args: string[]): string[] | undefined {
+  if (args.some(word => /^(?:\d*|&)[<>]/.test(word))) return;
+  const first = args.findIndex(word => !word.startsWith("-"));
+  if (first < 0) return;
+  const flags = args.slice(0, first);
+  if (program === "node") {
+    if (!flags.every(flag => /^(?:--check|-c|--test|--test-concurrency=\d+)$/.test(flag))) return;
+    if (!/\.[cm]?[jt]s['"]?$/.test(args[first])) return;
+    const rest = args.slice(first + 1);
+    const tests = flags.includes("--test") && rest.length && rest.every(word => !word.startsWith("-") && /\.[cm]?[jt]s['"]?$/.test(word));
+    return [...flags.filter(flag => !flag.startsWith("--test-concurrency=")), fileLabel(args[first]), ...(tests ? ["…"] : rest)];
+  }
+  const simple = /^-[nHiFwsSv]+$/;
+  if (!flags.every(flag => simple.test(flag) || flag === "-e")) return;
+  const last = args.findLastIndex(word => !word.startsWith("-"));
+  if (last <= first || !/[/.]/.test(args[last])) return;
+  const between: string[] = [];
+  for (let i = first + 1; i < last; i++) {
+    if (simple.test(args[i])) { between.push(args[i]); continue; }
+    if (args[i] === "-e" && i + 1 < last) i++;
+    else if (args[i].startsWith("-")) return;
+    if (between.at(-1) !== "…") between.push("…");
+  }
+  const pattern = args[first];
+  const quote = /^(['"])(.*)\1$/.exec(pattern);
+  const value = quote?.[2] ?? pattern;
+  const short = visibleWidth(value) > 10 ? sliceByColumn(value, 0, 9, true) + "…" : value;
+  return [...flags, quote ? quote[1] + short + quote[1] : short, ...between, fileLabel(args[last]), ...args.slice(last + 1)];
+}
+
 const changes = new Set("apply create delete replace patch scale restart drain up down start stop kill rm rmi prune push run exec build pull reset rebase merge commit switch checkout restore destroy upgrade install".split(" "));
 const important = /^--(?:dry-run(?:=[\w-]+)?|check|force|delete|build|destroy|auto-approve|hard|install|prune)$/;
 
@@ -116,6 +147,10 @@ export function commandPreview(words: string[], remote?: (command: string) => Co
     }
     if (important.test(word) || compose && action === "up" && word === "-d" || ansible && word === "-C" || program === "rsync" && word === "-n") priority.push(word);
     if ((git || search || systemd || program === "ls" || program === "ip") && word === "--color=never") continue;
+    if (program === "node" && i === 1 && word === "--input-type=module" && words.at(-1) === "-") {
+      text.push(word);
+      continue;
+    }
     if (!action && docker && !compose && word === "compose") {
       text.push(word);
       brief.push(word);
@@ -209,6 +244,7 @@ export function commandPreview(words: string[], remote?: (command: string) => Co
     text.push(word);
     brief.push(word);
   }
-  return { text: text.join(" "), brief: brief.join(" "), scope: [context, scope].filter(Boolean).join("/"),
+  const file = (program === "node" || search) && fileArgs(program, brief.slice(prefix.length));
+  return { text: text.join(" "), brief: (file ? [...prefix, ...file] : brief).join(" "), file: Boolean(file), scope: [context, scope].filter(Boolean).join("/"),
     priority, change: (docker || compose || git || kube || helm || terraform || systemd) && changes.has(action) };
 }

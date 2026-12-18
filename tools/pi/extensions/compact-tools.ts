@@ -220,12 +220,12 @@ function shellProgram(command: string): string | undefined {
 
 
 type ShellLink = ";" | "&&" | "||" | "|" | "|&";
-type ShellStep = { link: ShellLink; words: string[]; redirected: boolean };
+type ShellStep = { link: ShellLink; words: string[]; redirected: boolean; heredoc?: string };
 type BashPreview = { steps: ({ link: ShellLink; text: string; head: string } & Partial<CommandPreview>)[]; badges: string[] };
 
 const compoundShellWords = /^(?:\{|\}|!|\[\[|\]\]|if|then|elif|else|fi|for|while|until|select|case|esac|do|done|function|coproc|time)$/;
 
-function scanShellSteps(source: string): { steps: ShellStep[]; heredoc: boolean } | undefined {
+function scanShellSteps(source: string): { steps: ShellStep[]; heredoc?: number } | undefined {
   // This is a display-only lexer, not a shell parser. Unsupported syntax keeps the original preview.
   const space = /(?:[ \t\r]|\\\r?\n)+/y;
   const word = /(?:[^\s'"\\|;&<>()\x60$]+|\$\{[A-Za-z_]\w*\}|\$(?![({\[])|'[^']*'|"(?:[^"\\\x60$]|\$\{[A-Za-z_]\w*\}|\$(?![({\[])|\\[\s\S])*"|\\(?:\r?\n|[^\r\n]))+/y;
@@ -238,7 +238,7 @@ function scanShellSteps(source: string): { steps: ShellStep[]; heredoc: boolean 
   const steps: ShellStep[] = [];
   let current: ShellStep = { link: ";", words: [], redirected: false };
   const docs: { delimiter: string; stripTabs: boolean; quoted: boolean }[] = [];
-  let heredoc = false;
+  let heredoc: number | undefined;
   const end = (link: ShellLink) => {
     steps.push(current);
     current = { link, words: [], redirected: false };
@@ -266,6 +266,7 @@ function scanShellSteps(source: string): { steps: ShellStep[]; heredoc: boolean 
           // In an unquoted heredoc, a line continuation can join a would-be closing delimiter.
           if (!quoted && /(?:^|[^\\])(?:\\\\)*\\$/.test(line)) return;
           if ((stripTabs ? line.replace(/^\t+/, "") : line) === delimiter) { closed = true; break; }
+          heredoc = (heredoc ?? 0) + 1;
         }
         if (!closed) return;
       }
@@ -291,7 +292,8 @@ function scanShellSteps(source: string): { steps: ShellStep[]; heredoc: boolean 
         const marker = /^(['"]?)([\w-]+)\1$/.exec(target);
         if (!marker) return;
         docs.push({ delimiter: marker[2], stripTabs: op.endsWith("-"), quoted: Boolean(marker[1]) });
-        heredoc = true;
+        current.heredoc = (current.heredoc ?? "") + " " + op + target;
+        heredoc ??= 0;
       } else {
         if (/[&]$/.test(op)) current.words.push(op + target);
         else current.words.push(op, target);
@@ -343,38 +345,45 @@ function bashPreview(command: string, remote = false): BashPreview | undefined {
   if (!parsed) return;
   const { steps, heredoc } = parsed;
   const vars = new Map<string, string>();
-  let i = 0, cwd = "", setup = false, env = false, guarded = false;
+  let i = 0, cwd = "", setup = false, env = false, guarded = false, partialGuard = false;
   for (; i + 1 < steps.length; i++) {
     const { words, link, redirected } = steps[i];
     const next = steps[i + 1].link;
     if (redirected || ![";", "&&"].includes(link) || ![";", "&&"].includes(next)) break;
+    const dir = words[0] === "cd" && words.length === 2 && !words[1].startsWith("-") && shellLiteral(words[1]);
+    const exporting = words[0] === "export" && words.length > 1 && words.slice(1).every(word => shellAssignment.test(word));
     // A single badge cannot describe a fallback or a later unconditional command.
-    if (next === "&&" && steps.slice(i + 2).some(step => step.link === "||" || step.link === ";")) break;
-    const assignments = words.map(word => shellAssignment.exec(word));
+    if (next === "&&" && steps.slice(i + 2).some(step => step.link === "||")) break;
+    if (next === "&&" && steps.slice(i + 2).some(step => step.link === ";")) {
+      if (!dir && !exporting) break;
+      partialGuard = true;
+    } else if (partialGuard) break;
+    const assignments = words.slice(exporting ? 1 : 0).map(word => shellAssignment.exec(word));
     if (assignments.every(Boolean)) {
       for (const match of assignments) {
-        const value = shellLiteral(match![2]);
+        const value = exporting ? undefined : shellLiteral(match![2]);
         if (value === undefined) vars.delete(match![1]);
         else vars.set(match![1], value);
       }
-      env = true;
+      env ||= !exporting || !cwd;
     } else if (shellSetup(words)) {
       setup = true;
-    } else if (words[0] === "cd" && words.length === 2 && !words[1].startsWith("-") && shellLiteral(words[1])) {
-      cwd = shellDisplayWord(words[1], vars);
+    } else if (dir) {
+      if (!partialGuard) cwd = shellDisplayWord(words[1], vars);
     } else if (next === "&&" && (words[0] === "test" || words[0] === "[" && words.at(-1) === "]")) {
       guarded = true;
     } else {
       break;
     }
-    guarded ||= next === "&&";
+    guarded ||= next === "&&" && !partialGuard;
   }
   let shortened = false;
-  const summarized = steps.slice(i).map(({ words, link }, index) => {
+  const summarized = steps.slice(i).map(({ words, link, heredoc: suffix = "" }, index) => {
     let start = 0;
     if (index === 0) {
-      start = words.findIndex(word => !shellAssignment.test(word));
-      if (start > 0) env = true;
+      const wrapper = words[0] === "env" && shellAssignment.test(words[1]);
+      start = words.findIndex((word, at) => !(wrapper && at === 0) && !shellAssignment.test(word));
+      if (start > 0 && !(wrapper && words[start].startsWith("-"))) env = true;
       else start = 0;
     }
     const display = words.slice(start).map(word => {
@@ -392,9 +401,14 @@ function bashPreview(command: string, remote = false): BashPreview | undefined {
       return { text: first.text + tail, brief: (first.brief ?? first.text) + tail, scope, priority: first.priority, change: first.change };
     }, words.slice(start));
     const path = display.findIndex(word => /^['"]?…\//.test(word));
-    return { link, text: display.join(" "), head: display.slice(0, path < 0 ? 1 : path + 1).join(" "), ...detail };
+    const prefix = partialGuard && index === 0 ? "… && " : "";
+    const text = prefix + (detail?.text ?? display.join(" ")) + suffix;
+    const brief = detail && prefix + detail.brief + suffix;
+    const head = detail?.file && brief || display.slice(0, path < 0 ? 1 : path + 1).join(" ");
+    return { ...detail, link, text, brief, head };
   });
-  const badges = [guarded && "guarded", cwd && "cwd " + cwd, heredoc && "heredoc", env && "env", setup && !cwd && "setup"].filter((item): item is string => Boolean(item));
+  const lines = heredoc !== undefined && heredoc + (heredoc === 1 ? " line" : " lines");
+  const badges = [guarded && "guarded", cwd && "cwd " + cwd, lines, env && "env", setup && !cwd && "setup"].filter((item): item is string => Boolean(item));
   if (!remote && !summarized[0].brief && summarized.length === 1 && !badges.length && !shortened && !command.includes("\n")) return;
   return { steps: summarized, badges };
 }
@@ -416,7 +430,8 @@ function bashPreviewLine(preview: BashPreview, width: number) {
   const important = steps.findLastIndex(step => step.change);
   const second = steps[Math.max(1, important)];
   const link = important > 1 ? " " + steps[1].link + " … " + second.link + " " : " " + second?.link + " ";
-  const guarded = preview.badges.includes("guarded") ? width >= 22 ? " · guarded" : " · ?" : "";
+  const reserve = first.file ? visibleWidth(first.head) : 12;
+  const guarded = preview.badges.includes("guarded") ? width >= reserve + 10 ? " · guarded" : " · ?" : "";
   const extra = (shown: number) => {
     const count = steps.length - shown;
     return count > 0 ? ` · +${count} ${count === 1 ? "step" : "steps"}` : "";
@@ -837,10 +852,10 @@ function indentedLines(text: string, padding: string, width: number): string[] {
 }
 
 type CodemodeCall = CodemodeToolDetails["calls"][number];
-type BashInput = { command: string; summary?: BashPreview | null; argsHead?: string };
+type BashInput = { raw: string; command: string; summary?: BashPreview | null; argsHead?: string };
 
 function bashInput(command: string, args?: Record<string, unknown>): BashInput {
-  return { command: clean(command).replace(/[\x80-\x9f]/g, ""), argsHead: args && JSON.stringify(args).slice(0, 200) };
+  return { raw: command, command: clean(command).replace(/[\x80-\x9f]/g, ""), argsHead: args && JSON.stringify(args).slice(0, 200) };
 }
 
 function storedBashPreview(input: BashInput): BashPreview | null {
@@ -949,6 +964,39 @@ function diffFound(command: string | undefined, outcome: CodemodeCall["shellOutc
   return program === "git" && action === "diff" && args.slice(0, end < 0 ? args.length : end).includes("--no-index");
 }
 
+function codemodeCommands(calls: readonly CodemodeCall[], inputs: Map<CodemodeCall, BashInput>): BashPreview[] {
+  const commands: BashPreview[] = [];
+  for (const call of calls) {
+    if (call.name !== "bash") continue;
+    const input = inputs.get(call);
+    const summary = input && storedBashPreview(input);
+    if (summary?.steps[0].brief) {
+      commands.push(summary);
+    } else if (input && !summary) {
+      const start = /^([^#;&|<>\n\\]+?) && /.exec(input.command);
+      const first = start && bashPreview(start[1])?.steps[0];
+      if (first?.brief && !/^(?:cd|export) /.test(first.brief)) {
+        commands.push({ steps: [{ ...first, text: first.text + " && …", brief: first.brief + " && …" }], badges: [] });
+      }
+    } else if (!input && call.args.endsWith("...")) {
+      const header = /^(node (?:--input-type=module )?(?:--check )?- <<(['"]?)[\w-]+\2)\r?\n/.exec(codemodeTarget(call, true));
+      if (header) {
+        const text = header[1].replace("--input-type=module ", "") + " …";
+        commands.push({ steps: [{ link: ";", text, brief: text, head: "node" }], badges: [] });
+      }
+    }
+  }
+  if (calls.length === 2 && commands.length === 2 && calls.every(call => call.status === "ok") && commands.every(c => c.steps.length === 1)) {
+    const check = inputs.get(calls[0])?.raw, run = inputs.get(calls[1])?.raw;
+    const header = commands[0].steps[0].text;
+    if (check && run && check !== run && /^node (?:--input-type=module )?--check - <<'[\w-]+'$/.test(header)
+      && header.replace(" --check", "") === commands[1].steps[0].text && check.replace(" --check - <<", " - <<") === run) {
+      commands[0] = { steps: [{ link: ";", text: "node --check -", brief: "node --check -", head: "node" }], badges: [] };
+    }
+  }
+  return commands;
+}
+
 function commandActivity(commands: BashPreview[], total: number, width: number, theme: Theme) {
   const extra = (shown: number) => total > shown ? " · +" + (total - shown) + (total - shown === 1 ? " call" : " calls") : "";
   const focus = commands.findLast(command => command.steps.some(step => step.change));
@@ -959,8 +1007,11 @@ function commandActivity(commands: BashPreview[], total: number, width: number, 
     }).join(quietMetadata(theme, " · ")) + quietMetadata(theme, extra(2));
     if (visibleWidth(pair) <= width) return pair;
   }
-  const suffix = width >= extra(1).length + 8 ? extra(1) : "";
-  const { line, more } = commandLine(focus ?? commands[0], width - suffix.length, theme);
+  const selected = focus ?? commands[0];
+  const first = selected.steps[0];
+  const minimum = first.file ? visibleWidth(first.head) + (selected.badges.includes("guarded") ? 4 : 0) : 8;
+  const suffix = width >= extra(1).length + minimum ? extra(1) : "";
+  const { line, more } = commandLine(selected, width - suffix.length, theme);
   return line + quietMetadata(theme, more + suffix);
 }
 
@@ -1390,7 +1441,7 @@ export default function compactTools(pi: ExtensionAPI) {
             return [truncateToWidth(padding + theme.style(status, toolStatusStyle(theme, "error", true)), compactToolWidth(width))];
           }
           const previews: BashPreview[] | undefined = codemode ? context.state.commands : shellSummary ? [shellSummary] : undefined;
-          const detail = !expanded && previews?.some(preview => preview.steps.some(step => step.change || step.scope || step.brief && step.brief !== step.text));
+          const detail = !expanded && previews?.some(preview => preview.steps.some(step => step.change || step.scope || step.file || step.brief && step.brief !== step.text));
           const titleLimit = expanded && codemode ? width : detail ? Math.max(compactToolWidth(width), Math.min(76, available)) : compactToolWidth(width);
           const titleWidth = meta ? Math.min(titleLimit, available - visibleWidth(meta) - 1) : expanded ? width : titleLimit;
           const animate = (text: string, boldLength = 0) => running
@@ -1520,11 +1571,7 @@ export default function compactTools(pi: ExtensionAPI) {
           context.state.groupSummary = (group: CodemodeCall[]) => codemodeSummary(group, false, true, theme).text;
           if (calls.some(call => call.status !== "ok" || (call.durationMs ?? 0) >= minToolTimingMs)) context.state.foldConsecutive = false;
           const inputs = nestedBashInputs(calls, context.toolCallId, codemodeBash.get(context.toolCallId));
-          const commands: BashPreview[] = [];
-          if (!isPartial) for (const input of inputs.values()) {
-            const summary = storedBashPreview(input);
-            if (summary?.steps[0].brief) commands.push(summary);
-          }
+          const commands = isPartial ? [] : codemodeCommands(calls, inputs);
           context.state.commands = commands;
           if (commands.length) context.state.foldConsecutive = false;
           const commandOnly = expanded && context.state.commandOnly;
