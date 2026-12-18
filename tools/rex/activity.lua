@@ -88,6 +88,10 @@ local apps = {
 	python = "Python",
 	node = "Node.js",
 	brew = "Homebrew",
+	softwareupdate = "Command Line Tools",
+	mas = "App Store",
+	["apt-get"] = "APT",
+	zinit = "zinit",
 	uv = "uv",
 	psql = "PostgreSQL",
 	sqlite3 = "SQLite",
@@ -265,7 +269,7 @@ local function caption(block, manual, item, width)
 	local prefix, suffix = prod and "⚠ PROD · " or "", ""
 	if item then
 		local app, state = item.app, item.state
-		local label = apps[app] or app
+		local label = item.key == "upd" and app == "nvim" and "Neovim" or apps[app] or app
 		if app == "pi" then
 			if state == "working" and item.msg ~= "" and not name:match("^pi · ") then
 				name = "pi · " .. item.msg

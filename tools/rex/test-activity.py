@@ -159,6 +159,17 @@ end
         status(first, 'idle', 'docker', 'command')
         status(first, 'idle', 'ssh', 'connection')
         wait(lambda: labels()[1] == 'backend')
+        for app, label in [('nix', 'Nix'), ('brew', 'Homebrew'), ('softwareupdate', 'Command Line Tools'),
+                           ('mas', 'App Store'), ('apt-get', 'APT'), ('nvim', 'Neovim'), ('zinit', 'zinit')]:
+            status(first, 'working', app, 'upd')
+            wait(lambda: re.sub(r' [⠋⠙⠸⠴⠦⠇]$', '', labels()[1]) == label)
+        status(first, 'clear', 'zinit', 'upd')
+        wait(lambda: labels()[1] == 'backend')
+        status(first, 'working', 'nix', 'upd')
+        wait(lambda: labels()[1].split(' ', 1)[0] == 'Nix')
+        status(first, 'done', 'upd', 'upd')
+        wait(lambda: labels()[1] == 'upd')
+        wait(lambda: labels()[1] == 'backend')
         root = Path(__file__).resolve().parents[2]
         def execute(command):
             call('send', '-b', first, command)
