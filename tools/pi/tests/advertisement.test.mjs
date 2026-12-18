@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -9,6 +10,18 @@ const dir = mkdtempSync(join(tmpdir(), "pi-catalog-"));
 const pkg = join(process.env.PI_TEST_SUBAGENTS, "pi-subagents", "bundle/index.js");
 const agent = join(dir, "agent");
 try {
+  const require = createRequire(pkg);
+  const bundle = require.resolve("../src/agents/yaml.cjs");
+  const lazy = await import(require.resolve("../src/agents/lazy-yaml.js"));
+  assert.equal(require.cache[bundle], undefined);
+  const source = "role: &role {name: helper}\ncopy: *role";
+  const parsed = lazy.parse(source);
+  assert.ok(require.cache[bundle]);
+  assert.equal(parsed.role, parsed.copy);
+  const yaml = require("yaml");
+  assert.deepEqual(parsed, yaml.parse(source));
+  assert.equal(lazy.stringify(parsed), yaml.stringify(parsed));
+  assert.throws(() => lazy.parse("name: ["), { name: "YAMLParseError", code: "BAD_INDENT" });
   mkdirSync(join(agent, "agents"), { recursive: true });
   writeFileSync(join(agent, "agents", "catalog-fixture.md"), "---\nname: catalog-fixture\ndescription: Fixture\nadvertise: true\n---\nFixture");
   // Gate a local fake npm on the disabled turn's completion, not on a latency threshold.

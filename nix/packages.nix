@@ -69,6 +69,8 @@ let
           done
           patch --fuzz=0 -p1 < ${../tools/pi/patches/subagents-fingerprints.patch}
           patch --fuzz=0 -p1 < ${../tools/pi/patches/subagents-advertisement.patch}
+          ${pkgs.esbuild}/bin/esbuild "$(node -p 'require.resolve("yaml")')" \
+            --bundle --platform=node --format=cjs --outfile=src/agents/yaml.cjs
           patch --fuzz=0 -p1 < ${../tools/pi/patches/subagents-fleet-roster.patch}
           patch --fuzz=0 -p1 < ${../tools/pi/patches/subagents-execute-concurrency.patch}
           cp ${../tools/pi/subagents/execute-capacity.mjs} execute-capacity.mjs
