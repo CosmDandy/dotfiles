@@ -1568,12 +1568,20 @@ export default function compactTools(pi: ExtensionAPI) {
           context.state.deltaView = view;
           delta = view;
           // A resumed transcript can contain many edits; render their patches sequentially.
-          deltaQueue = deltaQueue.then(async () => {
-            if (!interactive || session !== currentSession || context.state.deltaView !== view) return;
-            if (!view.visible) { context.state.deltaView = undefined; return; }
-            view.output = await renderDelta(patch, context.cwd, view.appearance);
-            if (interactive && session === currentSession && view.visible && context.state.deltaView === view) context.invalidate();
-          });
+          const schedule = (mounted?: () => boolean) => {
+            const current = () => interactive && session === currentSession && context.state.deltaView === view && (!mounted || mounted());
+            deltaQueue = deltaQueue.then(async () => {
+              if (!current()) return;
+              if (!view.visible) { context.state.deltaView = undefined; return; }
+              const output = await renderDelta(patch, context.cwd, view.appearance);
+              if (!current()) return;
+              view.output = output;
+              if (view.visible) context.invalidate();
+            });
+          };
+          const defer = context.state.deferEditPreview;
+          if (typeof defer === "function") defer(schedule);
+          else schedule();
         }
         const deltaOutput = interactive ? delta?.output : undefined;
         const summarize = !isPartial && !context.isError && (list || mcp || search || service) && context.state.outcome === undefined;

@@ -1567,6 +1567,82 @@ try {
   assert.equal(timers.size, 0, "abort must clean up animation");
   interrupted.invalidate();
   assert.equal(timers.size, 0, "resizing an interrupted row must not restart animation");
+  if (spawnSync("delta", ["--version"]).status === 0) {
+    const { channel } = await import("node:diagnostics_channel");
+    const launches = channel("child_process");
+    const spawned = [];
+    const observe = ({ process }) => process.once("spawn", () => {
+      if (process.spawnfile === "delta") spawned.push(process.spawnargs.includes("--light") ? "light" : "dark");
+    });
+    launches.subscribe(observe);
+    let viewport = { scrollTop: 0, viewportHeight: 1 };
+    const chat = new VimTranscript(() => viewport, () => 3, () => {}, () => {}, assert.fail);
+    const restore = i => {
+      const path = "version-" + i + ".txt";
+      const edit = tool("edit", { path }, path);
+      chat.addChild(edit);
+      chat.trackEditPreview(edit);
+      finish(edit, "Applied", false, {
+        ...generateDiffString("old\n", "new\n"), patch: generateUnifiedPatch(path, "old\n", "new\n"),
+      });
+      return edit;
+    };
+    const waitForColor = async edit => {
+      const deadline = performance.now() + 4000;
+      while (!edit.rendererState.deltaView.output && performance.now() < deadline) {
+        await new Promise(resolve => setTimeout(resolve, 10));
+      }
+      assert.ok(edit.rendererState.deltaView.output);
+    };
+    try {
+      themes.initTheme("dark", false);
+      const history = Array.from({ length: 48 }, (_, i) => restore(i));
+      const first = history[0], last = history.at(-1);
+      const height = chat.render(100).length;
+      chat.updatePromptFolds();
+      await new Promise(resolve => setImmediate(resolve));
+      assert.deepEqual(spawned, []);
+      viewport.scrollTop = 3 + height - 1;
+      chat.updatePromptFolds();
+      await waitForColor(last);
+      assert.equal(chat.render(100).length, height);
+      assert.equal(viewport.scrollTop, 3 + height - 1);
+      assert.deepEqual(spawned, ["dark"]);
+      viewport.scrollTop = 3;
+      chat.updatePromptFolds();
+      themes.initTheme("light", false);
+      first.invalidate();
+      chat.render(100);
+      chat.updatePromptFolds();
+      await waitForColor(first);
+      assert.deepEqual(spawned, ["dark", "light"]);
+      chat.clear();
+      const removed = restore(48);
+      chat.render(100);
+      chat.updatePromptFolds();
+      chat.removeChild(removed);
+      restore(49);
+      chat.render(100);
+      chat.updatePromptFolds();
+      chat.clear();
+      const fallback = restore(50);
+      viewport = undefined;
+      chat.render(100);
+      await waitForColor(fallback);
+      assert.deepEqual(spawned, ["dark", "light", "light"]);
+      viewport = { scrollTop: 3, viewportHeight: 1 };
+      chat.clear();
+      restore(51);
+      chat.render(100);
+      await emit("session_start");
+      chat.updatePromptFolds();
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(spawned.length, 3);
+    } finally {
+      launches.unsubscribe(observe);
+      themes.initTheme("dark", false);
+    }
+  }
   await emit("session_shutdown");
   interrupted.invalidate();
   assert.equal(timers.size, 0, "disposed extensions must not restart animation");

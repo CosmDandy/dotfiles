@@ -36,6 +36,7 @@ let
                   })
                   ../tools/pi/patches/file-suggestions.patch
                   ../tools/pi/patches/transcript-reveal.patch
+                  ../tools/pi/patches/history-delta.patch
                 ];
               }
             );
