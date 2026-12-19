@@ -16,7 +16,7 @@ const agentColors: Record<string, ReturnType<typeof rgbColor>[]> = {
 };
 const breathPeriod = 5800;
 const waveFade = 300;
-const settleDuration = 480;
+const settleDuration = 720;
 const ease = (phase: number) => (1 - Math.cos(Math.PI * Math.min(1, phase))) / 2;
 const switchDuration = 350;
 const fadeDuration = 180;

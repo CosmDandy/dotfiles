@@ -16,10 +16,10 @@ import { commandPreview, type CommandPreview } from "../command-preview.ts";
 
 const pulseInterval = 120;
 const expandedPulseInterval = 40;
-const coastMs = 240;
-const flashMs = 280;
-const glowMs = 1000;
-const revealMs = 140;
+const coastMs = 360;
+const flashMs = 420;
+const glowMs = 1500;
+const revealMs = 210;
 const timingInset = 3;
 const minToolTimingMs = 10_000;
 const bashPreviewDelayMs = 250;
@@ -99,8 +99,8 @@ function toolNameStyle(name: string, theme: Theme, normal = theme.colors.toolTit
 type Finish = { step: number; age: number; rows: string[]; heading?: Color };
 
 function finishColor(theme: Theme, base: Color, age: number, failed: boolean) {
-  const flash = (peak: number) => Math.max(0, 1 - Math.abs(age - peak) / 80);
-  const strength = failed ? flash(40) + 0.8 * flash(200) : 0.6 * (1 - age / glowMs) ** 2;
+  const flash = (peak: number) => Math.max(0, 1 - Math.abs(age - peak) / 120);
+  const strength = failed ? flash(60) + 0.8 * flash(300) : 0.6 * (1 - age / glowMs) ** 2;
   const light = theme.appearance === "light";
   const ink = failed ? light ? rgbColor(215, 25, 30) : rgbColor(255, 67, 60)
     : light ? rgbColor(0, 110, 97) : rgbColor(135, 231, 195);
@@ -1202,7 +1202,45 @@ function batchReads(calls: CodemodeCall[]) {
     if (previous.end !== undefined && previous.end + 1 === start) previous.end = end;
     else if (previous.start !== start || previous.end !== end) last.ranges.push({ start, end });
   }
-  return rows;
+  return groupNumberedReads(rows);
+}
+
+function groupNumberedReads(rows: (CodemodeCall | ReadBatch)[]) {
+  const result: (CodemodeCall | ReadBatch)[] = [];
+  let series: ReadBatch[] = [];
+  let parent = "", pattern = "";
+  const directories = new Set<string>();
+  function flush() {
+    if (new Set(series.map(item => item.path)).size < 3) result.push(...series);
+    else {
+      const directory = directories.size === 1 ? [...directories][0] : "{" + [...directories].join(",") + "}";
+      result.push({ path: parent + directory + pattern, calls: series.flatMap(item => item.calls), ranges: [] });
+    }
+    series = [];
+    directories.clear();
+  }
+  for (const row of rows) {
+    const match = "ranges" in row && row.calls.length === 1 &&
+      /^(?:(.*\/)?([\w.-]+)\/)?([\w.-]+[-_])\d+((?:\.[\w-]+)*)$/.exec(row.path);
+    if (!match || !("ranges" in row)) {
+      if (series.length) flush();
+      result.push(row);
+      continue;
+    }
+    const [, root = "", folder = "", stem, extension] = match;
+    const relative = folder === "." || folder === "..";
+    const base = relative ? root + folder + "/" : root;
+    const directory = relative ? "" : folder;
+    const name = (directory ? "/" : "") + stem + "*" + extension;
+    const first = series[0]?.ranges[0];
+    if (first && (parent !== base || pattern !== name || first.start !== row.ranges[0].start || first.end !== row.ranges[0].end)) flush();
+    parent = base;
+    pattern = name;
+    directories.add(directory);
+    series.push(row);
+  }
+  if (series.length) flush();
+  return result;
 }
 
 function readBatchLine(batch: ReadBatch, project: ProjectPaths, prefix: string, width: number, theme: Theme) {
@@ -1210,7 +1248,7 @@ function readBatchLine(batch: ReadBatch, project: ProjectPaths, prefix: string, 
   const count = " ×" + batch.calls.length;
   const room = width - visibleWidth(prefix) - 5 - count.length;
   const ranges = batch.ranges.map(({ start, end }) => start + "-" + (end ?? "…")).join(", ");
-  const shown = ranges !== "1-…" && visibleWidth(basename(path)) + 2 + ranges.length <= room ? ":" + ranges : "";
+  const shown = ranges && ranges !== "1-…" && visibleWidth(basename(path)) + 2 + ranges.length <= room ? ":" + ranges : "";
   const file = shortenPath(path, "", 0, room - shown.length);
   return truncateToWidth(prefix + theme.style("read", toolNameStyle("read", theme)) + theme.style(" " + file, { fg: argumentColor(theme) })
     + quietMetadata(theme, shown + count), width);
@@ -1429,7 +1467,7 @@ function revealRows(rows: string[], theme: Theme, age: number, offset: number, s
   const bg = expandedBackgrounds[theme.appearance];
   const painted = rows.slice();
   for (let i = 0; i < size; i++) {
-    const delay = Math.min(80, (i + offset) * 8);
+    const delay = Math.min(120, (i + offset) * 12);
     const fade = Math.max(0, Math.min(1, (age - delay) / (revealMs - delay)));
     if (fade === 1) continue;
     painted[start + i] = rows[start + i].replace(/\x1b\[38;(?:2;(\d+);(\d+);(\d+)|5;(\d+))m/g, (_, r, g, b, index) => {
