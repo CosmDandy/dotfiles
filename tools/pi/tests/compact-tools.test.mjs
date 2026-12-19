@@ -1023,7 +1023,7 @@ try {
     const wrapped = tool(name, {}, "wrapped-" + name);
     finish(wrapped, "界".repeat(500), true);
     assert.equal(rows(wrapped, 38).length, name === "codemode" ? 1 : 2);
-    assert.ok(rows(wrapped, 38).every(line => visibleWidth(line) <= 26));
+    assert.ok(rows(wrapped, 38).every(line => visibleWidth(line) <= (name === "codemode" ? 38 : 26)));
   }
   assert.doesNotMatch(body(onlyRead), /more call/);
   const codeError = tool("codemode", { code: 'text("test");' }, "code-error");
@@ -1162,6 +1162,52 @@ try {
     })) });
     return item;
   };
+  const series = ["pwd", "git diff --check", "ls -l", "ssh web uptime", "rg hi src", "git status -sb", "node tools/pi/tests/compact-tools.test.mjs"];
+  const cards = series.map((command, i) => wrap([command], "series-" + i));
+  transcript.clear();
+  for (const card of cards) transcript.addChild(card);
+  const phone = [" … 5 calls", " git diff --check", " node …/compact-tools.test.mjs"];
+  assert.deepEqual(rows(transcript, 40), phone);
+  assert.ok(transcript.render(40).find(line => plain(line).includes("git diff")).includes(themes.theme.fg("toolTitle", themes.theme.bold("git"))));
+  assert.deepEqual(rows(transcript, 63), [phone[0], phone[1], " " + series.at(-1)]);
+  for (const width of [64, 100]) {
+    assert.deepEqual(rows(transcript, width), [" … 3 calls", " codemode · git diff --check", " codemode · ssh web › uptime",
+      " codemode · git status -sb", " codemode · " + series.at(-1)]);
+  }
+  assert.deepEqual(rows(transcript, 40), phone);
+  const toggle = () => transcript.handleMouse({ type: "click", button: "left", x: 2, y: 1, screenX: 2, screenY: 1, width: 40, height: transcript.render(40).length });
+  assert.equal(toggle().handled, true);
+  assert.deepEqual(rows(transcript, 40), [phone[0], " pwd", phone[1], " ls -l", " ssh web › uptime", " rg hi src", " git status -sb", phone[2]]);
+  assert.equal(toggle().handled, true);
+  assert.deepEqual(rows(transcript, 40), phone);
+  const updateCard = (index, command, status = "ok", durationMs, parentDuration) => finish(cards[index], "done", false,
+    { calls: [{ ...child("bash", JSON.stringify({ command }), status), durationMs }] }, parentDuration);
+  updateCard(2, "terraform apply tfplan");
+  assert.deepEqual(rows(transcript, 40), [phone[0], " terraform apply tfplan", phone[2]]);
+  updateCard(2, series[2]);
+  for (const [status, duration, parentDuration] of [["error"], ["cancelled"], ["ok", 10_000], ["ok", 2, 10_000]]) {
+    updateCard(3, series[3], status, duration, parentDuration);
+    assert.equal(rows(transcript, 40).length, 7);
+    assert.match(rows(transcript, 40)[3], /ssh web/);
+  }
+  updateCard(3, series[3]);
+  assert.deepEqual(rows(transcript, 40), phone);
+  cards[3].setExpanded(true, true);
+  assert.ok(rows(transcript, 40).some(line => line.includes("ssh web uptime")));
+  cards[3].setExpanded(false);
+  assert.deepEqual(rows(transcript, 40), phone);
+  transcript.clear();
+  for (const [i, command] of ["git diff --check", "pwd && ls -l && git diff --check", "ls -l", "git status"].entries()) {
+    transcript.addChild(wrap([command], "fold-check-" + i));
+  }
+  assert.match(rows(transcript, 40)[1], /git diff --check/);
+  assert.deepEqual(rows(transcript, 40).filter(line => !line.includes("git diff --check")), [" … 2 calls", " git status"]);
+  transcript.clear();
+  for (const width of [1, 8, 24, 36, 40, 48, 63, 64, 80]) {
+    assert.ok(rows(cards[6], width).every(line => visibleWidth(line) <= width));
+  }
+  assert.deepEqual(rows(wrap(["git status --short", "git diff --check", "pwd"]), 40), [" git diff --check · +2"]);
+  assert.deepEqual(rows(wrap(["git status --short", "ls -l /tmp", "pwd"]), 36), [" git status --short · +2"]);
   const mask = "umask 077; uv run --offline --no-project -m py_compile /tmp/job/snapshot.py && uv run --offline --no-project /tmp/job/snapshot.py --check";
   for (const item of [shellCase(mask, "umask"), wrap([mask, "pwd"])]) {
     assert.match(rows(item, 80)[0], /uv run .*snapshot\.py --check/);
@@ -1242,6 +1288,9 @@ try {
   }
   const firstFile = wrap(["node tools/pi/tests/compact-tools.test.mjs", "node --check /tmp/other.mjs && node /tmp/other.mjs"]);
   assert.match(rows(firstFile, 80)[0], /node .*\/compact-tools.test\.mjs/);
+  const testBeforeDiff = wrap(["node tools/pi/tests/compact-tools.test.mjs", "git diff --check"]);
+  assert.match(rows(testBeforeDiff, 40)[0], /compact-tools\.test\.mjs/);
+  assert.match(rows(testBeforeDiff, 80)[0], /compact-tools\.test\.mjs/);
   const failedSetup = wrap(["cd /tmp && mkdir a && for f in *; do echo ok; done", "git status"], "failed-setup", "error");
   assert.match(rows(failedSetup, 48)[0], /mkdir a && … .*1 failed/);
   const failedVersion = wrap(['cd /tmp && export BIN=runner && "$BIN" --version && node --test tools/pi/tests/example.test.mjs', "git status"], "failed-version", "error");
@@ -1420,7 +1469,7 @@ try {
   assert.match(body(fullTrace), /… printf alpha \| head · env[\s\S]*… printf beta && wc · env/);
   assert.doesNotMatch(body(fullTrace), /TOKEN|xxxxx/);
   for (const width of [1, 2, 8, 55, 100]) {
-    assert.ok(fullTrace.render(width).every(row => visibleWidth(row) <= Math.max(1, Math.floor(width * 0.7))),
+    assert.ok(fullTrace.render(width).every(row => visibleWidth(row) <= (width < 64 ? width : Math.floor(width * 0.7))),
       `live Codemode trace uses the compact width at ${width} columns`);
   }
   assert.ok(!rows(fullTrace, 55).some(row => /✓ read ….*file\.ts$/.test(row)));

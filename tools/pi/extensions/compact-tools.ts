@@ -68,6 +68,8 @@ function progressRows(reports: ProgressReport[], theme: Theme, expanded: boolean
   return expandedRows(lines, expanded, width, theme);
 }
 
+const narrowColumns = 64;
+
 function compactToolWidth(width: number): number {
   return Math.max(1, Math.floor(width * 0.7));
 }
@@ -470,7 +472,10 @@ function fitCommand(text: string, width: number, priority?: string[]) {
 
 function focusIndex(steps: BashPreview["steps"]) {
   const change = steps.findLastIndex(step => step.change);
-  return change >= 0 ? change : Math.max(0, steps.findLastIndex(step => step.target && step.priority?.length));
+  if (change >= 0) return change;
+  const check = steps.findLastIndex(step => step.target && step.priority?.length);
+  if (check >= 0) return check;
+  return steps[0].target ? 0 : Math.max(0, steps.findLastIndex(step => step.priority?.length));
 }
 
 function commandReserve(steps: BashPreview["steps"], index: number) {
@@ -1059,30 +1064,44 @@ function codemodeCommands(calls: readonly CodemodeCall[], inputs: Map<CodemodeCa
   return commands;
 }
 
-function extraCalls(count: number) {
-  return count > 0 ? " · +" + count + (count === 1 ? " call" : " calls") : "";
+function extraCalls(count: number, narrow = false) {
+  return count > 0 ? " · +" + count + (narrow ? "" : count === 1 ? " call" : " calls") : "";
 }
 
-function commandActivity(commands: BashPreview[], total: number, width: number, theme: Theme) {
-  const focus = commands.findLast(command => command.steps.some(step => step.change))
-    ?? commands.find(command => command.steps.some(step => step.target && step.priority?.length && !step.text.startsWith("node ")));
+function focusCommand(commands: BashPreview[]) {
+  return commands.findLast(command => command.steps.some(step => step.change))
+    ?? commands.find(command => command.steps.some(step => step.target && step.priority?.length && !step.text.startsWith("node ")))
+    ?? (commands[0].steps[0].target ? commands[0] : commands.find(command => command.steps[focusIndex(command.steps)].priority?.length))
+    ?? commands[0];
+}
+
+function commandRank(commands: BashPreview[]) {
+  const { steps } = focusCommand(commands);
+  const step = steps[focusIndex(steps)];
+  if (step.change) return 3;
+  if (step.priority?.length) return 2;
+  return /^(?:sudo )?(?:ssh|rsync) /.test(step.text) ? 1 : 0;
+}
+
+function commandActivity(commands: BashPreview[], total: number, width: number, theme: Theme, narrow: boolean) {
+  const selected = focusCommand(commands);
   if (commands.length > 1) {
-    const pair = [commands[0], focus && focus !== commands[0] ? focus : commands[1]].map(preview => {
+    const pair = [commands[0], selected !== commands[0] ? selected : commands[1]].map(preview => {
       const { line, more } = commandLine(preview, width, theme);
       return line + quietMetadata(theme, more);
-    }).join(quietMetadata(theme, " · ")) + quietMetadata(theme, extraCalls(total - 2));
+    }).join(quietMetadata(theme, " · ")) + quietMetadata(theme, extraCalls(total - 2, narrow));
     if (visibleWidth(pair) <= width) return pair;
   }
-  const selected = focus ?? commands[0];
   const reserve = commandReserve(selected.steps, focusIndex(selected.steps));
   const minimum = reserve ? reserve + (selected.badges.includes("guarded") ? 4 : 0) : 8;
-  const suffix = width >= extraCalls(total - 1).length + minimum ? extraCalls(total - 1) : "";
+  const extra = extraCalls(total - 1, narrow);
+  const suffix = width >= extra.length + minimum ? extra : "";
   const { line, more } = commandLine(selected, width - suffix.length, theme);
   return line + quietMetadata(theme, more + suffix);
 }
 
 function codemodeSummary(calls: readonly CodemodeCall[], partial: boolean, started: boolean, theme: Theme,
-  differences?: Set<CodemodeCall>, failure?: string, width = Infinity, commands?: BashPreview[]) {
+  differences?: Set<CodemodeCall>, failure?: string, width = Infinity, commands?: BashPreview[], narrow = false) {
   const counts = new Map<string, number>();
   const failed = calls.filter(call => call.status === "error" && !differences?.has(call));
   const errors = failed.length;
@@ -1092,7 +1111,7 @@ function codemodeSummary(calls: readonly CodemodeCall[], partial: boolean, start
     const label = clean(codemodeLabel(call.name));
     counts.set(label, (counts.get(label) ?? 0) + 1);
   }
-  const activity = calls.length ? [...counts].map(([label, count]) => `${count} ${label}`).join(", ") + extraCalls(calls.length - shown.length)
+  const activity = calls.length ? [...counts].map(([label, count]) => `${count} ${label}`).join(", ") + extraCalls(calls.length - shown.length, narrow)
     : partial ? started ? "Running script" : "Preparing script" : "No tool calls";
   const problem = failure !== undefined ? "Failed" : errors ? `${errors} failed` : "";
   const showCancelled = cancelled && (!failure || visibleWidth(failure) + `Failed · ${cancelled} cancelled · `.length <= width);
@@ -1100,7 +1119,7 @@ function codemodeSummary(calls: readonly CodemodeCall[], partial: boolean, start
     showCancelled ? quietMetadata(theme, `${cancelled} cancelled`) : ""].filter(Boolean).join(quietMetadata(theme, " · "));
   const detail = failure ?? activity;
   const room = width - (status ? visibleWidth(status) + 3 : 0);
-  const summary = commands?.length && failure === undefined && room > 3 ? commandActivity(commands, calls.length, room, theme)
+  const summary = commands?.length && failure === undefined && room > 3 ? commandActivity(commands, calls.length, room, theme, narrow)
     : room > 3 && detail ? theme.style(room < Infinity ? truncateToWidth(detail, room, "…") : detail, { fg: argumentColor(theme) }) : "";
   const parts = failure !== undefined ? [status, summary] : [summary, status];
   return { text: parts.filter(Boolean).join(quietMetadata(theme, " · ")), status };
@@ -1509,7 +1528,8 @@ export default function compactTools(pi: ExtensionAPI) {
           }
           const previews: BashPreview[] | undefined = codemode ? context.state.commands : shellSummary ? [shellSummary] : undefined;
           const detail = !expanded && previews?.some(preview => preview.steps.some(step => step.change || step.scope || step.target || step.priority?.length || step.brief && step.brief !== step.text));
-          const titleLimit = expanded && codemode ? width : detail ? Math.max(compactToolWidth(width), Math.min(76, available)) : compactToolWidth(width);
+          const narrow = codemode && !expanded && width < narrowColumns;
+          const titleLimit = expanded && codemode || narrow ? width : detail ? Math.max(compactToolWidth(width), Math.min(76, available)) : compactToolWidth(width);
           const titleWidth = meta ? Math.min(titleLimit, available - visibleWidth(meta) - 1) : expanded ? width : titleLimit;
           const animate = (text: string, boldLength = 0) => running
             ? runningPulse(text, theme, pulseStep, codemode && theme.appearance === "light", boldLength, smooth ? visibleWidth(text) : undefined) : text;
@@ -1530,15 +1550,16 @@ export default function compactTools(pi: ExtensionAPI) {
           if (codemode) {
             // The result slot receives the runtime snapshot before this component draws its first frame.
             const calls = context.state.codemodeCalls as CodemodeCall[] | undefined;
-            const title = padding + theme.fg("toolTitle", theme.bold("codemode"));
-            const room = titleWidth - visibleWidth(title) - 3;
+            const bare = narrow && !context.isError && !!previews?.length;
+            const title = bare ? padding : padding + theme.fg("toolTitle", theme.bold("codemode"));
+            const room = titleWidth - visibleWidth(title) - (bare ? 0 : 3);
             const reason = expanded ? "" : context.state.scriptFailure ?? "";
             const summary = codemodeSummary(calls ?? [], context.isPartial, context.executionStarted, theme,
               context.state.differences, context.isError ? reason : undefined, room,
-              !expanded && !context.isPartial ? previews : undefined);
+              !expanded && !context.isPartial ? previews : undefined, narrow);
             if (summary.status && room < 8) return paint([withMeta(truncateToWidth(padding + summary.status, titleWidth))]);
-            const text = theme.style("· ", { fg: argumentColor(theme) }) + summary.text;
-            const left = truncateToWidth(title + (room > 0 ? " " + (summary.status ? text : animate(text)) : ""), titleWidth);
+            const text = (bare ? "" : theme.style(" · ", { fg: argumentColor(theme) })) + summary.text;
+            const left = truncateToWidth(title + (room > 0 ? (summary.status ? text : animate(text)) : ""), titleWidth);
             return paint([withMeta(left)]);
           }
           if (bash) {
@@ -1643,6 +1664,7 @@ export default function compactTools(pi: ExtensionAPI) {
           const errors = calls.filter(call => call.status === "error" && !differences.has(call));
           const commands = isPartial ? [] : codemodeCommands(errors.length ? errors : calls, inputs);
           context.state.commands = commands;
+          context.state.commandRank = commands.length && context.state.foldConsecutive ? commandRank(commands) : undefined;
           if (commands.length) context.state.foldConsecutive = false;
           const commandOnly = expanded && context.state.commandOnly;
           context.state.differences = differences;
@@ -1663,7 +1685,7 @@ export default function compactTools(pi: ExtensionAPI) {
             block.type === "text" ? shellLog(block.text)
               : block.type === "image" ? `[image: ${clean(block.mimeType)}]` : `[${clean(block.type)}]`).join("\n") : "";
           const render = (available: number, group = false) => {
-            const width = expanded ? available : compactToolWidth(available);
+            const width = expanded || available < narrowColumns ? available : compactToolWidth(available);
             const elapsed = isPartial && interactive && active && typeof startedAt === "number" ? Math.max(0, Date.now() - startedAt) : undefined;
             const live = elapsed !== undefined && elapsed >= codemodePreviewDelayMs;
             const eligible = shellCalls ?? (expanded || group ? calls : live ? calls.filter(call => call.status === "running") : []);
