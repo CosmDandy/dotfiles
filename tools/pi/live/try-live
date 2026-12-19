@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+set -eu
+
+dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+if [[ $# != 0 || ! -t 0 || ! -t 1 || -n ${PI_LIVE_ID:-} || -n ${PI_SUBAGENT_CHILD:-} ]]; then
+  exec "$dir/pi-live" "$@"
+fi
+
+source_dir=${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}
+trial=${XDG_STATE_HOME:-$HOME/.local/state}/pi-live/agent
+mask=$(umask)
+umask 077
+mkdir -p "$trial/extensions"
+link() {
+  if [[ ! -e $2 && ! -L $2 ]]; then
+    ln -s "$1" "$2" || [[ -L $2 ]]
+  fi
+}
+for name in AGENTS.md agents auth.json bin keybindings.json mcp.json models.json prompts skills subagent-package themes; do
+  if [[ -e $source_dir/$name ]]; then link "$source_dir/$name" "$trial/$name"; fi
+done
+if [[ -f $source_dir/settings.json && ! -e $trial/settings.json ]]; then
+  cp -n "$source_dir/settings.json" "$trial/settings.json"
+fi
+for file in "$source_dir"/extensions/*; do
+  if [[ -e $file && ${file##*/} != work-mode.ts ]]; then link "$file" "$trial/extensions/${file##*/}"; fi
+done
+link "$dir/../extensions/work-mode.ts" "$trial/extensions/work-mode.ts"
+umask "$mask"
+export PI_CODING_AGENT_DIR="$trial"
+exec "$dir/pi-live"

@@ -1,4 +1,5 @@
 import { stripVTControlCharacters } from "node:util";
+import { matchesKey } from "@earendil-works/pi-tui";
 import type { ExtensionAPI, ExtensionContext, ExtensionUIContext, ExtensionWidgetOptions } from "@earendil-works/pi-coding-agent";
 
 export const fleetFooterEvent = "dotfiles:fleet-footer";
@@ -39,7 +40,8 @@ export function fleetFooterContext(pi: ExtensionAPI) {
               const label = count > 0 ? `${count} agent${count === 1 ? "" : "s"}${waiting ? ` · ? ${waiting}` : ""} ↓` : undefined;
               const capacityOnly = /^Async runs \d+\/(?:\d+|∞)(?: · (?:↓ 0 tokens|usage on child rows) · ↓\/← to inspect)?$/.test(summary);
               const workflowOnly = summary === "usage on child rows · ↓/← to inspect";
-              return publish(label) && (label || count === 0 || capacityOnly || workflowOnly) ? [] : lines;
+              if (publish(label) && (label || count === 0 || capacityOnly || workflowOnly)) return [];
+              return process.env.PI_LIVE_ID && summary ? lines.map(line => line.replace("↓/← to inspect", "↓ to inspect")) : lines;
             },
             invalidate: () => widget.invalidate(),
             dispose() {
@@ -49,7 +51,13 @@ export function fleetFooterContext(pi: ExtensionAPI) {
           };
         }, options);
       };
-      view = new Proxy(ui, { get: (target, key, receiver) => key === "setWidget" ? setWidget : Reflect.get(target, key, receiver) });
+      const onTerminalInput: ExtensionUIContext["onTerminalInput"] = handler =>
+        ui.onTerminalInput(data => matchesKey(data, "left") ? undefined : handler(data));
+      view = new Proxy(ui, { get(target, key, receiver) {
+        if (key === "setWidget") return setWidget;
+        if (key === "onTerminalInput" && process.env.PI_LIVE_ID) return onTerminalInput;
+        return Reflect.get(target, key, receiver);
+      } });
       wrapped.set(ui, view);
     }
     return new Proxy(ctx, { get: (target, key, receiver) => key === "ui" ? view : Reflect.get(target, key, receiver) });

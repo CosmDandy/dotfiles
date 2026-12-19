@@ -29,6 +29,11 @@ let
     fi
     exec ${piTools.agent}/bin/pi "$@"
   '';
+  liveLauncher = pkgs.writeShellScript "pi-live" ''
+    export PI_LIVE_BIN=${piLauncher}
+    export PI_LIVE_PYTHON=${pkgs.python3}/bin/python3
+    exec ${pkgs.bash}/bin/bash "${dotfiles}/tools/pi/live/pi-live" "$@"
+  '';
   gatewaySetup = pkgs.writeShellScriptBin "pi-gateway-setup" ''
     script="${dotfiles}/private/devpod/pi-ws/install-mac"
     if [ ! -f "$script" ]; then
@@ -60,6 +65,7 @@ in
   home.file = {
     # Replace the managed-installer shim, which otherwise shadows the Nix package.
     ".local/bin/pi".source = piLauncher;
+    ".local/bin/pi-live".source = liveLauncher;
     ".pi/agent/AGENTS.md".source = link "tools/pi/AGENTS.md";
     ".pi/agent/keybindings.json".source = link "tools/pi/keybindings.json";
     ".pi/agent/extensions/solarized-status.ts".source = link "tools/pi/extensions/solarized-status.ts";
