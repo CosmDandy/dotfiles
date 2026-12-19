@@ -132,6 +132,17 @@ try {
     assert.equal(final, expected, via + " only moves enough to reveal the start");
     assert.equal(await draw(), final);
     assert.equal(viewport.isFollowingEnd, false);
+    if (grouped || via === "click") await open(final);
+    else chat.handleInput("\x1b[D");
+    assert.equal(card.isExpanded, false);
+    assert.equal(await draw(), start, via + " returns the header to its original row");
+    if (via === "click" && start === 15) {
+      await open(start);
+      await open(start);
+      viewport.scrollBy(2);
+      viewport.scrollBy(-2);
+      assert.equal(await open(final), final, "scrolling away and back cancels the return");
+    }
   }
   const transcript = new VimTranscript(() => undefined, () => 0, () => {}, () => {}, assert.fail);
   const readGroup = ["one", "two", "three"].map(path => {
@@ -1217,16 +1228,40 @@ try {
     })) });
     return item;
   };
+  for (const make of [command => shellCase(command, "direct"), command => wrap([command])]) {
+    for (const [command, width, commandOnly] of [["pwd", 40, false], ["git diff --check", 80, false],
+      ["git --no-pager status --short", 80, true], ["git log --oneline -10 -- src/some/long/path", 28, true]]) {
+      for (const vim of [false, true]) {
+        const card = make(command);
+        const chat = new VimTranscript(() => viewport, () => 0, () => {}, () => {}, assert.fail);
+        const viewport = new ScrollView(chat);
+        chat.addChild(card);
+        const height = chat.render(width).length;
+        if (vim) {
+          assert.ok(chat.enter());
+          chat.focused = true;
+          chat.render(width);
+          chat.handleInput("\x1b[C");
+        } else assert.ok(chat.handleMouse({ type: "click", button: "left", x: 2, y: 1, screenX: 2, screenY: 1, width, height })?.handled);
+        assert.ok(card.isExpanded);
+        assert.equal(card.commandOnly, commandOnly, command + (vim ? " (Vim)" : " (click)"));
+        const lines = rows(chat, width).join("\n");
+        if (commandOnly) assert.doesNotMatch(lines, /hidden output|await run/);
+        else assert.match(lines, /hidden output|result|output|done/);
+      }
+    }
+  }
   const series = ["pwd", "git diff --check", "ls -l", "ssh web uptime", "rg hi src", "git status -sb", "node tools/pi/tests/compact-tools.test.mjs"];
   const cards = series.map((command, i) => wrap([command], "series-" + i));
   transcript.clear();
   for (const card of cards) transcript.addChild(card);
-  const phone = [" … 5 calls", " git diff --check", " node …/compact-tools.test.mjs"];
+  const phone = [" … 5 calls · pwd, ls, ssh, …", " git diff --check", " node …/compact-tools.test.mjs"];
   assert.deepEqual(rows(transcript, 40), phone);
+  assert.equal(rows(transcript, 17)[0], " … 5 calls");
   assert.ok(transcript.render(40).find(line => plain(line).includes("git diff")).includes(themes.theme.fg("toolTitle", themes.theme.bold("git"))));
   assert.deepEqual(rows(transcript, 63), [phone[0], phone[1], " " + series.at(-1)]);
   for (const width of [64, 100]) {
-    assert.deepEqual(rows(transcript, width), [" … 3 calls", " codemode · git diff --check", " codemode · ssh web › uptime",
+    assert.deepEqual(rows(transcript, width), [" … 3 calls · pwd, ls, rg", " codemode · git diff --check", " codemode · ssh web › uptime",
       " codemode · git status -sb", " codemode · " + series.at(-1)]);
   }
   assert.deepEqual(rows(transcript, 40), phone);
@@ -1238,7 +1273,7 @@ try {
   const updateCard = (index, command, status = "ok", durationMs, parentDuration) => finish(cards[index], "done", false,
     { calls: [{ ...child("bash", JSON.stringify({ command }), status), durationMs }] }, parentDuration);
   updateCard(2, "terraform apply tfplan");
-  assert.deepEqual(rows(transcript, 40), [phone[0], " terraform apply tfplan", phone[2]]);
+  assert.deepEqual(rows(transcript, 40), [" … 5 calls · pwd, git, ssh, …", " terraform apply tfplan", phone[2]]);
   updateCard(2, series[2]);
   for (const [status, duration, parentDuration] of [["error"], ["cancelled"], ["ok", 10_000], ["ok", 2, 10_000]]) {
     updateCard(3, series[3], status, duration, parentDuration);
@@ -1256,13 +1291,18 @@ try {
     transcript.addChild(wrap([command], "fold-check-" + i));
   }
   assert.match(rows(transcript, 40)[1], /git diff --check/);
-  assert.deepEqual(rows(transcript, 40).filter(line => !line.includes("git diff --check")), [" … 2 calls", " git status"]);
+  assert.deepEqual(rows(transcript, 40).filter(line => !line.includes("git diff --check")), [" … 2 calls · git, ls", " git status"]);
   transcript.clear();
   for (const width of [1, 8, 24, 36, 40, 48, 63, 64, 80]) {
     assert.ok(rows(cards[6], width).every(line => visibleWidth(line) <= width));
   }
   assert.deepEqual(rows(wrap(["git status --short", "git diff --check", "pwd"]), 40), [" git diff --check · +2"]);
   assert.deepEqual(rows(wrap(["git status --short", "ls -l /tmp", "pwd"]), 36), [" git status --short · +2"]);
+  for (const [i, command] of ["ssh -i SECRET_KEY web uptime", "export TOKEN=SECRET; ssh host hostname", "git diff --check", "pwd"].entries()) {
+    transcript.addChild(wrap([command], "group-private-" + i));
+  }
+  assert.equal(rows(transcript, 40)[0], " … 2 calls · ssh");
+  transcript.clear();
   const mask = "umask 077; uv run --offline --no-project -m py_compile /tmp/job/snapshot.py && uv run --offline --no-project /tmp/job/snapshot.py --check";
   for (const item of [shellCase(mask, "umask"), wrap([mask, "pwd"])]) {
     assert.match(rows(item, 80)[0], /uv run .*snapshot\.py --check/);
@@ -1868,6 +1908,19 @@ try {
     assert.deepEqual(at(1720), settled, "the expanded animation stops after completion");
 
     const failedStyle = failureStyle(themes.theme);
+    const contrast = appearance === "dark" ? rgbColor(255, 255, 255) : rgbColor(0, 0, 0);
+    const revealed = word => themes.theme.style(word, { fg: mixColors(themes.theme.colors.text, contrast, 0.32, "srgb") });
+    const git = "git --no-pager status --short";
+    for (const card of [shellCase(git, "flags"), wrap([git])]) {
+      assert.doesNotMatch(body(card), /--no-pager/);
+      for (const only of [true, false]) {
+        card.setExpanded(true, only);
+        const command = card.render(80).find(line => plain(line).includes("--no-pager"));
+        assert.ok(command.includes(revealed("--no-pager")), appearance + ": reveal the omitted flag");
+        assert.ok(!command.includes(revealed("--short")));
+        assert.ok(plain(command).includes(git));
+      }
+    }
     const narrowScript = tool("codemode", { code: "await run();" });
     finish(narrowScript, "Script error:\nError: oops", true, { calls: [cancelled] }, 12_000);
     assert.match(rows(narrowScript, 50)[0], /Failed · Error: oops/);

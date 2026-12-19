@@ -1,0 +1,368 @@
+--- a/packages/coding-agent/src/modes/interactive/components/tool-execution.ts
++++ b/packages/coding-agent/src/modes/interactive/components/tool-execution.ts
+@@ -1,3 +1,4 @@
++import { stripVTControlCharacters } from "node:util";
+ import type { ToolCall } from "@earendil-works/pi-ai";
+ import {
+ 	Box,
+@@ -169,7 +170,7 @@
+ 	private createResultRegion(component: Component): MouseRegion {
+ 		return new MouseRegion(component, (event) => {
+ 			if (!this.result || event.type !== "click" || event.button !== "left") return undefined;
+-			this.setExpanded(!this.expanded || this.commandOnly, !this.expanded);
++			this.setExpanded(!this.expanded || this.commandOnly, this.needsCommandStep);
+ 			return { handled: true };
+ 		});
+ 	}
+@@ -225,6 +226,21 @@
+ 
+ 	get isHidden(): boolean {
+ 		return this.hideComponent;
++	}
++
++	get commandHeader(): string | undefined {
++		const line = this.rendererState.commandHeader;
++		return line && stripVTControlCharacters(line).trim();
++	}
++
++	get needsCommandStep(): boolean {
++		if (this.expanded || !this.rendererState.commandView) return false;
++		const source = this.rendererState.commandSource;
++		const header = this.commandHeader;
++		if (!source || !header || this.isPartial) return true;
++		const prefix = this.toolName === "codemode" ? "codemode · " : "shell · ";
++		const shown = header.startsWith(prefix) ? header.slice(prefix.length) : header;
++		return shown !== source && !shown.startsWith(source + " · ") && !shown.startsWith(source + "  ");
+ 	}
+ 
+ 	get commandOnly(): boolean {
+@@ -266,15 +282,23 @@
+ 	groupSize = 1;
+ 	groupOpen = false;
+ 	groupCalls?: unknown[];
++	private groupPrograms?: Set<string>;
+ 
+ 	setGroupLeader(leader?: ToolExecutionComponent): void {
+ 		this.groupSize = 1;
+ 		this.groupCalls = undefined;
++		this.groupPrograms = undefined;
+ 		const calls = this.rendererState.codemodeCalls;
+ 		if (leader && leader !== this) {
+ 			leader.groupSize++;
+ 			if (!leader.groupOpen) this.groupSize = 0;
+-			if (calls && this.rendererState.commandRank === undefined) {
++			if (this.rendererState.commandRank !== undefined) {
++				const names = leader.groupPrograms ??= new Set<string>(leader.rendererState.commandPrograms);
++				for (const program of this.rendererState.commandPrograms ?? []) {
++					if (names.size >= 4) break;
++					names.add(program);
++				}
++			} else if (calls) {
+ 				leader.groupCalls ??= [...leader.rendererState.codemodeCalls];
+ 				for (const call of calls) leader.groupCalls.push(call);
+ 			}
+@@ -288,6 +312,16 @@
+ 		return this.rendererState.commandRank ?? (this.rendererState.foldConsecutive ? this.toolName : undefined);
+ 	}
+ 
++	private commandGroupTitle(width: number): string {
++		const label = "… " + this.groupSize + " calls";
++		const names = Array.from(this.groupPrograms ?? []);
++		for (let count = Math.min(3, names.length); count; count--) {
++			const title = label + " · " + names.slice(0, count).join(", ") + (count < names.length ? ", …" : "");
++			if (title.length + this.outputPad <= width) return title;
++		}
++		return label;
++	}
++
+ 	override render(width: number): readonly string[] {
+ 		if (!this.groupSize) return [];
+ 		if (this.groupSize === 1) return this.renderTool(width);
+@@ -295,7 +329,7 @@
+ 		this.rendererState.showGroupCalls = this.groupOpen;
+ 		const summary = this.groupCalls && this.rendererState.groupSummary?.(this.groupCalls);
+ 		const header = this.rendererState.commandRank !== undefined
+-			? theme.style("… " + this.groupSize + " calls", this.rendererState.groupStyle ?? { fg: "dim" })
++			? theme.style(this.commandGroupTitle(width), this.rendererState.groupStyle ?? { fg: "dim" })
+ 			: theme.style(label, { fg: "toolTitle", bold: true }) + theme.style(" ×" + this.groupSize + (summary ? " · " : ""), this.rendererState.groupStyle ?? { fg: "dim" }) + (summary || "");
+ 		const lines = ["", truncateToWidth(" ".repeat(this.outputPad) + header, width)];
+ 		return this.groupOpen ? lines.concat(this.renderTool(width)) : lines;
+@@ -310,6 +344,7 @@
+ 		if (this.hasRendererDefinition() && this.getRenderShell() === "self") {
+ 			const contentLines = this.selfRenderContainer.render(width);
+ 			this.selfRenderHeight = contentLines.length;
++			if (this.rendererState.commandView && !this.expanded) this.rendererState.commandHeader = contentLines[0];
+ 			if (contentLines.length === 0 && this.imageComponents.length === 0) {
+ 				return [];
+ 			}
+--- a/packages/coding-agent/src/modes/interactive/vim-transcript.ts
++++ b/packages/coding-agent/src/modes/interactive/vim-transcript.ts
+@@ -11,6 +11,7 @@
+ 	rgbColor,
+ 	type ScrollView,
+ 	sliceByColumn,
++	truncateToWidth,
+ 	type TuiMouseEvent,
+ 	visibleWidth,
+ } from "@earendil-works/pi-tui";
+@@ -98,7 +99,10 @@
+ 	private detail?: Detail;
+ 	private count = "";
+ 	private revealPending = false;
+-	private opening?: { tool: ToolBlock; screenRow: number };
++	private opening?: { tool: ToolBlock; screenRow: number; closing?: boolean; follow?: boolean };
++	private readonly origins = new WeakMap<ToolBlock, { row: number; revision: number; follow: boolean }>();
++	private hasExpandedTools = false;
++	private pinned?: { tool: ToolExecutionComponent; row: number };
+ 	private followOnLeave = false;
+ 	private notice = "";
+ 	private copied?: symbol;
+@@ -289,7 +293,10 @@
+ 		this.closeDetail();
+ 		this.selected = this.anchor = this.copied = undefined;
+ 		this.revealPending = false;
+-		if (this.followOnLeave) this.viewport()?.scrollToEnd();
++		if (this.followOnLeave) {
++			this.opening = undefined;
++			this.viewport()?.scrollToEnd();
++		}
+ 		this.focusEditor();
+ 		this.requestRender();
+ 	}
+@@ -349,6 +356,7 @@
+ 		if (!detail) return;
+ 		if (detail.block instanceof ToolExecutionComponent) detail.block.setExpanded(detail.wasExpanded ?? false, detail.wasCommandOnly);
+ 		else if (isTool(detail.block)) detail.block.setExpanded(detail.wasExpanded ?? false);
++		if (isTool(detail.block)) this.anchorClosing(detail.block);
+ 		this.detail = undefined;
+ 	}
+ 
+@@ -381,24 +389,81 @@
+ 		}
+ 	}
+ 
+-	private anchorOpening(tool: ToolBlock): void {
++	private headerRow(item: Position): number {
++		const tool = item.block;
++		return item.row + item.first + (tool instanceof ToolExecutionComponent && tool.groupOpen && tool.groupSize > 1 ? 2 : 0);
++	}
++
++	private anchorOpening(tool: ToolBlock, first = true): void {
+ 		const viewport = this.viewport();
+-		if (!viewport) return;
+-		viewport.scrollTo(viewport.scrollTop, { disableFollow: true });
+ 		const item = this.positionOf(tool);
+-		if (!item) return;
+-		const groupRows = tool instanceof ToolExecutionComponent && tool.groupOpen && tool.groupSize > 1 ? 2 : 0;
+-		const screenRow = item.row + item.first + groupRows - viewport.scrollTop;
+-		this.opening = { tool, screenRow: Math.max(0, screenRow) };
++		if (!viewport || !item) return;
++		const screenRow = Math.max(0, this.headerRow(item) - viewport.scrollTop);
++		if (first) this.origins.set(tool, { row: screenRow, revision: viewport.scrollRevision, follow: viewport.isFollowingEnd });
++		else if (this.origins.get(tool)?.revision !== viewport.scrollRevision) this.origins.delete(tool);
++		viewport.scrollTo(viewport.scrollTop, { disableFollow: true });
++		this.opening = { tool, screenRow };
++	}
++
++	private anchorClosing(tool: ToolBlock): void {
++		const origin = this.origins.get(tool);
++		this.origins.delete(tool);
++		const viewport = this.viewport();
++		if (!viewport) return;
++		if (origin && origin.revision === viewport.scrollRevision) {
++			this.opening = { tool, screenRow: origin.row, closing: true, follow: origin.follow };
++		} else if (this.pinned?.tool === tool) {
++			this.opening = { tool, screenRow: 0, closing: true, follow: !this.mode };
++		}
++	}
++
++	paintPinned(screen: string[], width: number, row: number | undefined): void {
++		this.pinned = undefined;
++		if (!this.hasExpandedTools || row === undefined || isImageLine(screen[row] ?? "") || this.mode === "VISUAL") return;
++		const viewport = this.viewport();
++		if (!viewport) return;
++		const top = viewport.scrollTop;
++		const positions = this.positions();
++		const item = positions[firstBlockAtOrAfter(positions, top) - 1];
++		if (!item || top >= item.row + item.lines.length - 1 || !(item.block instanceof ToolExecutionComponent)) return;
++		const tool = item.block;
++		if (!tool.isExpanded || tool.commandOnly || (this.mode && this.detail?.block !== tool)) return;
++		if (this.detail?.point?.row === top - item.row) return;
++		const text = tool.commandHeader;
++		const room = width - (viewport.isScrollbarVisible ? 1 : 0);
++		if (!text || room < 2) return;
++		const header = theme.fg("muted", truncateToWidth(" " + text, room));
++		screen[row] = compositeTuiLine(screen[row] ?? "", header, 0, room, width);
++		this.pinned = { tool, row };
+ 	}
+ 
+ 	override handleMouse(event: TuiMouseEvent): ReturnType<Container["handleMouse"]> {
++		if (this.pinned && event.screenY === this.pinned.row && event.button === "left" && (event.type === "press" || event.type === "click")) {
++			if (event.type === "click") {
++				const { tool } = this.pinned;
++				if (this.detail?.block === tool) {
++					this.detail.wasExpanded = false;
++					this.closeDetail();
++				} else {
++					tool.setExpanded(false);
++					this.anchorClosing(tool);
++				}
++				this.pinned = undefined;
++			}
++			return { handled: true, target: {
++				component: this, originX: event.screenX - event.x, originY: event.screenY - event.y,
++				width: event.width, height: event.height,
++			} };
++		}
+ 		if (event.type !== "click" || event.button !== "left" || this.mode) return super.handleMouse(event);
+ 		const row = (this.chatRow() ?? 0) + event.y;
+ 		const tool = this.positions().find((item) => row >= item.row && row < item.row + item.lines.length)?.block;
+-		const wasCollapsed = isTool(tool) && (!tool.isExpanded || tool instanceof ToolExecutionComponent && tool.commandOnly);
++		if (!isTool(tool)) return super.handleMouse(event);
++		const expanded = tool.isExpanded;
++		const commandOnly = tool instanceof ToolExecutionComponent && tool.commandOnly;
+ 		const result = super.handleMouse(event);
+-		if (result && wasCollapsed && tool.isExpanded) this.anchorOpening(tool);
++		if (result && (!expanded || commandOnly) && tool.isExpanded) this.anchorOpening(tool, !expanded);
++		else if (result && expanded && !tool.isExpanded) this.anchorClosing(tool);
+ 		return result;
+ 	}
+ 
+@@ -508,7 +573,7 @@
+ 			} else if (key("escape") && detail.anchor) detail.anchor = undefined;
+ 			else if (key("right") && item.block instanceof ToolExecutionComponent && item.block.commandOnly && !detail.anchor) {
+ 				item.block.setExpanded(true);
+-				this.anchorOpening(item.block);
++				this.anchorOpening(item.block, false);
+ 				this.revealPending = true;
+ 			} else if (key("escape") || key("return") || key("left")) {
+ 				this.closeDetail();
+@@ -531,7 +596,7 @@
+ 				this.detail.wasExpanded = item.block.isExpanded;
+ 				if (item.block instanceof ToolExecutionComponent) {
+ 					this.detail.wasCommandOnly = item.block.commandOnly;
+-					item.block.setExpanded(true, key("right") && !item.block.isExpanded);
++					item.block.setExpanded(true, key("right") && item.block.needsCommandStep);
+ 				} else item.block.setExpanded(true);
+ 				this.anchorOpening(item.block);
+ 			}
+@@ -551,6 +616,7 @@
+ 			this.editPreviews.clear();
+ 		}
+ 		const selected = this.focused ? this.selected : undefined;
++		this.hasExpandedTools = false;
+ 		let leader: ToolExecutionComponent | undefined;
+ 		const commands: { tool: ToolExecutionComponent; rank: number }[] = [];
+ 		const flushCommands = () => {
+@@ -574,6 +640,7 @@
+ 				leader = undefined;
+ 				continue;
+ 			}
++			if (child.isExpanded) this.hasExpandedTools = true;
+ 			const key = selected ? undefined : child.groupKey;
+ 			if (typeof key === "number") {
+ 				leader = undefined;
+@@ -599,13 +666,14 @@
+ 			// The expanded layout must set the new scroll limit before anchoring to the header.
+ 			queueMicrotask(() => {
+ 				const viewport = this.viewport();
+-				const item = opening?.tool.isExpanded ? this.positionOf(opening.tool) : undefined;
+-				if (opening && item && viewport) {
+-					const visible = Math.min(6, item.lines.length - item.first, viewport.viewportHeight);
+-					const row = Math.min(opening.screenRow, viewport.viewportHeight - visible);
+-					viewport.scrollTo(item.row + item.first - row, { disableFollow: true });
+-				}
+-				else if (this.focused) this.reveal();
++				const item = opening && this.positionOf(opening.tool);
++				if (opening && item && viewport && (opening.closing || opening.tool.isExpanded)) {
++					const visible = opening.closing ? 1 : Math.min(6, item.lines.length - item.first, viewport.viewportHeight);
++					const row = Math.min(opening.screenRow, Math.max(0, viewport.viewportHeight - visible));
++					viewport.scrollTo(this.headerRow(item) - row, { disableFollow: !opening.follow });
++					const origin = this.origins.get(opening.tool);
++					if (origin) origin.revision = viewport.scrollRevision;
++				} else if (this.focused) this.reveal();
+ 			});
+ 		}
+ 	}
+--- a/packages/coding-agent/src/modes/interactive/interactive-mode.ts
++++ b/packages/coding-agent/src/modes/interactive/interactive-mode.ts
+@@ -1073,9 +1073,12 @@
+ 			tui.decorateFrame = (screen, layout) => {
+ 				this.chatContainer.updatePromptFolds();
+ 				const mode = this.chatContainer.mode;
+-				if (!mode) return;
+-				const transcript = paintVimFrame(screen, layout, this.editorContainer, mode, this.chatContainer.openRows());
+-				if (transcript) this.chatContainer.paintVisible(screen, layout.width, transcript);
++				if (mode) {
++					const transcript = paintVimFrame(screen, layout, this.editorContainer, mode, this.chatContainer.openRows());
++					if (transcript) this.chatContainer.paintVisible(screen, layout.width, transcript);
++				}
++				const clip = tui.canPinHeader && layout.root.children.find(box => box.scrollView === layout.primaryScrollView)?.clip;
++				this.chatContainer.paintPinned(screen, layout.width, clip && clip.height > 1 ? clip.y : undefined);
+ 			};
+ 		}
+ 		if (TuiLayouts.isViewportTUI(tui)) {
+--- a/packages/tui/src/components/scroll-view.ts
++++ b/packages/tui/src/components/scroll-view.ts
+@@ -30,6 +30,7 @@
+ 	private currentScrollbar: ScrollViewScrollbar;
+ 	private readonly scrollbarHideDelayMs: number;
+ 	private currentScrollTop = 0;
++	scrollRevision = 0;
+ 	private contentHeight = 0;
+ 	private currentViewportHeight = 0;
+ 	private followingEnd: boolean;
+@@ -142,7 +143,10 @@
+ 		this.currentScrollTop = next;
+ 		this.followingEnd = nextFollowingEnd;
+ 		this.followSuppressedAtEnd = nextFollowSuppressedAtEnd;
+-		if (moved) this.markScrollbarActivity();
++		if (moved) {
++			this.scrollRevision++;
++			this.markScrollbarActivity();
++		}
+ 		if (!options.inFrame) this.requestRenderCallback?.();
+ 	}
+ 
+@@ -157,7 +161,10 @@
+ 		this.currentScrollTop = next;
+ 		this.followingEnd = this.followEnd && next === maxScrollTop;
+ 		this.followSuppressedAtEnd = false;
+-		if (moved !== 0) this.markScrollbarActivity();
++		if (moved !== 0) {
++			this.scrollRevision++;
++			this.markScrollbarActivity();
++		}
+ 		if (moved !== 0 || this.followingEnd !== wasFollowingEnd) this.requestRenderCallback?.();
+ 		return requested - moved;
+ 	}
+@@ -166,6 +173,7 @@
+ 		const changed =
+ 			this.currentScrollTop !== 0 ||
+ 			this.followingEnd !== (this.followEnd && this.contentHeight <= this.currentViewportHeight);
++		if (this.currentScrollTop !== 0) this.scrollRevision++;
+ 		this.currentScrollTop = 0;
+ 		this.followingEnd = this.followEnd && this.contentHeight <= this.currentViewportHeight;
+ 		this.followSuppressedAtEnd = false;
+@@ -178,6 +186,7 @@
+ 	scrollToEnd(): void {
+ 		const next = Math.max(0, this.contentHeight - this.currentViewportHeight);
+ 		const changed = this.currentScrollTop !== next || this.followingEnd !== this.followEnd;
++		if (this.currentScrollTop !== next) this.scrollRevision++;
+ 		this.currentScrollTop = next;
+ 		this.followingEnd = this.followEnd;
+ 		this.followSuppressedAtEnd = false;
+--- a/packages/tui/src/tui-alt-screen.ts
++++ b/packages/tui/src/tui-alt-screen.ts
+@@ -222,6 +222,11 @@
+ 	private layoutRoot: Component | undefined;
+ 	private currentLayout: LayoutFrame | undefined;
+ 	decorateFrame?: (screen: string[], layout: LayoutFrame) => void;
++
++	get canPinHeader(): boolean {
++		return !this.activeSearch && !this.hasOverlay() && !this.selectionPressActive && !this.getSelectionBounds();
++	}
++
+ 	private readonly implicitDocument: Component;
+ 	private readonly implicitScrollView: ScrollView;
+ 	private readonly flashes: AltScreenFlashContainer;

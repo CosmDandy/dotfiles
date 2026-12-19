@@ -227,7 +227,7 @@ type BashPreview = { steps: ({ link: ShellLink; text: string; head: string } & P
 
 const compoundShellWords = /^(?:\{|\}|!|\[\[|\]\]|if|then|elif|else|fi|for|while|until|select|case|esac|do|done|function|coproc|time)$/;
 
-function scanShellSteps(source: string, prefixOnly = false): { steps: ShellStep[]; heredoc?: number; tail?: ShellLink } | undefined {
+function scanShellSteps(source: string, prefixOnly = false, argument?: (token: string, offset: number) => void): { steps: ShellStep[]; heredoc?: number; tail?: ShellLink } | undefined {
   // This is a display-only lexer, not a shell parser. Unsupported syntax keeps the original preview.
   const space = /(?:[ \t\r]|\\\r?\n)+/y;
   const word = /(?:[^\s'"\\|;&<>()\x60$]+|\$\{[A-Za-z_]\w*\}|\$(?![({\[])|'[^']*'|"(?:[^"\\\x60$]|\$\{[A-Za-z_]\w*\}|\$(?![({\[])|\\[\s\S])*"|\\(?:\r?\n|[^\r\n]))+/y;
@@ -314,6 +314,7 @@ function scanShellSteps(source: string, prefixOnly = false): { steps: ShellStep[
     if (!token) return;
     // A continued word can include the file descriptor for the following redirect.
     if (/\\\r?\n/.test(token) && /[<>]/.test(source[i + token.length] ?? "")) return;
+    if (argument && current.words.length && !current.words.every(word => shellAssignment.test(word))) argument(token, i);
     current.words.push(token);
     i += token.length;
   }
@@ -367,7 +368,7 @@ function bashPreview(command: string, mode: "local" | "remote" | "prefix" = "loc
   const parsed = scanShellSteps(subshell ? command.trimEnd().slice(1, -1) : wrapped ?? command, mode === "prefix");
   if (!parsed || (wrapped || subshell) && parsed.steps.length !== 1) {
     if (mode !== "local" || !/^\s*\(?ssh\s/.test(wrapped ?? command)) return;
-    return { steps: [{ link: ";", text: "ssh …", brief: "ssh …", head: "ssh" }], badges: [] };
+    return { steps: [{ link: ";", text: "ssh …", brief: "ssh …", head: "ssh", program: "ssh" }], badges: [] };
   }
   const { steps, heredoc, tail } = parsed;
   if (mode === "prefix" && !tail) return;
@@ -684,6 +685,41 @@ const highlightLimit = 16_000;
 
 function highlighted(text: string, language: string | undefined, plain: (text: string) => string): string {
   return language && text.length <= highlightLimit ? highlightCode(text, language).join("\n") : plain(text);
+}
+
+function emphasizeArguments(source: string, styled: string, header: string | undefined, theme: Theme): string {
+  if (!header || source.length > highlightLimit || stripVTControlCharacters(styled) !== source) return styled;
+  const preview = " " + stripVTControlCharacters(header).trim() + " ";
+  if (preview.includes(" " + source + " ")) return styled;
+  const ranges: [number, number][] = [];
+  const parsed = scanShellSteps(source, false, (word, start) => {
+    if (word.includes("\n") || preview.includes(" " + word + " ")) return;
+    if (word.includes(" ") && /^(?:['"]|.*=)/.test(word)) return;
+    ranges.push([start, start + word.length]);
+  });
+  if (!parsed || !ranges.length) return styled;
+  const contrast = theme.appearance === "dark" ? rgbColor(255, 255, 255) : rgbColor(0, 0, 0);
+  const fg = mixColors(theme.colors.text, contrast, 0.32, "srgb");
+  let offset = 0, index = 0, restore = "";
+  return styled.replace(/\x1b\[[0-9;:]*m|[^\x1b]+/g, span => {
+    if (span.startsWith("\x1b")) {
+      if (/^\x1b\[(?:3[0-9]|9[0-7])(?:;|m)/.test(span)) restore = span;
+      else if (/^\x1b\[0?m$/.test(span)) restore = "";
+      return span;
+    }
+    const end = offset + span.length;
+    let result = "", from = 0;
+    while (index < ranges.length && ranges[index][0] < end) {
+      const [left, right] = ranges[index];
+      const start = Math.max(0, left - offset);
+      result += span.slice(from, start) + theme.style(span.slice(start, right - offset), { fg }) + restore;
+      from = right - offset;
+      if (right > end) break;
+      index++;
+    }
+    offset = end;
+    return result + span.slice(from);
+  });
 }
 
 function diffTokens(line: string): string[] {
@@ -1049,7 +1085,7 @@ function codemodeCommands(calls: readonly CodemodeCall[], inputs: Map<CodemodeCa
       const header = /^(node (?:--input-type=module )?(?:--check )?- <<(['"]?)[\w-]+\2)\r?\n/.exec(codemodeTarget(call, true));
       if (header) {
         const text = header[1].replace("--input-type=module ", "") + " …";
-        commands.push({ steps: [{ link: ";", text, brief: text, head: "node" }], badges: [] });
+        commands.push({ steps: [{ link: ";", text, brief: text, head: "node", program: "node" }], badges: [] });
       }
     }
   }
@@ -1058,7 +1094,7 @@ function codemodeCommands(calls: readonly CodemodeCall[], inputs: Map<CodemodeCa
     const header = commands[0].steps[0].text;
     if (check && run && check !== run && /^node (?:--input-type=module )?--check - <<'[\w-]+'$/.test(header)
       && header.replace(" --check", "") === commands[1].steps[0].text && check.replace(" --check - <<", " - <<") === run) {
-      commands[0] = { steps: [{ link: ";", text: "node --check -", brief: "node --check -", head: "node" }], badges: [] };
+      commands[0] = { steps: [{ link: ";", text: "node --check -", brief: "node --check -", head: "node", program: "node" }], badges: [] };
     }
   }
   return commands;
@@ -1125,7 +1161,7 @@ function codemodeSummary(calls: readonly CodemodeCall[], partial: boolean, start
   return { text: parts.filter(Boolean).join(quietMetadata(theme, " · ")), status };
 }
 
-function codemodeCallLines(call: CodemodeCall, theme: Theme, padding: string, width: number, expanded: boolean, elapsed: number | undefined, bash?: BashInput, difference = false, commandOnly = false): string[] {
+function codemodeCallLines(call: CodemodeCall, theme: Theme, padding: string, width: number, expanded: boolean, elapsed: number | undefined, bash?: BashInput, difference = false, commandOnly = false, header?: string): string[] {
   const parsed = bash && storedBashPreview(bash);
   const semantic = parsed?.steps[0].brief;
   const summary = !expanded && parsed;
@@ -1155,7 +1191,8 @@ function codemodeCallLines(call: CodemodeCall, theme: Theme, padding: string, wi
   const heading = commandOnly && bash ? highlighted(bash.command, "bash", text => theme.fg("toolOutput", text))
     : compact ? compact.line : label + (display ? failed ? theme.style(separator + display, toolStatusStyle(theme, "error"))
     : theme.style(separator + display, { fg: expanded ? theme.colors.toolOutput : argumentColor(theme) }) : "");
-  const short = expanded ? heading : truncateToWidth(heading, limit - more.length);
+  const short = expanded && bash && semantic && (!failed || commandOnly)
+    ? emphasizeArguments(bash.command, heading, header, theme) : expanded ? heading : truncateToWidth(heading, limit - more.length);
   const rows = expanded ? wrapTextWithAnsi(short, limit) : [short];
   if (call.status === "running" && elapsed !== undefined) {
     const step = elapsed / pulseInterval;
@@ -1499,6 +1536,8 @@ export default function compactTools(pi: ExtensionAPI) {
           context.state.bashInput = shell;
         }
         const command = shell?.input.command ?? "";
+        if (bash) context.state.commandSource = command;
+        const commandHeader = expanded ? context.state.commandHeader : undefined;
         const complete = context.argsComplete || context.executionStarted || !context.isPartial;
         const shellSummary = complete && shell ? storedBashPreview(shell.input) : undefined;
         const semantic = shellSummary?.steps[0].brief;
@@ -1576,7 +1615,7 @@ export default function compactTools(pi: ExtensionAPI) {
             const shell = !expanded ? previewText(source)
               : failed && !difference && !context.state.commandOnly ? source.split("\n").map(line => theme.style(line, toolStatusStyle(theme, "error"))).join("\n")
               : context.isPartial && !context.argsComplete ? source
-              : highlighted(source, "bash", text => theme.fg("toolOutput", text));
+              : emphasizeArguments(source, highlighted(source, "bash", text => theme.fg("toolOutput", text)), commandHeader, theme);
             const [first, ...rest] = shell.split("\n");
             const title = source ? first : previewText("…");
             const prompt = (room: number) => {
@@ -1642,7 +1681,7 @@ export default function compactTools(pi: ExtensionAPI) {
         if (context.isPartial || codemode || failed) return cacheLines(render);
         return finishedComponent(context.state, expanded ? "call:open" : "call:closed",
           [theme.colors, scope, argsPreview, readRange, outcome, searchScope, padding, command, elapsedMs, limit, argumentsText, context.isError,
-            shellSummary, stats?.added, stats?.removed, stats?.modified], render);
+            shellSummary, commandHeader, stats?.added, stats?.removed, stats?.modified], render);
       },
       renderResult(result, { expanded, isPartial }, theme, context) {
         const startedAt = context.state.pulseStartedAt;
@@ -1664,6 +1703,9 @@ export default function compactTools(pi: ExtensionAPI) {
           const errors = calls.filter(call => call.status === "error" && !differences.has(call));
           const commands = isPartial ? [] : codemodeCommands(errors.length ? errors : calls, inputs);
           context.state.commands = commands;
+          context.state.commandSource = calls.length === 1 ? inputs.get(calls[0])?.command : undefined;
+          context.state.commandPrograms = commands.flatMap(({ steps }) => steps.flatMap(step => step.program ? [step.program] : []));
+          const header = expanded ? context.state.commandHeader : undefined;
           context.state.commandRank = commands.length && context.state.foldConsecutive ? commandRank(commands) : undefined;
           if (commands.length) context.state.foldConsecutive = false;
           const commandOnly = expanded && context.state.commandOnly;
@@ -1690,7 +1732,7 @@ export default function compactTools(pi: ExtensionAPI) {
             const live = elapsed !== undefined && elapsed >= codemodePreviewDelayMs;
             const eligible = shellCalls ?? (expanded || group ? calls : live ? calls.filter(call => call.status === "running") : []);
             const shown = expanded || group ? eligible : eligible.slice(0, codemodePreviewRows);
-            const lines = shown.flatMap(call => codemodeCallLines(call, theme, padding, width, expanded, elapsed, inputs.get(call), differences.has(call), commandOnly));
+            const lines = shown.flatMap(call => codemodeCallLines(call, theme, padding, width, expanded, elapsed, inputs.get(call), differences.has(call), commandOnly, header));
             const section = (label: string, rows: string[]) => {
               if (lines.length) lines.push("");
               lines.push(truncateToWidth(padding + " " + quietMetadata(theme, label, true), width), ...rows);
@@ -1709,7 +1751,7 @@ export default function compactTools(pi: ExtensionAPI) {
           };
           if (isPartial) return cacheLines(render);
           const normal = finishedComponent(context.state, commandOnly ? "result:command" : expanded ? "result:open" : "result:closed",
-            [theme.colors, result.content, result.details, padding, context.isError, source], render);
+            [theme.colors, result.content, result.details, padding, context.isError, source, header], render);
           if (expanded || !context.state.foldConsecutive) return normal;
           const grouped = cacheLines(width => render(width, true));
           return {
