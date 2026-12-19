@@ -87,12 +87,13 @@ def controlling_terminal():
 
 
 class Session:
-    def __init__(self, server, client, cwd, root, branch, env, file):
+    def __init__(self, server, client, cwd, root, branch, env, file, draft):
         self.server = server
         self.loop = asyncio.get_running_loop()
         self.id = secrets.token_hex(6)
         self.token = secrets.token_hex(32)
         self.env = env
+        self.draft = draft
         self.pending = bytearray()
         self.owner = self.worker = self.stopping = None
         command = [os.environ['PI_LIVE_BIN'], '-e', os.environ['PI_LIVE_WORKER']]
@@ -111,9 +112,10 @@ class Session:
             raise
         finally:
             os.close(slave)
+        self.preview = dict(messages=[], activity='')
         self.row = dict(id=self.id, pid=self.proc.pid, cwd=cwd, project=root, branch=branch,
                         name=Path(cwd).name or 'Pi', status='idle', agents=0, waiting=0,
-                        preview='', pinned=False, attached=False)
+                        pinned=False, attached=False)
         if file:
             self.row['sessionFile'] = file
         self.touch()
@@ -141,10 +143,19 @@ class Session:
         elif agents and state in ('idle', 'done'):
             state = 'working'
         name = text(msg['name'], 120) or 'Pi'
-        update = dict(name=name, preview=text(msg['preview'], 2048), status=state,
-                      agents=max(agents, waiting), waiting=waiting)
+        messages = [dict(role=m['role'], text=text(m['text'], 1024)) for m in msg.get('messages', [])[-4:]
+                    if m['role'] in ('user', 'assistant')]
+        preview = dict(messages=messages, activity=text(msg.get('activity', ''), 512))
+        update = dict(name=name, status=state, agents=max(agents, waiting), waiting=waiting)
         if msg.get('sessionFile'):
             update['sessionFile'] = str(absolute(msg['sessionFile']))
+            parent = msg.get('parentSession')
+            update['parentSession'] = str(absolute(parent)) if isinstance(parent, str) and os.path.isabs(parent) else None
+        if self.preview != preview:
+            self.preview = preview
+            for client in self.server.clients:
+                if client.watching == self.id:
+                    client.send('preview', id=self.id, **preview)
         if all(self.row.get(k) == v for k, v in update.items()):
             return
         previous = self.row['status']
@@ -222,13 +233,13 @@ class Peer:
     def __init__(self, server, writer):
         self.server = server
         self.writer = writer
-        self.active = self.worker = None
+        self.active = self.worker = self.watching = None
         self.generation = 0
 
     def send(self, kind, **fields):
         if self.writer.is_closing():
             return
-        data = (json.dumps(dict(type=kind, **fields), separators=(',', ':')) + '\n').encode()
+        data = (json.dumps(dict(type=kind, **fields), separators=(',', ':'), ensure_ascii=False) + '\n').encode(errors='backslashreplace')
         if self.writer.transport.get_write_buffer_size() + len(data) > 4 * LIMIT:
             self.close()
             return
@@ -249,7 +260,8 @@ class Peer:
             s.pending.clear()
             s.loop.remove_writer(s.fd)
             s.touch()
-            self.send('detached', id=s.id, reason=reason)
+            if reason:
+                self.send('detached', id=s.id, reason=reason)
 
     def attach(self, s, force=False):
         if s.stopping is not None:
@@ -264,8 +276,9 @@ class Peer:
             termios.tcsetwinsize(s.fd, self.size)
             if s.owner:
                 s.owner.detach('taken')
-            self.detach('picker')
+            self.detach(None)
             self.generation += 1
+            self.watching = None
             self.active = s
             s.owner = self
             s.row['attached'] = True
@@ -304,7 +317,7 @@ class Peer:
                 return
             target = self.server.match(file) if file else None
             self.attach(target or Session(self.server, self, cwd, root, text(branch, 256),
-                                          source.env if source else self.env, file))
+                                          source.env if source else self.env, file, msg.get('draft') if source else None))
         except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, termios.error):
             if generation == self.generation:
                 self.detach('picker')
@@ -324,6 +337,11 @@ class Peer:
                 self.server.broadcast()
             elif s.owner and kind == 'new':
                 await s.owner.new(msg, s)
+        elif kind == 'preview' and not self.active:
+            s = self.server.sessions.get(msg.get('id'))
+            self.watching = s.id if s else None
+            if s:
+                self.send('preview', id=s.id, **s.preview)
         elif kind == 'new':
             await self.new(msg)
         elif kind in ('attach', 'pin'):
@@ -366,8 +384,11 @@ class Peer:
                     s.worker.close()
                 self.worker = s
                 s.worker = self
+                if s.draft is not None:
+                    self.send('draft', text=s.draft)
+                    s.draft = None
                 s.redraw()
-                self.send('journals', files=self.server.journals)
+                self.send('journals', files=self.server.journals, forkLimit=LIMIT)
             else:
                 return
             while line := await reader.readline():

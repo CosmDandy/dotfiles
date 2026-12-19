@@ -20,6 +20,7 @@ async function loadWorker(file, dir) {
     return result.extensions[0].handlers;
   }
   const hooks = registerHooks({ resolve(name, context, next) {
+    if (name === "@earendil-works/pi-coding-agent") return { shortCircuit: true, url: "data:text/javascript,export class SessionManager {}" };
     if (name === "@earendil-works/pi-tui") return { shortCircuit: true, url: pathToFileURL(join(dir, "keys.mjs")).href };
     return next(name, context);
   } });
@@ -73,7 +74,7 @@ async function fixture(t) {
   const ctx = {
     mode: "tui", cwd: "/project", isIdle: () => true, hasPendingMessages: () => false, stopped: 0,
     sessionManager: {
-      getSessionName: () => "Named", getSessionFile: () => "/history/A.jsonl",
+      getSessionName: () => "Named", getSessionFile: () => "/history/A.jsonl", getHeader: () => ({}),
       getBranch: () => [{ type: "message", message: { role: "user", content: "First prompt" } }],
     },
     ui: {
@@ -134,7 +135,7 @@ check("worker authentication, redraw after hello and repeated attach, fork and r
   assert.ok(await f.skipped());
   process.env.PI_SUBAGENT_CHILD = "0";
   assert.deepEqual(await f.start(), { type: "status", status: "idle", name: "Named", title: "Named", sessionFile: "/history/A.jsonl",
-    preview: "First prompt", waiting: 0, agents: 0 });
+    messages: [{ role: "user", text: "First prompt" }], activity: "", preview: "First prompt", waiting: 0, agents: 0 });
   f.socket.write('{"type":"red');
   await new Promise(resolve => setImmediate(resolve));
   f.socket.write('raw"}\n{"type":"redraw"}\n');
@@ -184,18 +185,38 @@ check("only main empty editor handles navigation, native new and history are can
   await f.emit("session_shutdown", { reason: "quit" });
 });
 
+check("a legacy daemon cannot silently lose a fork draft or interrupt the parent", async f => {
+  await f.start();
+  const errors = [];
+  f.ctx.ui.notify = message => errors.push(message);
+  assert.deepEqual(await f.emit("session_before_fork", { position: "before" }), { cancel: true });
+  assert.match(errors[0], /Restart the live session daemon/);
+  assert.equal(await f.emit("session_before_fork", { position: "at" }), undefined);
+  await f.emit("agent_start");
+  assert.equal((await f.next()).status, "working");
+  await f.emit("session_shutdown", { reason: "quit" });
+});
+
 check("UI and agent status, retry boundary, branch, rename and bounded text-only preview", async f => {
   await f.start();
   const status = async (type, data) => { await f.emit(type, data); return f.next(); };
   assert.equal((await status("session_info_changed", {})).name, "First prompt");
   assert.equal((await status("agent_start")).status, "working");
-  assert.equal((await status("ui_prompt_start")).status, "blocked");
+  const tool = await status("tool_execution_start", { toolCallId: "1", toolName: "bash", args: { command: "secret" } });
+  assert.equal(tool.activity, "Running bash");
+  assert.doesNotMatch(JSON.stringify(tool), /secret/);
+  const prompt = await status("ui_prompt_start", { title: "Continue?" });
+  assert.equal(prompt.status, "blocked");
+  assert.equal(prompt.activity, "Continue?");
+  assert.equal((await status("tool_execution_end", { toolCallId: "1" })).activity, "Continue?");
   f.ctx.counts({ agents: 2, waiting: 1 });
   assert.equal((await f.next()).waiting, 1);
   assert.equal((await status("ui_prompt_end")).status, "blocked");
   const result = await status("message_end", { message: { role: "assistant", stopReason: "error", content: [
     { type: "thinking", thinking: "private" }, { type: "text", text: "\x1b[31mred\x1b[0m\n\u202e" + "x".repeat(8000) },
   ] } });
+  assert.deepEqual(result.messages.at(-1), { role: "assistant", text: result.preview });
+  assert.doesNotMatch(JSON.stringify(result), /private/);
   assert.equal(result.preview, "red " + "x".repeat(1020));
   f.ctx.counts({ agents: 1, waiting: 0 });
   assert.equal((await f.next()).status, "working");

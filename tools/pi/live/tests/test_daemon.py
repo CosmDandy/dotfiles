@@ -32,7 +32,7 @@ def fake_worker():
     stream = sock.makefile('rb')
     assert json.loads(stream.readline()) == {'type': 'redraw'}
     name = env['ORIGIN']
-    fields = dict(type='status', name=name, status='idle', waiting=0, agents=0, preview='a\x1bb')
+    fields = dict(type='status', name=name, status='idle', waiting=0, agents=0, messages=[dict(role='user', text='a\x1bb')])
     if len(sys.argv) > 3:
         assert sys.argv[3] == '--session'
         fields['sessionFile'] = sys.argv[4]
@@ -109,7 +109,7 @@ class Client:
     def new(self, **fields):
         self.send('new', **fields)
         sid = self.receive('attached')['id']
-        row = self.row(sid, attached=True, preview='a b')
+        row = self.row(sid, attached=True, name=self.origin)
         return row
 
 
@@ -152,8 +152,22 @@ class DaemonTest(unittest.TestCase):
         client = self.connect()
         client.send('hello', cwd=str(cwd or self.root), rows=30, cols=80,
                     env=dict(ORIGIN=origin, EXPECTED_WORKER=self.env['PI_LIVE_WORKER']))
+        client.origin = origin
         client.initial = client.receive('list')
         return client
+
+    def test_preview_without_attachment(self):
+        a, b = self.client(), self.client()
+        row = a.new()
+        self.assertTrue({'messages', 'activity', 'preview'}.isdisjoint(row))
+        b.send('preview', id=row['id'])
+        self.assertEqual(b.receive('preview')['messages'], [dict(role='user', text='a b')])
+        a.input(dict(type='status', activity='Running read'))
+        self.assertEqual(b.receive('preview')['activity'], 'Running read')
+        a.input(b'size')
+        a.output(b'(30, 80)\n')
+        b.send('attach', id=row['id'])
+        self.assertEqual(b.receive('confirm')['id'], row['id'])
 
     def test_disconnect_takeover_resize_and_exit(self):
         a, b = self.client(), self.client()
@@ -211,6 +225,9 @@ class DaemonTest(unittest.TestCase):
         second = b.receive('attached')['id']
         self.assertNotEqual(second, sid)
         b.row(second, name='client', cwd=str(cwd))
+        b.input(dict(type='status', sessionFile=str(cwd / 'fork.jsonl'), parentSession=str(alias)))
+        branch = b.row(second, parentSession=str(file))
+        self.assertEqual(branch['parentSession'], original['sessionFile'])
         b.send('input', **previous, data='cXVpdA==')
         b.send('input', id=second, generation=previous['generation'], data='cXVpdA==')
         b.input(b'owner')

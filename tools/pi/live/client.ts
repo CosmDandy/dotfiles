@@ -78,11 +78,11 @@ export default function liveClient(pi: ExtensionAPI) {
           tui.start();
         }
         ctx.ui.setTitle("π - Live sessions");
-        if (latest) picker.update(latest);
-        picker.select(origin);
+        picker.select(origin, latest);
         tui.requestRender(true);
       }
       function attach(message: Attachment) {
+        picker.hide();
         opening = undefined;
         pending = false;
         first = false;
@@ -112,6 +112,9 @@ export default function liveClient(pi: ExtensionAPI) {
             }
             first = false;
             picker.update(message);
+            break;
+          case "preview":
+            if (!active && !opening) picker.preview(message);
             break;
           case "notice":
             notice(message.id, message.status, message.name);

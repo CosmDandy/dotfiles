@@ -1,13 +1,13 @@
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, realpathSync, writeFileSync } from "node:fs";
 import { createConnection } from "node:net";
 import { basename } from "node:path";
 import { stripVTControlCharacters } from "node:util";
-import type { CustomEditor, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { SessionManager, type CustomEditor, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { getKeybindings, matchesKey, type TUI } from "@earendil-works/pi-tui";
 import { watchAgents } from "./agents.mjs";
 
 type Counts = { agents: number; waiting: number };
-type Action = { type: "picker" | "exit" } | { type: "new"; sessionFile?: string };
+type Action = { type: "picker" | "exit" } | { type: "new"; sessionFile?: string; draft?: string };
 type LiveTui = TUI & {
   getFocusedComponent(): (Partial<CustomEditor> & {
     mode?: string; renameTargetPath?: string;
@@ -19,6 +19,28 @@ type LiveTui = TUI & {
 function plain(text: string, limit: number) {
   return stripVTControlCharacters(text.slice(0, limit * 2))
     .replace(/[\p{Cc}\p{Bidi_Control}\s]+/gu, " ").trim().slice(0, limit).toWellFormed();
+}
+
+function fork(ctx: ExtensionContext, entryId: string, limit: number): Action {
+  if (!limit) throw new Error("Restart the live session daemon to enable /fork");
+  const manager = ctx.sessionManager;
+  const source = manager.getSessionFile();
+  const entry = manager.getEntry(entryId);
+  if (!source || !existsSync(source) || entry?.type !== "message" || entry.message.role !== "user") {
+    throw new Error("Cannot find the selected message in a saved session");
+  }
+  const content = entry.message.content;
+  const draft = typeof content === "string" ? content : content.filter(p => p.type === "text").map(p => p.text).join("");
+  const target = SessionManager.create(ctx.cwd, manager.getSessionDir(), { parentSession: source });
+  const sessionFile = target.getSessionFile();
+  if (!sessionFile) throw new Error("Cannot create a fork journal");
+  const action: Action = { type: "new", sessionFile, draft };
+  if (Buffer.byteLength(JSON.stringify(action)) > limit) throw new Error("Message too large to fork");
+  const branch = SessionManager.inMemory(ctx.cwd, undefined, entry.parentId ? manager.getEntries() : undefined);
+  if (entry.parentId) branch.createBranchedSession(entry.parentId);
+  const entries = [target.getHeader(), ...branch.getEntries()];
+  writeFileSync(sessionFile, entries.map(e => JSON.stringify(e) + "\n").join(""), { flag: "wx", mode: 0o600 });
+  return action;
 }
 
 function redraw(tui: LiveTui, ctx: ExtensionContext) {
@@ -127,11 +149,14 @@ export default function worker(pi: ExtensionAPI) {
     ctx.ui.setWidget("dotfiles:live", undefined);
 
     let running = !ctx.isIdle(), compacting = false, blocked = false, shells = 0;
-    let outcome = "idle", failed = false, preview = "", firstPrompt = "";
+    let outcome = "idle", failed = false, firstPrompt = "", question = "";
+    const messages: { role: "user" | "assistant"; text: string }[] = [];
+    const tools = new Map<string, string>();
     let counts: Counts = { agents: 0, waiting: 0 };
     let name = ctx.sessionManager.getSessionName();
     let closed = false, pending = false;
     const journals = new Set<string>();
+    let forkLimit = 0;
     const socket = createConnection(path);
     function write(message: object) {
       socket.write(JSON.stringify(message) + "\n");
@@ -140,17 +165,27 @@ export default function worker(pi: ExtensionAPI) {
     function active() {
       return running || compacting || shells > 0 || counts.agents > 0;
     }
+    function activity() {
+      if (blocked) return question || "Waiting for input";
+      if (counts.waiting) return `${counts.waiting} waiting for input`;
+      if (compacting) return "Compacting context";
+      if (shells) return "Running shell command";
+      if (tools.size) return `Running ${Array.from(tools.values()).at(-1)}${tools.size > 1 ? ` +${tools.size - 1}` : ""}`;
+      if (counts.agents) return `${counts.agents} active agent${counts.agents === 1 ? "" : "s"}`;
+      return "";
+    }
     function publish() {
       if (closed || socket.destroyed) return;
       pending = socket.writableNeedDrain;
       if (pending) return;
       const status = blocked || counts.waiting ? "blocked" : active() ? "working" : outcome;
-      write({ type: "status", status, ...counts, preview, title: name, sessionFile: ctx.sessionManager.getSessionFile(),
-        name: plain(name || firstPrompt, 80) || `Session ${id}` });
+      write({ type: "status", status, ...counts, messages, activity: activity(), preview: messages.at(-1)?.text ?? "",
+        title: name, sessionFile: ctx.sessionManager.getSessionFile(),
+        parentSession: ctx.sessionManager.getHeader()?.parentSession, name: plain(name || firstPrompt, 80) || `Session ${id}` });
     }
-    function send(action: Action) {
+    function send(action: Action | (() => Action)) {
       if (!socket.writable || socket.writableNeedDrain) ctx.ui.notify("Live session service unavailable", "error");
-      else write(action);
+      else write(typeof action === "function" ? action() : action);
     }
     socket.on("drain", () => { if (pending) publish(); });
     socket.on("error", () => socket.destroy());
@@ -165,8 +200,10 @@ export default function worker(pi: ExtensionAPI) {
       for (const line of lines) {
         let message;
         try { message = JSON.parse(line); } catch { continue; }
+        if (message?.type === "draft") ctx.ui.setEditorText(message.text);
         if (message?.type === "redraw") redraw(tui, ctx);
         if (message?.type === "journals") {
+          if (message.forkLimit) forkLimit = message.forkLimit;
           journals.clear();
           for (const file of message.files) journals.add(file);
         }
@@ -185,11 +222,13 @@ export default function worker(pi: ExtensionAPI) {
       }
       const excerpt = plain(text, 1024);
       if (!excerpt) return;
-      preview = excerpt;
+      messages.push({ role: message.role, text: excerpt });
+      if (messages.length > 4) messages.shift();
       if (message.role === "user") firstPrompt ||= excerpt;
     }
     function restoreBranch() {
-      firstPrompt = preview = "";
+      firstPrompt = "";
+      messages.length = 0;
       for (const entry of ctx.sessionManager.getBranch()) if (entry.type === "message") observe(entry.message);
     }
     restoreBranch();
@@ -205,6 +244,15 @@ export default function worker(pi: ExtensionAPI) {
       publish();
     });
     const subscriptions = [
+      pi.on("session_before_fork", event => {
+        if (event.position !== "before") return;
+        try {
+          send(() => fork(ctx, event.entryId, forkLimit));
+        } catch (error) {
+          ctx.ui.notify(error instanceof Error ? error.message : String(error), "error");
+        }
+        return { cancel: true };
+      }),
       pi.on("session_before_switch", event => {
         if (event.reason === "new") send({ type: "new" });
         else if (event.targetSessionFile) {
@@ -223,7 +271,15 @@ export default function worker(pi: ExtensionAPI) {
           publish();
         }
       }),
+      pi.on("tool_execution_start", event => {
+        tools.set(event.toolCallId, plain(event.toolName, 64));
+        publish();
+      }),
+      pi.on("tool_execution_end", event => {
+        if (tools.delete(event.toolCallId)) publish();
+      }),
       pi.on("agent_settled", event => {
+        tools.clear();
         running = false;
         outcome = event.aborted ? "idle" : failed ? "error" : "done";
         publish();
@@ -235,8 +291,8 @@ export default function worker(pi: ExtensionAPI) {
         if (!event.aborted && !event.willRetry) outcome = "error";
         publish();
       }),
-      pi.on("ui_prompt_start", () => { blocked = true; publish(); }),
-      pi.on("ui_prompt_end", () => { blocked = false; publish(); }),
+      pi.on("ui_prompt_start", event => { blocked = true; question = plain(event.title ?? "", 512); publish(); }),
+      pi.on("ui_prompt_end", () => { blocked = false; question = ""; publish(); }),
       pi.on("session_shutdown", event => {
         closed = true;
         socket.destroy();
