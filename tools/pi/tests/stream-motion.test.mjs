@@ -162,15 +162,19 @@ for (const appearance of ['dark', 'light']) {
     const frame = () => { draw(); return ui.getScreenLines(); };
     const idle = frame();
     const rows = idle.map(strip);
-    const head = rows.findLastIndex(line => line.includes('─ js ─'));
-    const foot = rows.findLastIndex(line => line.includes('⧉'));
+    const head = rows.findLastIndex(line => line.includes('╭─ js'));
+    const foot = rows.findLastIndex(line => line.includes('╰─ ⧉'));
     assert.ok(head > 0 && foot === head + 3);
     assert.equal(rows.filter(line => line.includes('⧉')).length, 2);
+    const rail = rows[head].indexOf('╭');
+    const content = rail + 3;
+    const blockRows = rows.slice(head, foot + 1).map(line => line.slice(rail).replace(/[┃│█]$/, '').trimEnd());
+    assert.deepEqual(blockRows, ['╭─ js', '   const a = 123;', '   console.log(a);', '╰─ ⧉']);
     assert.ok(!chat.render(47).join('').includes('⧉'));
     assert.doesNotMatch(idle[head + 1], /\x1b\[48;/);
     assert.ok(new Set(idle[head + 1].match(/\x1b\[38;[\d;]+m/g)).size > 1);
-    const click = async y => {
-      for (const release of [false, true]) ui.handleSelectionMouseEvent({ button: 0, x: 1, y, release });
+    const click = async (y, x = content) => {
+      for (const release of [false, true]) ui.handleSelectionMouseEvent({ button: 0, x, y, release });
       await Promise.resolve();
       return frame();
     };
@@ -181,12 +185,27 @@ for (const appearance of ['dark', 'light']) {
     assert.notEqual(first[head], idle[head]);
     assert.deepEqual(first.map(strip), rows);
     assert.equal(ui.hasActiveSelection(), false);
-    now = 740;
-    const wave = frame();
-    assert.deepEqual(wave.slice(0, head), idle.slice(0, head));
-    assert.equal(strip(wave[head + 1]), '│' + rows[head + 1].slice(1));
-    assert.ok(wave.every(line => visibleWidth(line) <= term.columns));
-    now = 1100;
+    const tint = line => line.split('│')[0].match(/\x1b\[38;2;[\d;]+m/g)?.at(-1);
+    now = 310;
+    const upper = frame();
+    now = 610;
+    const lower = frame();
+    for (const wave of [upper, lower]) {
+      assert.deepEqual(wave.slice(0, head), idle.slice(0, head));
+      assert.equal(wave[head], idle[head]);
+      for (const i of [head + 1, head + 2]) {
+        assert.equal(strip(wave[i]), rows[i].slice(0, rail) + '│' + rows[i].slice(rail + 1));
+      }
+      assert.ok(wave.every(line => visibleWidth(line) <= term.columns));
+    }
+    assert.notEqual(tint(upper[head + 1]), tint(upper[head + 2]));
+    assert.equal(tint(upper[head + 1]), tint(lower[head + 2]));
+    assert.equal(tint(upper[head + 2]), tint(lower[head + 1]));
+    now = 920;
+    const bend = frame();
+    assert.notEqual(bend[foot], idle[foot]);
+    assert.equal(strip(bend[foot]), rows[foot]);
+    now = 1250;
     const check = frame();
     assert.equal(strip(check[foot]), rows[foot].replace('⧉', '✓'));
     assert.deepEqual(check.slice(0, foot), idle.slice(0, foot));
@@ -212,28 +231,62 @@ for (const appearance of ['dark', 'light']) {
     assert.equal(ui.codeWave, undefined);
   });
 
-  test(appearance + ': a zero-padding copy wave tints only the first grapheme', async t => {
-    const { ui, mode, draw, update, finish } = await fixture(appearance, 32);
+  test(appearance + ': the open bracket keeps wrapped code aligned even with zero padding', async t => {
+    const { ui, mode, draw, update, finish, visibleWidth, term } = await fixture(appearance, 15);
     t.after(() => ui.stop());
     let now = 0;
     t.mock.method(performance, 'now', () => now);
     mode.streamingComponent.setOutputPad(0);
     const fence = String.fromCharCode(96).repeat(3);
-    await update(text([fence, '界example', fence].join('\n')));
+    const code = '界example👩‍💻abcdefghijklmn';
+    await update(text([fence, code, fence].join('\n')));
     await finish();
-    const idle = ui.getScreenLines();
-    const row = idle.findIndex(line => strip(line).startsWith('界'));
-    assert.ok(row >= 0);
-    ui.copySelection = async () => true;
-    for (const release of [false, true]) ui.handleSelectionMouseEvent({ button: 0, x: 0, y: row, release });
+    const idle = ui.getScreenLines().map(strip);
+    const head = idle.findIndex(line => line.startsWith('╭─'));
+    const foot = idle.findIndex(line => line.startsWith('╰─ ⧉'));
+    assert.ok(head >= 0 && foot > head + 2);
+    assert.equal(idle.slice(head + 1, foot).map(s => s.trim()).join(''), code);
+    ui.copySelection = async source => { assert.equal(source, code); return true; };
+    for (const release of [false, true]) ui.handleSelectionMouseEvent({ button: 0, x: 0, y: head, release });
     await Promise.resolve();
-    now = 825;
+    now = 500;
     draw();
-    const lit = ui.getScreenLines()[row];
-    assert.equal(strip(lit), strip(idle[row]));
-    const color = (line, glyph) => line.split(glyph)[0].match(/\x1b\[38;[\d;]+m/g)?.at(-1);
-    assert.notEqual(color(lit, '界'), color(idle[row], '界'));
-    assert.equal(color(lit, 'example'), color(idle[row], 'example'));
+    const lit = ui.getScreenLines().map(strip);
+    for (let row = head + 1; row < foot; row++) {
+      assert.ok(idle[row].startsWith('   '));
+      assert.equal(lit[row], '│' + idle[row].slice(1));
+    }
+    for (const width of [4, 6, 9, 15, 80]) {
+      term.columns = width;
+      draw();
+      assert.ok(ui.getScreenLines().every(line => visibleWidth(line) <= width));
+    }
+  });
+
+  test(appearance + ': the wave traverses the visible rows even when both corners are offscreen', async t => {
+    const { ui, transcript, draw, update, finish } = await fixture(appearance);
+    t.after(() => ui.stop());
+    let now = 0;
+    t.mock.method(performance, 'now', () => now);
+    const fence = String.fromCharCode(96).repeat(3);
+    const code = Array.from({ length: 300 }, (_, i) => 'echo ' + i).join('\n');
+    await update(text([fence + 'sh', code, fence].join('\n')));
+    await finish();
+    transcript.scrollTo(55, { disableFollow: true });
+    draw();
+    const idle = ui.getScreenLines();
+    assert.ok(idle.every(line => !line.includes('╭') && !line.includes('╰')));
+    ui.copySelection = async source => { assert.equal(source, code); return true; };
+    for (const release of [false, true]) ui.handleSelectionMouseEvent({ button: 0, x: 5, y: 5, release });
+    await Promise.resolve();
+    const at = ms => { now = ms; draw(); return ui.getScreenLines(); };
+    const first = at(230);
+    const middle = at(460);
+    const last = at(690);
+    assert.notEqual(first[5], middle[5]);
+    assert.notEqual(middle[16], last[16]);
+    assert.deepEqual(first.map(strip), last.map(strip));
+    assert.deepEqual(at(1250), idle);
   });
 
   test(appearance + ': commentary light stays on the last four margin cells', async t => {

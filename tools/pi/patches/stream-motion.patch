@@ -80,16 +80,17 @@
  			} else {
 --- a/packages/coding-agent/src/modes/interactive/vim-transcript.ts
 +++ b/packages/coding-agent/src/modes/interactive/vim-transcript.ts
-@@ -4,6 +4,8 @@
+@@ -4,6 +4,9 @@
  	compositeTuiLine,
  	Container,
  	extractAnsiCode,
 +	foregroundAnsi,
++	getCopyRow,
 +	getGraphemeSegmenter,
  	isImageLine,
  	matchesKey,
  	mixColors,
-@@ -12,6 +14,7 @@
+@@ -12,6 +15,7 @@
  	type ScrollView,
  	sliceByColumn,
  	truncateToWidth,
@@ -97,7 +98,7 @@
  	type TuiMouseEvent,
  	visibleWidth,
  } from "@earendil-works/pi-tui";
-@@ -25,7 +28,40 @@
+@@ -25,7 +29,40 @@
  import { type VimPoint, VimText } from "./vim-text.ts";
  
  const PROMPT_FOLD_DELAY_MS = 20_000;
@@ -138,7 +139,7 @@
  type ToolBlock = ToolExecutionComponent | BashExecutionComponent;
  type Block = ToolBlock | AssistantMessageComponent;
  interface Position {
-@@ -105,7 +141,8 @@
+@@ -105,7 +142,8 @@
  	private pinned?: { tool: ToolExecutionComponent; row: number };
  	private followOnLeave = false;
  	private notice = "";
@@ -148,7 +149,7 @@
  	private readonly editPreviews = new Map<ToolExecutionComponent, () => void>();
  	private readonly promptFolds = new Map<UserMessageComponent, number | undefined>();
  	private promptFoldWake?: { deadline: number; timer: NodeJS.Timeout };
-@@ -142,6 +179,7 @@
+@@ -142,6 +180,7 @@
  
  	startTurn(): void {
  		this.turnBlock = undefined;
@@ -156,7 +157,25 @@
  	}
  
  	override addChild(component: Component): void {
-@@ -474,9 +512,10 @@
+@@ -468,15 +507,26 @@
+ 		return result;
+ 	}
+ 
+-	private copy(lines: readonly string[]): void {
+-		this.copyText(lines.filter((line) => !isImageLine(line)).map((line) => stripVTControlCharacters(line).trimEnd()).join("\n"));
++	private copy(items: Position[]): void {
++		const output: string[] = [];
++		for (const { lines, first } of items) {
++			for (let row = first; row < lines.length; row++) {
++				const line = lines[row]!;
++				if (isImageLine(line)) continue;
++				const code = getCopyRow(lines, row)?.code;
++				if (!code) output.push(stripVTControlCharacters(line).trimEnd());
++				else if (code.edge === "top") output.push(code.text);
++			}
++		}
++		this.copyText(output.join("\n"));
+ 	}
  
  	private copyText(text: string): void {
  		if (!text) return;
@@ -168,7 +187,16 @@
  			this.notice = "✓";
  			this.requestRender();
  		}, (error) => {
-@@ -661,12 +700,186 @@
+@@ -605,7 +655,7 @@
+ 		} else if (key("y")) {
+ 			const anchor = this.anchor ? positions.findIndex(({ block }) => block === this.anchor) : index;
+ 			const start = anchor === -1 ? index : anchor;
+-			this.copy(positions.slice(Math.min(start, index), Math.max(start, index) + 1).flatMap(({ lines, first }) => lines.slice(first)));
++			this.copy(positions.slice(Math.min(start, index), Math.max(start, index) + 1));
+ 			this.anchor = undefined;
+ 		}
+ 		return true;
+@@ -661,12 +711,186 @@
  		}
  	}
  
@@ -356,7 +384,7 @@
  		const detail = this.detail;
  		const textView = detail ? this.prepareText(detail, positions[index]!) : undefined;
  		const detailAnchor = detail?.anchor;
-@@ -699,6 +912,17 @@
+@@ -699,6 +923,17 @@
  				});
  				let painted = current ? tintLine(line, width, highlight) : line;
  				if (span) painted = detail?.linewise ? tintLine(painted, width, highlightSelection) : tintSpan(painted, span, width, highlightSelection);
@@ -447,14 +475,14 @@
  	getKittyImagePlacement,
  	getKittyImagePlacementRows,
  	type ImageProtocol,
-@@ -52,6 +54,7 @@
+@@ -51,6 +53,7 @@
+ } from "./tui.ts";
  import {
  	extractAnsiCode,
++	getActiveBackgroundAnsi,
  	getGraphemeCellRange,
-+	getGraphemeSegmenter,
  	getOsc8LinkAtColumn,
  	getWordSegmenter,
- 	sliceByColumn,
 @@ -91,10 +94,16 @@
  	transmissionGeneration: number;
  	transmissionBytes: number;
@@ -508,9 +536,8 @@
  		if (last <= first + 1 || at(last)?.edge !== "bottom") return false;
 -		this.selectionAnchor = { ...point, row: first + 1, col: getCopyRow(lines, first + 1)?.start ?? 0, code: code.text };
 -		this.selectionFocus = { ...point, row: last - 1, col: visibleWidth(lines[last - 1]!), boundary: true };
--		this.lastClick = undefined;
+ 		this.lastClick = undefined;
 -		void this.copyTextToClipboard(code.text);
-+		this.lastClick = undefined;
 +		this.selectionAnchor = point;
 +		this.selectionFocus = point;
 +		void this.copyTextToClipboard(code.text, { view: point.scrollView, first, last, header: at(first)! });
@@ -568,12 +595,10 @@
  		return true;
  	}
  
-@@ -1648,9 +1668,111 @@
- 			result[row] = line;
- 		}
+@@ -1650,7 +1670,94 @@
  		return result;
-+	}
-+
+ 	}
+ 
 +	requestMotionFrame(delay = 40): void {
 +		const due = performance.now() + delay;
 +		if (!this.altScreenActive || (this.motionTimer && this.motionDue <= due)) return;
@@ -590,11 +615,7 @@
 +		const age = performance.now() - at;
 +		if (age >= 420) return text;
 +		this.requestMotionFrame();
-+		return this.tintCopy(text, (1 - age / 420) ** 2);
-+	}
-+
-+	private tintCopy(text: string, glow: number): string {
-+		const strength = 0.38 * glow;
++		const strength = 0.38 * (1 - age / 420) ** 2;
 +		const ink = this.copyPulseLight ? rgbColor(0, 0, 0) : rgbColor(255, 255, 255);
 +		return text.replace(/\x1b\[((?:\d;)*)38;(?:2;(\d+);(\d+);(\d+)|5;(\d+))(?=[;m])/g, (code, attrs, r, g, b, index) => {
 +			if (r > 255 || g > 255 || b > 255 || index > 255) return code;
@@ -619,68 +640,57 @@
 +		const mode = getTerminalColorMode();
 +		const muted = this.copyPulseLight ? rgbColor(101, 123, 131) : rgbColor(131, 148, 150);
 +		const ink = this.copyPulseLight ? rgbColor(0, 100, 89) : rgbColor(135, 231, 195);
++		const base = this.copyPulseLight ? rgbColor(253, 246, 227) : rgbColor(0, 43, 54);
++		const light = (at: number) => Math.max(0, 1 - Math.abs(age - at) / 300) ** 2;
 +		const tint = (amount: number) => foregroundAnsi(mixColors(muted, ink, amount, "srgb"), mode);
-+		for (let y = box.clip.y; y < box.clip.y + box.clip.height; y++) {
++		const end = box.clip.y + box.clip.height;
++		const top = active ? Math.max(active.first + offset, box.clip.y) : end;
++		const bottom = active ? Math.min(active.last + offset, end - 1) : end - 1;
++		for (let y = box.clip.y; y < end; y++) {
 +			const row = y - offset;
 +			const info = getCopyRow(lines, row);
 +			if (!info?.code?.text) continue;
-+			const line = screen[y]!;
++			const { edge, gutter } = info.code;
++			const moving = y >= top && y <= bottom;
++			if (!moving && edge !== "bottom") continue;
 +			const x = box.rect.x + info.start;
-+			if (x < box.clip.x || x >= box.clip.x + box.clip.width || isImageLine(line)) continue;
-+			const moving = active && row >= active.first && row <= active.last;
-+			if (info.code.edge === "bottom") {
++			const rail = x - gutter;
++			const line = screen[y]!;
++			if (rail < box.clip.x || x >= box.clip.x + box.clip.width || isImageLine(line)) continue;
++			const background = getActiveBackgroundAnsi(sliceByColumn(line, rail, 1, true));
++			if (edge === "bottom" && gutter >= 2) {
 +				const checked = moving && age >= 1000;
 +				const fade = Math.max(0, (age - 2000) / 300);
 +				const color = checked ? foregroundAnsi(mixColors(rgbColor(133, 153, 0), muted, fade, "srgb"), mode)
-+					: tint(moving ? Math.max(0, 1 - Math.abs(age - 1000) / 170) : 0);
-+				screen[y] = compositeTuiLine(line, color + (checked ? "✓" : "⧉"), x, 1, layout.width);
-+				if (moving) this.requestMotionFrame(checked && age < 2000 ? 2000 - age : 40);
-+				continue;
++					: tint(moving ? light(1000) : 0);
++				screen[y] = compositeTuiLine(line, background + color + (checked ? "✓" : "⧉"), x, 1, layout.width);
 +			}
-+			if (!active || !moving || age >= 1150) continue;
-+			this.requestMotionFrame();
-+			const light = (at: number) => Math.max(0, 1 - Math.abs(age - at) / 180) ** 2;
-+			if (row === active.first && age < 830) {
-+				const available = view.getContentWidth(box.rect.width) - info.start;
-+				const header = stripTerminalSequences(sliceByColumn(line, x, available, true)).replace(/[┃│█]$/, "").trimEnd();
-+				const width = visibleWidth(header);
-+				let col = 0, painted = "", previous = -1;
-+				for (const { segment } of getGraphemeSegmenter().segment(header)) {
-+					const glow = light(650 * (1 - col / Math.max(1, width - 1)));
-+					if (glow !== previous) painted += tint(glow);
-+					previous = glow;
-+					painted += segment;
-+					col += visibleWidth(segment);
++			if (!moving || age >= 1220) continue;
++			if (edge) {
++				const glow = light(edge === "top" ? 0 : 920);
++				if (glow) {
++					const corner = edge === "top" ? "╭" : "╰";
++					screen[y] = compositeTuiLine(screen[y]!, background + tint(glow) + corner, rail, 1, layout.width);
 +				}
-+				if (width) screen[y] = compositeTuiLine(line, painted, x, width, layout.width);
-+			} else if (row > active.first) {
-+				const top = Math.max(active.first, box.clip.y - offset);
-+				const start = top === active.first ? 650 : 0;
-+				const glow = light(start + (1000 - start) * (row - top) / (active.last - top));
-+				if (!glow) continue;
-+				const margin = x - 1;
-+				if (margin >= box.clip.x && stripTerminalSequences(sliceByColumn(line, margin, 1, true)) === " ") {
-+					const base = this.copyPulseLight ? rgbColor(253, 246, 227) : rgbColor(0, 43, 54);
-+					const color = foregroundAnsi(mixColors(base, ink, glow, "srgb"), mode);
-+					screen[y] = compositeTuiLine(line, color + "│", margin, 1, layout.width);
-+				} else {
-+					const cell = getGraphemeCellRange(line, x);
-+					if (!cell) continue;
-+					const width = cell.end - cell.start;
-+					const glyph = sliceByColumn(line, cell.start, width, true);
-+					screen[y] = compositeTuiLine(line, this.tintCopy(glyph, glow), cell.start, width, layout.width);
-+				}
++			} else if (gutter && age > 0 && age < 1160) {
++				const glow = light(920 * (y - top) / Math.max(1, bottom - top));
++				const opacity = Math.min(1, age / 140, (1160 - age) / 220);
++				const color = mixColors(base, ink, (0.25 + 0.75 * glow) * opacity, "srgb");
++				screen[y] = compositeTuiLine(line, background + foregroundAnsi(color, mode) + "│", rail, 1, layout.width);
 +			}
 +		}
- 	}
- 
++		if (active && top <= bottom && (age < 1220 || active.last + offset === bottom)) {
++			this.requestMotionFrame(age >= 1220 && age < 2000 ? 2000 - age : 40);
++		}
++	}
++
  	private applySelectionHighlight(text: string): string {
 +		const copy = this.copiedSelection;
 +		if (copy && copy.anchor === this.selectionAnchor) text = this.paintCopied(text, copy.at);
  		let result = "\x1b[7m";
  		let index = 0;
  		while (index < text.length) {
-@@ -1668,6 +1790,9 @@
+@@ -1668,6 +1775,9 @@
  	}
  
  	private applySelection(screen: string[], layout = this.currentLayout): string[] {
@@ -690,7 +700,7 @@
  		const selection = this.getSelectionBounds();
  		if (!selection) return screen;
  		let screenSelection = selection;
-@@ -1803,6 +1928,7 @@
+@@ -1803,6 +1913,7 @@
  		let screen = this.resolveFakeCursors(nextLayout.lines.map((line) => line.replace(OSC133_ZONE_PREFIX, "")));
  		screen = this.applySearchHighlights(screen, nextLayout);
  		this.decorateFrame?.(screen, nextLayout);
@@ -700,21 +710,41 @@
  		if (screen.length > height) screen = screen.slice(screen.length - height);
 --- a/packages/tui/src/components/markdown.ts
 +++ b/packages/tui/src/components/markdown.ts
-@@ -738,7 +738,7 @@
+@@ -738,10 +738,11 @@
  			case "code": {
  				const text = stripTerminalSequences(token.text);
  				const language = stripTerminalSequences(token.lang ?? "").trim().split(/\s+/)[0];
 -				const label = language ? truncateToWidth(language + " ", width, "") : "";
-+				const label = language ? truncateToWidth("─ " + language + " ", width, "") : "";
- 				const rule = "─".repeat(width);
- 				setCopyRow(lines, lines.length, 0, undefined, { text, edge: "top" });
- 				lines.push(this.theme.codeBlockBorder(label + rule.slice(visibleWidth(label))));
-@@ -757,7 +757,7 @@
- 					lines.push(line);
+-				const rule = "─".repeat(width);
+-				setCopyRow(lines, lines.length, 0, undefined, { text, edge: "top" });
+-				lines.push(this.theme.codeBlockBorder(label + rule.slice(visibleWidth(label))));
++				const gutter = Math.min(3, Math.max(0, width - 2));
++				const indent = " ".repeat(gutter);
++				const label = language ? "╭─ " + language : "╭─";
++				setCopyRow(lines, lines.length, gutter, undefined, { text, gutter, edge: "top" });
++				lines.push(this.theme.codeBlockBorder(truncateToWidth(label, width, "")));
+ 				let highlighted: string[];
+ 				if (this.theme.highlightCode) {
+ 					const key = `${language}\0${text}`;
+@@ -751,13 +752,16 @@
+ 					// Split code by newlines and style each line
+ 					highlighted = text.split("\n").map(line => this.theme.codeBlock(line));
  				}
- 				setCopyRow(lines, lines.length, 0, undefined, { text, edge: "bottom" });
+-				const code = { text };
++				const code = { text, gutter };
+ 				for (const line of highlighted) {
+-					setCopyRow(lines, lines.length, 0, undefined, code);
+-					lines.push(line);
++					const wrapped = wrapTextWithAnsi(line.replace(/\t/g, "   "), width - gutter, true);
++					for (const [index, part] of wrapped.entries()) {
++						setCopyRow(lines, lines.length, gutter, getCopyRow(wrapped, index)?.join, code);
++						lines.push(indent + part);
++					}
+ 				}
+-				setCopyRow(lines, lines.length, 0, undefined, { text, edge: "bottom" });
 -				lines.push(this.theme.codeBlockBorder(rule));
-+				lines.push(" ");
++				setCopyRow(lines, lines.length, gutter, undefined, { text, gutter, edge: "bottom" });
++				lines.push(this.theme.codeBlockBorder("╰─".slice(0, width)));
  				if (nextTokenType && nextTokenType !== "space") {
  					lines.push(""); // Add spacing after code blocks (unless space token follows)
  				}
@@ -730,6 +760,13 @@
  		hr: (text: string) => theme.fg("mdHr", text),
 --- a/packages/tui/src/copy-rows.ts
 +++ b/packages/tui/src/copy-rows.ts
+@@ -1,5 +1,5 @@
+ interface CopyRow {
+-	code?: { text: string; edge?: "top" | "bottom" };
++	code?: { text: string; gutter: number; edge?: "top" | "bottom" };
+ 	/** First content column, excluding padding and repeated continuation prefixes. */
+ 	start: number;
+ 	/** Source whitespace before this continuation. Undefined denotes a hard break. */
 @@ -69,7 +69,12 @@
  		if (row < span.from) high = mid;
  		else if (row >= span.to) low = mid + 1;
@@ -744,3 +781,50 @@
  			// A sliced fragment no longer has the input row it originally continued.
  			const startsAfterCut = span.from > 0 && row === span.from;
  			if (!span.columnOffset && !startsAfterCut) return info;
+@@ -90,7 +95,7 @@
+ 	if (!a || !b || a.rows?.size !== b.rows?.size || a.spans?.length !== b.spans?.length) return false;
+ 	for (const [index, row] of a.rows ?? []) {
+ 		const other = b.rows?.get(index);
+-		if (row.start !== other?.start || row.join !== other?.join || row.code?.text !== other?.code?.text || row.code?.edge !== other?.code?.edge) return false;
++		if (row.start !== other?.start || row.join !== other?.join || row.code?.text !== other?.code?.text || row.code?.edge !== other?.code?.edge || row.code?.gutter !== other?.code?.gutter) return false;
+ 	}
+ 	return (
+ 		a.spans?.every((span, i) => {
+--- a/packages/tui/src/index.ts
++++ b/packages/tui/src/index.ts
+@@ -192,7 +192,7 @@
+ 	type TuiStopOptions,
+ 	type ViewportTUI,
+ } from "./tui.ts";
+-export { setCopyRow, transferCopyRows } from "./copy-rows.ts";
++export { getCopyRow, setCopyRow, transferCopyRows } from "./copy-rows.ts";
+ export type { LayoutFrame } from "./layout.ts";
+ export { TuiAltScreen, type TuiAltScreenOptions } from "./tui-alt-screen.ts";
+ export { TuiMainScreen, type TuiMainScreenRenderState } from "./tui-main-screen.ts";
+--- a/packages/coding-agent/src/modes/interactive/vim-text.ts
++++ b/packages/coding-agent/src/modes/interactive/vim-text.ts
+@@ -1,4 +1,4 @@
+-import { getGraphemeSegmenter, isImageLine, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
++import { getCopyRow, getGraphemeSegmenter, isImageLine, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
+ 
+ export interface VimPoint {
+ 	row: number;
+@@ -121,9 +121,15 @@
+ 		const from = Math.min(anchor.row, point.row), to = Math.max(anchor.row, point.row);
+ 		const lines: string[] = [];
+ 		for (let row = from; row <= to; row++) {
+-			const span = this.selection(row, anchor, point, linewise)!;
+-			lines.push(this.row(row).graphemes.slice(...span).join(""));
++			const info = getCopyRow(this.lines, row);
++			if (info?.code?.edge) continue;
++			const [start, end] = this.selection(row, anchor, point, linewise)!;
++			const { graphemes, columns } = this.row(row);
++			const margin = info?.code ? columns.findLastIndex(col => col <= info.start) : 0;
++			const fragment = graphemes.slice(Math.max(start, margin), end).join("");
++			if (info?.code && info.join !== undefined && lines.length) lines[lines.length - 1] += info.join + fragment;
++			else lines.push(fragment);
+ 		}
+-		return lines.join("\n") + (linewise ? "\n" : "");
++		return lines.join("\n") + (linewise && lines.length ? "\n" : "");
+ 	}
+ }
