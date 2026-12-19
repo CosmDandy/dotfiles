@@ -1,9 +1,11 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { formatProgramStatus } from "@earendil-works/pi-tui";
+import { formatProgramStatus, TuiAltScreen } from "@earendil-works/pi-tui";
 import type { Socket } from "node:net";
 import { createInterface } from "node:readline";
 import { createPicker } from "./picker.mjs";
 import { openDaemon, workerEnvironment } from "./transport.mjs";
+
+type Attachment = { id: string; generation: number; reconnect: boolean };
 
 const reset = "\x1b[?2026l\x1b[0m\x1b[?1006l\x1b[?1004l\x1b[?1003l\x1b[?1002l\x1b[?1000l" +
   "\x1b[?2031l\x1b[?2004l\x1b[>4;0m\x1b[<u\x1b[?7h\x1b[?25h\x1b[?1049l\x1b]9;4;0\x07";
@@ -15,23 +17,27 @@ function notice(id: string, status: "error" | "blocked" | "clear", name?: string
 }
 
 export default function liveClient(pi: ExtensionAPI) {
+  const requestRender = TuiAltScreen.prototype.requestRender;
+  TuiAltScreen.prototype.requestRender = () => {};
   pi.on("session_start", async (_, ctx) => {
+    TuiAltScreen.prototype.requestRender = requestRender;
     if (!ctx.hasUI) return;
     await ctx.ui.custom<void>((tui, theme) => {
       const { stdin, stdout } = process;
       const abort = new AbortController();
       async function close() {
         const attached = !!active;
+        if (attached) stopForwarding();
         picker.dispose();
-        if (!attached) {
-          await tui.terminal.drainInput(500);
-          tui.stop({ preserveScreen: true });
-        }
+        await tui.terminal.drainInput(500);
+        if (attached) releaseInput();
+        else tui.stop({ preserveScreen: true });
         stdout.write("", () => process.exit(0));
       }
       const notices = new Set<string>();
       let socket: Socket | undefined;
       let active: string | undefined;
+      let opening: Attachment | undefined;
       let generation: number;
       let first = true;
       let pending = false;
@@ -41,7 +47,7 @@ export default function liveClient(pi: ExtensionAPI) {
       function send(message) {
         if (!socket?.writable || abort.signal.aborted) return;
         if (message.type === "new" || message.type === "attach") {
-          if (pending) return;
+          if (pending || opening) return;
           pending = true;
         }
         if (!socket.write(JSON.stringify(message) + "\n") && active) stdin.pause();
@@ -49,16 +55,22 @@ export default function liveClient(pi: ExtensionAPI) {
 
       const picker = createPicker({ tui, theme, send, close });
       const render = picker.render;
-      picker.render = width => first ? ["Connecting…".slice(0, width)] : render(width);
+      picker.render = width => first ? Array(tui.terminal.rows).fill(" ".repeat(width)) : render(width);
       const input = (data: string) => send({ type: "input", id: active, generation, data: Buffer.from(data).toString("base64") });
       const resize = () => send({ type: "resize", ...size() });
-      const restore = () => {
-        if (!active) return;
+      const stopForwarding = () => {
         active = undefined;
         stdin.off("data", input);
+        stdout.write(reset + formatProgramStatus({ state: "clear" }));
+      };
+      const releaseInput = () => {
         stdin.pause();
         stdin.setRawMode(false);
-        stdout.write(reset + formatProgramStatus({ state: "clear" }));
+      };
+      const restore = () => {
+        if (!active) return;
+        stopForwarding();
+        releaseInput();
       };
       function showPicker(origin?: string) {
         if (active) {
@@ -70,6 +82,19 @@ export default function liveClient(pi: ExtensionAPI) {
         picker.select(origin);
         tui.requestRender(true);
       }
+      function attach(message: Attachment) {
+        opening = undefined;
+        pending = false;
+        first = false;
+        if (active) restore();
+        else tui.stop({ preserveScreen: true });
+        active = message.id;
+        generation = message.generation;
+        if (message.reconnect) stdout.write("\x1b[?1049h\x1b[>7u");
+        stdin.setRawMode(true);
+        stdin.on("data", input);
+        stdin.resume();
+      }
       function receive(message) {
         switch (message.type) {
           case "list":
@@ -80,32 +105,31 @@ export default function liveClient(pi: ExtensionAPI) {
                 notices.delete(id);
               }
             }
-            if (!active) picker.update(message);
-            if (first) {
-              first = false;
-              if (!message.rows.some(row => row.project === message.project)) send({ type: "new" });
+            if (active || opening) break;
+            if (first && !message.rows.some(row => row.project === message.project)) {
+              send({ type: "new" });
+              break;
             }
+            first = false;
+            picker.update(message);
             break;
           case "notice":
             notice(message.id, message.status, message.name);
             notices.add(message.id);
             break;
           case "attached":
-            pending = false;
-            if (active) restore();
-            else tui.stop({ preserveScreen: true });
-            active = message.id;
-            generation = message.generation;
-            if (message.reconnect) stdout.write("\x1b[>7u");
-            stdin.setRawMode(true);
-            stdin.on("data", input);
-            stdin.resume();
+            if (message.reconnect) attach(message);
+            else opening = message;
             break;
           case "output":
+            if (opening) attach(opening);
             if (active && !stdout.write(Buffer.from(message.data, "base64"))) socket?.pause();
             break;
           case "detached":
-            if (message.id !== active) break;
+            if (message.id !== active && message.id !== opening?.id) break;
+            opening = undefined;
+            first = false;
+            pending = false;
             if (message.reason === "exit") return close();
             showPicker(message.reason === "picker" ? message.id : undefined);
             if (message.reason === "taken") picker.error("Control transferred to another terminal");
@@ -115,6 +139,7 @@ export default function liveClient(pi: ExtensionAPI) {
             picker.confirm(message.id);
             break;
           case "error":
+            first = false;
             pending = false;
             picker.error(message.message);
             break;

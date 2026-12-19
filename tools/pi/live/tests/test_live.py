@@ -133,11 +133,12 @@ class ClientCase(unittest.TestCase):
             self.path.parent.rmdir()
 
     def rows(self):
-        if not self.path.exists():
-            return []
         with socket.socket(socket.AF_UNIX) as sock:
             sock.settimeout(3)
-            sock.connect(str(self.path))
+            try:
+                sock.connect(str(self.path))
+            except (FileNotFoundError, ConnectionRefusedError):
+                return []
             hello = dict(type='hello', cwd=str(self.cwd), rows=30, cols=104, env={})
             sock.sendall(json.dumps(hello).encode() + b'\n')
             with sock.makefile('rb') as stream:
@@ -317,6 +318,52 @@ class LiveTest(ClientCase):
         c.send(b' sn')
         self.until(lambda: len(self.rows()) == 3 and self.active())
         self.assertEqual(len({r['pid'] for r in self.rows()}), 3)
+
+    def test_first_session_handoff(self):
+        c = self.client
+        os.write(c.fd, b'hello\r')
+        self.until('Reply from')
+        startup, handoff, worker = c.buffer.partition(b'\x1b[?1049l')
+        self.assertTrue(handoff)
+        self.assertEqual(clean(startup).strip(), '')
+        self.assertIn('Reply from', clean(worker))
+
+    def test_keyboard_after_reattach(self):
+        c = self.client
+        c.send('keyboard')
+        self.until('Reply from')
+        c.send(b'\x04')
+        self.until(lambda: c.process.poll() is not None)
+        self.client = c = self.launch()
+        self.until('Ctrl+N')
+        output = c.buffer
+        c.send(b'\r')
+        self.until('Reply from')
+        output += c.buffer
+        c.send(b'\x1b[100;5u')
+        self.until(lambda: b'\x1b[?1049l' in c.buffer)
+        os.write(c.fd, b'\x1b[100;5:3u')
+        self.until(lambda: c.process.poll() is not None)
+        self.assertNotIn(b'[100;5:3u', c.buffer)
+        self.assertEqual(c.process.returncode, 0)
+        self.assertEqual(self.rows()[0]['pid'], self.a['pid'])
+        self.assertFalse(self.active())
+        primary, alternate = [0], [0]
+        screen = primary
+        for command in re.findall(rb'\x1b\[(\?1049[hl]|[>=<]\d*u)', output + c.buffer):
+            if command == b'?1049h':
+                screen = alternate
+            elif command == b'?1049l':
+                screen = primary
+            elif command.startswith(b'>'):
+                screen.append(int(command[1:-1]))
+            elif command.startswith(b'='):
+                screen[-1] = int(command[1:-1])
+            elif len(screen) > 1:
+                screen.pop()
+        self.assertIs(screen, primary)
+        self.assertEqual(primary, [0])
+        self.assertEqual(alternate, [0])
 
     def test_suspend_and_import(self):
         c = self.client
