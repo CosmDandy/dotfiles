@@ -15,6 +15,28 @@ const agentColors: Record<string, ReturnType<typeof rgbColor>[]> = {
   A250: [rgbColor(207, 112, 102), rgbColor(181, 71, 65)],
 };
 const breathPeriod = 5800;
+const switchDuration = 350;
+const fadeDuration = 180;
+const effortTones = {
+  off: "thinkingText", minimal: "thinkingText", low: "thinkingMedium", medium: "thinkingText",
+  high: "warning", xhigh: "accent", max: "error",
+} as const;
+const darkPaper = rgbColor(0, 43, 54), lightPaper = rgbColor(253, 246, 227);
+
+function switchStrength(ms: number) {
+  if (ms < 40) return -0.48;
+  if (ms < 90) return 0.6;
+  if (ms < 130) return -0.3;
+  if (ms < 180) return 0.35;
+  return 0.35 * Math.max(0, (switchDuration - ms) / (switchDuration - 180)) ** 2;
+}
+
+function switchColor(base: Parameters<typeof mixColors>[0], strength: number, light: boolean) {
+  const background = light ? lightPaper : darkPaper;
+  const highlight = light ? darkPaper : lightPaper;
+  return mixColors(base, strength < 0 ? background : highlight, Math.abs(strength), "srgb");
+}
+
 const darkNotice = { warn: rgbColor(161, 137, 83), risk: rgbColor(255, 133, 119) };
 const lightNotice = { warn: rgbColor(153, 127, 69), risk: rgbColor(182, 47, 34) };
 const darkEdge = { resting: rgbColor(113, 121, 121), live: rgbColor(92, 182, 170) };
@@ -243,6 +265,8 @@ export default function (pi: ExtensionAPI) {
   let interrupted = false;
   const activeTools = new Set<string>();
   let motion = true;
+  let stopFeedback: (() => void) | undefined;
+  let selectEffort: (() => void) | undefined;
   let breathStart = 0;
   const working = () => busy || generatingSince !== undefined || activeTools.size > 0;
   let turnTiming: TurnTiming | undefined;
@@ -320,6 +344,45 @@ export default function (pi: ExtensionAPI) {
       let line = "", pending = false, dirty = false, disposed = false;
       let child: ReturnType<typeof spawn> | undefined;
       let pendingWarning: ReturnType<typeof compactWarning>;
+      let selected = pi.getThinkingLevel();
+      let awaitingEffort = false;
+      let effortStart: number | undefined;
+      let agentSwitch: { start: number; fading?: string } | undefined;
+      let frames: ReturnType<typeof setInterval> | undefined;
+      function stop() {
+        clearInterval(frames);
+        frames = undefined;
+        agentSwitch = undefined;
+        effortStart = undefined;
+        awaitingEffort = false;
+      }
+      stopFeedback = stop;
+      function animate() {
+        if (!frames) frames = setInterval(() => {
+          const now = performance.now();
+          if (effortStart !== undefined && now - effortStart >= switchDuration) effortStart = undefined;
+          if (agentSwitch && now - agentSwitch.start >= (agentSwitch.fading ? fadeDuration : switchDuration)) agentSwitch = undefined;
+          if (!agentSwitch && effortStart === undefined) {
+            clearInterval(frames);
+            frames = undefined;
+          }
+          tui.requestRender();
+        }, 16);
+      }
+      selectEffort = () => {
+        const level = pi.getThinkingLevel();
+        if (selected === level) return;
+        selected = level;
+        effortStart = undefined;
+        awaitingEffort = motion && !hidden;
+      };
+      const unsubscribeLimit = pi.events.on("dotfiles:agent-limit-changed", data => {
+        if (!motion || hidden) return;
+        const { previous, limit } = data as { previous: number; limit: number };
+        agentSwitch = { start: performance.now(), fading: limit ? undefined : `A${previous}` };
+        animate();
+        tui.requestRender();
+      });
       function update(snapshot?: { provider: string; windows: ObservedLimits }) {
         if (disposed) return;
         if (pending) { dirty = true; return; }
@@ -344,7 +407,7 @@ export default function (pi: ExtensionAPI) {
             context_window_size: usage?.contextWindow ?? ctx.model?.contextWindow,
             current_usage: current ? { input_tokens: current.input, cache_read_input_tokens: current.cacheRead, cache_creation_input_tokens: current.cacheWrite } : {},
           },
-          thinking: { enabled: pi.getThinkingLevel() !== "off" },
+          thinking: { enabled: effort !== "off" },
           // The statusline renderer normalizes unstyled labels to lowercase and uses the model's neutral gray.
           effort: { level: effort === "medium" ? "MEDIUM" : effort },
           rate_limits: limits,
@@ -362,7 +425,16 @@ export default function (pi: ExtensionAPI) {
         child.on("close", code => {
           clearTimeout(timeout); pending = false; child = undefined;
           if (disposed) return;
-          line = code === 0 ? output : "Status line unavailable: check pi-statusline installation (see tools/pi/README.md)";
+          if (effort === pi.getThinkingLevel()) {
+            line = code === 0 ? output : "Status line unavailable: check pi-statusline installation (see tools/pi/README.md)";
+            if (awaitingEffort && selected === effort) {
+              awaitingEffort = false;
+              if (code === 0) {
+                effortStart = performance.now();
+                animate();
+              }
+            }
+          }
           tui.requestRender();
           if (dirty) { dirty = false; update(); }
         });
@@ -461,9 +533,16 @@ export default function (pi: ExtensionAPI) {
             if (this.folded) this.hiddenAbove = 0;
             const bottom = lines.indexOf(this.bottomBorder, 1);
             const theme = ctx.ui.theme;
-            const limit = data.getExtensionStatuses().get("work-mode");
+            const elapsed = agentSwitch ? performance.now() - agentSwitch.start : switchDuration;
+            const fading = elapsed < fadeDuration ? agentSwitch?.fading : undefined;
+            const limit = data.getExtensionStatuses().get("work-mode") ?? fading;
             const light = theme.appearance === "light";
-            const modes = limit ? [theme.style(limit, { fg: agentColors[limit][light ? 1 : 0] })] : [];
+            const modes: string[] = [];
+            if (limit) {
+              const base = agentColors[limit][light ? 1 : 0];
+              const strength = !agentSwitch ? 0 : fading ? -elapsed / fadeDuration : switchStrength(elapsed);
+              modes.push(theme.style(limit, { fg: strength ? switchColor(base, strength, light) : base }));
+            }
             const edge = light ? lightEdge : darkEdge;
             const intensity = motion ? (1 - Math.cos(2 * Math.PI * (performance.now() - breathStart) / breathPeriod)) / 2 : 0.45;
             const borderColor = working() ? mixColors(edge.resting, edge.live, intensity, "srgb")
@@ -497,7 +576,7 @@ export default function (pi: ExtensionAPI) {
         return new StatusEditor(editorTui, editorTheme, keybindings);
       });
       update();
-      let layout: { line: string; columns: number; lightColor?: string; notice?: string; rows: string[] } | undefined;
+      let layout: { line: string; columns: number; lightColor?: string; notice?: string; strength: number; rows: string[] } | undefined;
       let fleetLabel: string | undefined;
       const unsubscribeFleet = pi.events.on(fleetFooterEvent, data => {
         const update = data as FleetFooterUpdate;
@@ -525,7 +604,8 @@ export default function (pi: ExtensionAPI) {
           const palette = lightColor === undefined ? darkNotice : lightNotice;
           const warning = compacting ? undefined : pendingWarning;
           const notice = warning && theme.style(warning.left, { fg: warning.risk ? palette.risk : palette.warn });
-          if (layout && layout.line === line && layout.columns === columns && layout.lightColor === lightColor && layout.notice === notice) return layout.rows;
+          const strength = effortStart === undefined ? 0 : switchStrength(performance.now() - effortStart);
+          if (layout && layout.line === line && layout.columns === columns && layout.lightColor === lightColor && layout.notice === notice && layout.strength === strength) return layout.rows;
           const withIndicators = (left: string, reserved = 0) => {
             if (!warning && !fleetLabel) return left;
             const fleet = fleetLabel?.includes("?") ? theme.fg("warning", fleetLabel) : fleetLabel ? `${ribbonGray}${fleetLabel}\x1b[0m` : "";
@@ -547,7 +627,14 @@ export default function (pi: ExtensionAPI) {
           };
           let rows: string[];
           if (hasSegments) {
-            const [left, activity, limits] = JSON.parse(line);
+            let [left, activity, limits] = JSON.parse(line);
+            if (strength) {
+              const light = lightColor !== undefined;
+              const base = theme.colors[effortTones[selected]];
+              const fg = switchColor(light ? base : mixColors(base, darkPaper, 0.35, "srgb"), strength, light);
+              left = left.replace(/( · \x1b\[0m)\x1b\[[\d;]+m([a-z]+)\x1b\[0m/,
+                (_match: string, separator: string, label: string) => separator + theme.style(label, { fg }));
+            }
             const right = [activity, limits].filter(Boolean).join(ribbonSeparator);
             rows = ribbonRows(withIndicators(left, right ? visibleWidth(right) + 2 : 0), right, innerWidth);
           } else {
@@ -568,13 +655,16 @@ export default function (pi: ExtensionAPI) {
           const rendered = rows.flatMap(row => wrapTextWithAnsi(lightColor !== undefined
             ? row.replaceAll(ribbonGray, lightColor).replaceAll("\x1b[2;", "\x1b[") : row, innerWidth))
             .map(row => inset + truncateToWidth(row, innerWidth, "", true) + inset);
-          layout = { line, columns, lightColor, notice, rows: rendered };
+          layout = { line, columns, lightColor, notice, strength, rows: rendered };
           return rendered;
         },
         dispose() {
           disposed = true;
           disposeEditor();
           unsubscribeFleet();
+          unsubscribeLimit();
+          stop();
+          if (stopFeedback === stop) stopFeedback = selectEffort = undefined;
           clearInterval(clock);
           child?.kill();
           if (refresh === update) refresh = undefined;
@@ -612,6 +702,7 @@ export default function (pi: ExtensionAPI) {
             (client[1] !== target || (client[2] === "1" && client[3] !== pane)));
           if (hidden === nextHidden) return;
           hidden = nextHidden;
+          if (hidden) stopFeedback?.();
           pi.events.emit("dotfiles:pane-hidden", hidden);
           if (!hidden) redraw?.();
         });
@@ -759,6 +850,7 @@ export default function (pi: ExtensionAPI) {
   });
   pi.on("turn_end", () => refresh?.());
   pi.on("session_shutdown", () => {
+    stopFeedback?.();
     clearInterval(refreshTimer);
     clearInterval(paneTimer);
     hidden = activeCards = false;
@@ -776,13 +868,14 @@ export default function (pi: ExtensionAPI) {
   pi.on("session_compact_failed", finishCompaction);
   pi.on("session_tree", () => refresh?.());
   pi.on("model_select", () => { refresh?.(); redraw?.(); });
-  pi.on("thinking_level_select", () => { refresh?.(); redraw?.(); });
+  pi.on("thinking_level_select", () => { selectEffort?.(); refresh?.(); redraw?.(); });
   pi.registerCommand("statusline-motion", {
-    description: "Toggle the editor border between breathing and steady while working",
+    description: "Toggle border breathing and switch feedback",
     handler: async (_args, ctx) => {
       motion = !motion;
+      if (!motion) stopFeedback?.();
       redraw?.();
-      ctx.ui.notify(motion ? "Border motion on" : "Border motion off");
+      ctx.ui.notify(motion ? "Status line motion on" : "Status line motion off");
     },
   });
   pi.registerCommand("statusline", {
