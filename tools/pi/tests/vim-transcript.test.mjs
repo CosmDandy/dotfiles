@@ -329,6 +329,26 @@ test('Vim yanks assistant text, not its margin or divider', async () => {
   assert.deepEqual(copies, ['Done', 'Checking', 'Checking']);
 });
 
+test('Vim yanks code without the bracket or its extra indent', async () => {
+  const { AssistantMessageComponent } = await load('pi-coding-agent/dist/modes/interactive/components/assistant-message.js');
+  const { VimTranscript } = await load('pi-coding-agent/dist/modes/interactive/vim-transcript.js');
+  const { initTheme } = await load('pi-coding-agent/dist/modes/interactive/theme/theme.js');
+  initTheme('dark', false);
+  const viewport = { scrollTop: 0, viewportHeight: 20, scrollTo() {} };
+  const chat = new VimTranscript(() => viewport, () => 0, () => {}, () => {}, assert.fail);
+  const copies = [];
+  chat.copyText = text => copies.push(text);
+  const fence = String.fromCharCode(96).repeat(3);
+  const code = 'x = 1\n    print(x) + print(x) + print(x)';
+  const content = [{ type: 'text', text: [fence + 'python', code, fence].join('\n') }];
+  chat.addChild(new AssistantMessageComponent({ role: 'assistant', stopReason: 'stop', content }));
+  chat.render(32);
+  assert.equal(chat.enter(), true);
+  chat.focused = true;
+  for (const key of ['y', '\r', 'j', 'y', 'V', '2', 'j', 'y']) chat.handleInput(key);
+  assert.deepEqual(copies, [code, 'x = 1\n', code + '\n']);
+});
+
 test('Vim counts and paging repaint the same frame without rendering transcript children', async () => {
   const interactive = path => load(`pi-coding-agent/dist/modes/interactive/${path}.js`);
   const { AssistantMessageComponent } = await interactive('components/assistant-message');
@@ -405,6 +425,7 @@ test('fullscreen drag copies text across display wraps without copying margins',
   const { UserMessageComponent } = await load('pi-coding-agent/dist/modes/interactive/components/user-message.js');
   const { initTheme } = await load('pi-coding-agent/dist/modes/interactive/theme/theme.js');
   const { Container, Text, TuiAltScreen, visibleWidth } = await load('pi-tui/dist/index.js');
+  const { getActiveBackgroundAnsi, sliceByColumn } = await load('pi-tui/dist/utils.js');
   initTheme('dark', false);
   const term = { columns: 34, rows: 32, start(fn) { this.input = fn; }, stop() {}, hideCursor() {}, showCursor() {}, write() {} };
   const copies = [];
@@ -496,19 +517,27 @@ test('fullscreen drag copies text across display wraps without copying margins',
     const frame = () => { ui.doRender(); return ui.getScreenLines(); };
     const plainFrame = () => frame().map(stripVTControlCharacters);
     const idle = frame();
-    const head = idle.findIndex(line => line.includes('─ text'));
+    const head = idle.findIndex(line => line.includes('╭─ text'));
     const foot = idle.findIndex(line => line.includes('⧉'));
     assert.ok(head >= 0 && foot > head + 1);
+    const background = (line, glyph) => getActiveBackgroundAnsi(sliceByColumn(line, stripVTControlCharacters(line).indexOf(glyph), 1));
+    const panel = background(idle[head], '╭');
+    assert.ok(panel);
+    assert.equal(background(idle[foot], '⧉'), panel);
     click('from here', code);
     await Promise.resolve();
     const first = frame();
     assert.notEqual(first[head], idle[head]);
+    assert.equal(background(first[head], '╭'), panel);
     assert.deepEqual(first.slice(head + 1), idle.slice(head + 1));
     now = 320;
-    assert.notEqual(frame()[head], first[head]);
+    assert.equal(frame()[head], idle[head]);
     now = 750;
-    const edge = plainFrame();
-    assert.ok(edge.some(line => line.includes('│')));
+    const wave = frame();
+    const edge = wave.map(stripVTControlCharacters);
+    assert.ok(edge.slice(head + 1, foot).every(line => line.includes('│')));
+    assert.equal(background(wave[head + 1], '│'), panel);
+    assert.equal(background(wave[foot], '╰'), panel);
     assert.equal(edge[foot], stripVTControlCharacters(idle[foot]));
     now = 1000;
     assert.ok(plainFrame()[foot].includes('✓'));
@@ -551,9 +580,10 @@ test('fullscreen drag copies text across display wraps without copying margins',
       const screen = ui.getScreenLines().map(stripVTControlCharacters);
       assert.ok(!screen.join('\n').includes(fence));
       const column = needle => screen.find(line => line.includes(needle)).indexOf(needle);
-      assert.equal(column('if ready:'), column('Before'));
-      assert.equal(column('    next_step()'), column('Before'));
-      assert.ok(screen.some(line => line.trim().startsWith(language ? '─ ' + language + ' ─' : '──')));
+      assert.equal(column('if ready:'), column('Before') + 3);
+      assert.equal(column('    next_step()'), column('Before') + 3);
+      assert.ok(screen.some(line => line.trim() === (language ? '╭─ ' + language : '╭─')));
+      assert.equal(column('⧉'), column('if ready:'));
       click('print', source);
       const painted = ui.getScreenLines();
       for (const needle of ['if ready:', 'print', 'next_step']) {
@@ -568,7 +598,14 @@ test('fullscreen drag copies text across display wraps without copying margins',
     for (const prefix of ['> ', '  ']) {
       const block = [fence + 'sh', 'echo hello', '  echo deep', fence].map(line => prefix + line).join('\n');
       show(new UserMessageComponent(prefix === '> ' ? block : '- title\n\n' + block));
+      const original = plainFrame();
+      const rail = original.find(line => line.includes('╭─ sh')).indexOf('╭');
       click('echo deep', 'echo hello\n  echo deep');
+      await Promise.resolve();
+      now += 450;
+      const animated = plainFrame();
+      const row = original.findIndex(line => line.includes('echo deep'));
+      assert.equal(animated[row], original[row].slice(0, rail) + '│' + original[row].slice(rail + 1));
     }
     const tallCode = Array.from({ length: 60 }, (_, i) => 'echo line-' + i).join('\n');
     const tallText = [fence + 'bash', tallCode, fence].join('\n');
