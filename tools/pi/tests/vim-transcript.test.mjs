@@ -852,11 +852,24 @@ test('opening a tool at the end of the fullscreen transcript reveals the start o
     const commandOnly = frame => frame.includes('git --no-pager ' + header) && !frame.includes('output-row-');
     await waitFor(collapsed);
     await delay(200); // The startup warnings can change the scroll offset after the first frame.
-    clickHeader(await waitFor(collapsed));
+    const initial = await waitFor(collapsed);
+    const rowOf = frame => frame.split('\n').findIndex(line => line.includes(header));
+    clickHeader(initial);
     clickHeader(await waitFor(commandOnly));
     const opened = await waitFor(showsStart);
     assert.doesNotMatch(opened, /output-row-80/);
     clickHeader(opened);
+    await waitFor(frame => collapsed(frame) && rowOf(frame) === rowOf(initial));
+    tmux('send-keys', '-t', pane, 'C-o');
+    await waitFor(frame => frame.includes('output-row-80'));
+    tmux('send-keys', '-t', pane, 'C-o');
+    clickHeader(await waitFor(collapsed));
+    clickHeader(await waitFor(commandOnly));
+    await waitFor(showsStart);
+    tmux('send-keys', '-t', pane, '-l', '\x1b[<65;5;10M'.repeat(24));
+    const pinned = await waitFor(frame => rowOf(frame) === 0 && frame.includes('git ' + header) && /output-row-\d\d/.test(frame));
+    assert.doesNotMatch(pinned, /--no-pager/);
+    clickHeader(pinned);
     await waitFor(collapsed);
     tmux('send-keys', '-t', pane, 'C-o');
     await waitFor(frame => frame.includes('output-row-80'));
@@ -873,6 +886,15 @@ test('opening a tool at the end of the fullscreen transcript reveals the start o
     tmux('send-keys', '-t', pane, 'Enter');
     const keyed = await waitFor(showsStart);
     assert.doesNotMatch(keyed, /output-row-80/);
+    tmux('resize-window', '-t', pane, '-x', '40', '-y', '20');
+    tmux('send-keys', '-t', pane, '4', '0', 'j');
+    const scrolled = await waitFor(frame => rowOf(frame) === 0 && frame.includes('output-row-35'));
+    assert.doesNotMatch(scrolled, /--no-pager/);
+    tmux('send-keys', '-t', pane, 'v');
+    await waitFor(frame => frame.includes('VISUAL') && !frame.includes(header));
+    tmux('send-keys', '-t', pane, 'v');
+    clickHeader(await waitFor(frame => rowOf(frame) === 0 && frame.includes('NORMAL')));
+    await waitFor(frame => frame.includes('git ' + header) && !frame.includes('output-row-'));
   } finally {
     try { tmux('kill-server'); } catch {}
     rmSync(directory, { recursive: true, force: true });
