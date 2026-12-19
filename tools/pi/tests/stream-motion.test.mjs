@@ -19,9 +19,19 @@ async function harness(modules, extensionPath) {
   assert.deepEqual(errors, []);
   const resolve = extensions[0].toolRenderers[0];
   const noop = () => {};
-  return async (appearance = 'dark', columns = 80) => {
+  return async (appearance = 'dark', columns = 80, reports = false) => {
     const themePath = fileURLToPath(new URL(`../themes/solarized-${appearance}.json`, import.meta.url));
-    setThemeInstance(loadThemeFromPath(themePath, 'truecolor'));
+    const theme = loadThemeFromPath(themePath, 'truecolor');
+    setThemeInstance(theme);
+    const transformers = [];
+    if (reports) {
+      const status = fileURLToPath(new URL('../extensions/solarized-status.ts', import.meta.url));
+      const loaded = await loadExtensions([status], process.cwd(), createEventBus());
+      assert.deepEqual(loaded.errors, []);
+      const ext = loaded.extensions[0];
+      for (const handle of ext.handlers.get('session_start')) await handle({}, { mode: 'rpc', ui: { theme } });
+      transformers.push(ext.markdownTransformer.transformer);
+    }
     const stats = { bytes: 0, writes: 0, frames: 0 };
     const term = { columns, rows: 22, start: noop, stop: noop, hideCursor: noop, showCursor: noop,
       write(data) { stats.bytes += Buffer.byteLength(data); stats.writes++; } };
@@ -39,7 +49,7 @@ async function harness(modules, extensionPath) {
       runtimeHost: { session: { sessionManager: { getCwd: process.cwd },
         settingsManager: { getShowImages: () => false, getImageWidthCells: () => 60 } } },
       outputPad: 1, toolOutputExpanded: false, pendingTools: new Map(),
-      getMarkdownThemeWithSettings: noop, getMarkdownTransformers: () => [],
+      getMarkdownThemeWithSettings: noop, getMarkdownTransformers: () => transformers,
       getRegisteredToolDefinition: name => resolve(name, noop), maybeShowThinkingDropNotice: noop,
       maybeShowCacheMissNotice: noop, maybeSuggestBugReport: noop, maybeShowInstallChangeWarning: noop,
     });
@@ -135,6 +145,141 @@ for (const appearance of ['dark', 'light']) test(`${appearance}: stream effects 
   }
   clean(await finish());
   assert.equal(mode.streamEdge, undefined);
+});
+
+for (const appearance of ['dark', 'light']) {
+  test(appearance + ': commentary light stays on the last four margin cells', async t => {
+    const { ui, update, draw, finish, chat } = await fixture(appearance);
+    t.after(() => ui.stop());
+    let now = 0;
+    t.mock.method(performance, 'now', () => now);
+    const part = text('one\ntwo\nthree\nfour\nfive\nsix', 'commentary');
+    const start = await update(part);
+    const original = [...chat.render(80)];
+    const lit = frame => frame.screen.filter((line, i) => line !== frame.source[i]);
+    assert.deepEqual(start.screen.map(strip), start.source.map(strip));
+    assert.deepEqual(lit(start).map(line => strip(line).trim()), ['┃three', '┃four', '┃five', '┃six']);
+    const bar = line => line.match(/\x1b\[38;2;[\d;]+m┃/u)?.[0];
+    assert.equal(new Set(lit(start).map(bar)).size, 4);
+    now = 260;
+    const dim = draw();
+    assert.notEqual(bar(lit(dim).at(-1)), bar(lit(start).at(-1)));
+    assert.deepEqual(chat.render(80), original);
+    now = 520;
+    clean(draw());
+    clean(await finish());
+  });
+
+  test(appearance + ': copying keeps the sweep and wrapped label fade in sync', async t => {
+    const { ui, mode, chat, draw, update, finish, term } = await fixture(appearance, 18, true);
+    t.after(() => ui.stop());
+    let now = 0;
+    t.mock.method(performance, 'now', () => now);
+    mode.streamingComponent.afterTools = true;
+    const part = text('**✔ Done with this unusually long label**\n\nBody', 'final_answer');
+    await update(part);
+    now = 120;
+    const marked = await finish();
+    const rows = marked.source.map(strip).map(line => line.trim());
+    const divider = rows.findIndex(line => line.startsWith('─'));
+    const wrapped = rows.indexOf('unusually long');
+    assert.ok(divider >= 0 && wrapped > divider);
+    assert.notEqual(marked.screen[wrapped], marked.source[wrapped]);
+    assert.equal(marked.screen[rows.indexOf('Body')], marked.source[rows.indexOf('Body')]);
+    assert.equal(chat.pulseReply(part.text), true);
+    const copy = draw();
+    assert.equal(copy.screen[divider], marked.screen[divider]);
+    assert.notEqual(copy.screen[wrapped], marked.screen[wrapped]);
+    assert.deepEqual(copy.screen.map(strip), marked.source.map(strip));
+    now += 420;
+    const fading = draw();
+    assert.notEqual(fading.screen[divider], marked.source[divider]);
+    assert.notEqual(fading.screen[wrapped], marked.source[wrapped]);
+    term.rows = 6;
+    const clipped = draw();
+    assert.ok(!clipped.source.some(line => line.includes('✔')));
+    assert.ok(clipped.screen.some((line, i) => line.includes('label') && line !== clipped.source[i]));
+    now = 700;
+    clean(draw());
+  });
+
+  test(appearance + ': copy tints combined foreground codes without changing other attributes', async t => {
+    const { ui } = await fixture(appearance);
+    t.after(() => { ui.stop(); assert.equal(ui.motionTimer, undefined); });
+    t.mock.method(performance, 'now', () => 0);
+    for (const fg of ['38;2;133;153;0', '38;5;64']) {
+      const styled = '\x1b[1;4;' + fg + ';48;2;38;5;64mtext\x1b[0m';
+      const lit = ui.paintCopied(styled, 0);
+      assert.notEqual(lit, styled);
+      if (fg.startsWith('38;2;')) assert.equal(Number(lit.split(';')[4]) > 133, appearance === 'dark');
+      assert.match(lit, /^\x1b\[1;4;38;[\d;]+;48;2;38;5;64mtext\x1b\[0m$/);
+      assert.equal(ui.paintCopied(styled, -420), styled);
+    }
+    const bg = '\x1b[48;2;38;5;64mtext\x1b[0m';
+    assert.equal(ui.paintCopied(bg, 0), bg);
+    assert.ok(ui.motionTimer);
+  });
+
+  test(appearance + ': the divider sweeps once and report labels settle without dimming prose', async t => {
+    const { ui, mode, draw, update, finish, chat, term, visibleWidth } = await fixture(appearance, 80, true);
+    t.after(() => ui.stop());
+    let now = 0;
+    t.mock.method(performance, 'now', () => now);
+    mode.streamingComponent.afterTools = true;
+    const labels = ['✔ Done', '✘ Failed', '! Found', '? Decide', '» Act'];
+    const part = text(labels.map(label => '**' + label + '**').join('\n\n') + '\n\nBody', 'final_answer');
+    const first = await update(part);
+    const divider = frame => frame.screen.find(line => /^─+$/.test(strip(line).trim()));
+    const position = frame => strip(divider(frame).split(/\x1b\[38;/)[1]).split('m').at(-1).length;
+    assert.deepEqual(first.screen.map(strip), first.source.map(strip));
+    now = 310;
+    const middle = await update(part);
+    assert.ok(position(middle) > position(first));
+    now = 700;
+    clean(draw());
+    const marked = await finish();
+    assert.deepEqual(marked.screen.map(strip), marked.source.map(strip));
+    const changedLabels = frame => frame.screen.filter((line, i) => line !== frame.source[i]).map(line => strip(line).trim());
+    assert.deepEqual(changedLabels(marked), labels);
+    now += 270;
+    const fading = draw();
+    assert.deepEqual(changedLabels(fading), labels);
+    assert.notDeepEqual(fading.screen, marked.screen);
+    now += 270;
+    clean(draw());
+    assert.equal(chat.pulseReply('not the copied message'), false);
+    assert.equal(chat.pulseReply(part.text), true);
+    const copied = draw();
+    assert.notDeepEqual(copied.screen, copied.source);
+    assert.deepEqual(copied.screen.map(strip), copied.source.map(strip));
+    assert.equal(divider(copied), divider(marked));
+    now += 420;
+    clean(draw());
+    for (const width of [1, 16, 38, 80]) {
+      term.columns = width;
+      clean(draw());
+      assert.ok(ui.previousScreen.every(line => visibleWidth(line) <= width));
+    }
+  });
+}
+
+test('copying a reply never lights thinking or an off-screen answer', async t => {
+  const { ui, chat, draw, update, finish, transcript, term } = await fixture();
+  t.after(() => ui.stop());
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  await update([{ type: 'thinking', thinking: 'Earlier thought' }, text('Visible answer')], 'text_delta', 'answer');
+  await finish();
+  now = 800;
+  assert.ok(chat.pulseReply('Visible answer'));
+  assert.equal(changed(draw()).trim(), 'Visible answer');
+  term.rows = 7;
+  draw();
+  transcript.scrollTo(0, { disableFollow: true });
+  const first = draw();
+  assert.ok(first.source.some(line => line.includes('Earlier thought')));
+  clean(first);
+  assert.equal(chat.pulseReply('Visible answer'), false);
 });
 
 test('a newline never relights settled prose', async t => {
