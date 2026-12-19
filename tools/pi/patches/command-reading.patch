@@ -86,7 +86,7 @@
 -		this.rendererState.showGroupCalls = this.groupOpen;
 -		const summary = this.groupCalls && this.rendererState.groupSummary?.(this.groupCalls);
 -		const header = theme.style(label, { fg: "toolTitle", bold: true }) + theme.style(" ×" + this.groupSize + (summary ? " · " : ""), this.rendererState.groupStyle ?? { fg: "dim" }) + (summary || "");
-+		const header = theme.style(label, { fg: "toolTitle", bold: true }) + theme.style(" ×" + this.groupSize, this.rendererState.groupStyle ?? { fg: "dim" });
++		const header = theme.style(label, this.rendererState.groupTitleStyle ?? { fg: "toolTitle", bold: true }) + theme.style(" ×" + this.groupSize, this.rendererState.groupStyle ?? { fg: "dim" });
  		const lines = ["", truncateToWidth(" ".repeat(this.outputPad) + header, width)];
  		return this.groupOpen ? lines.concat(this.renderTool(width)) : lines;
  	}

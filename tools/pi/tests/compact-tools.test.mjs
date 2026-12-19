@@ -203,7 +203,7 @@ try {
     return c;
   });
   assert.deepEqual(rows(transcript), [" read ×3"]);
-  assert.equal(boldText(transcript.render(100).find(line => plain(line))), "read");
+  assert.equal(boldText(transcript.render(100).find(line => plain(line))), "");
   const clickGroup = () => transcript.handleMouse({ type: "click", button: "left", x: 2, y: 1, screenX: 2, screenY: 1, width: 100, height: 2 });
   assert.equal(clickGroup().handled, true);
   assert.match(body(transcript), /^ read ×3.*one.*two.*three/s);
@@ -234,7 +234,7 @@ try {
   assert.deepEqual(rows(transcript), groupRows);
   assert.deepEqual(transcript.render(100).map(plain), ["", ...readRows, "", ...groupRows.slice(9)]);
   const groupLine = transcript.render(100).find(line => plain(line));
-  assert.equal(boldText(groupLine), "read");
+  assert.equal(boldText(groupLine), "");
   assert.ok(groupLine.includes(themes.theme.style("codemode ×9  ", darkMetadata)));
   assert.equal(clickGroup().handled, true);
   assert.deepEqual(rows(transcript), [" codemode ×9  9 read", ...groupRows.slice(9)]);
@@ -328,6 +328,40 @@ try {
     const themePath = fileURLToPath(new URL(`../themes/solarized-${appearance}.json`, import.meta.url));
     const theme = themes.loadThemeFromPath(themePath, "truecolor");
     themes.setThemeInstance(theme);
+    const files = ["read", "grep", "find", "ls", "edit", "write"];
+    const palette = tool("codemode", { code: "run()" }, "palette");
+    const calls = files.map(name => ({ name, id: name, status: "ok", args: '{"path":"file.ts"}' }));
+    finish(palette, "done", false, { calls: [calls[0], ...calls] });
+    const nested = palette.render(100).filter(line => plain(line));
+    for (const [i, name] of files.entries()) {
+      const change = name === "edit" || name === "write";
+      const fg = change ? appearance === "dark" ? rgbColor(181, 137, 0) : rgbColor(150, 110, 0)
+        : appearance === "dark" ? rgbColor(88, 110, 117) : rgbColor(131, 148, 150);
+      const label = theme.style(name, { fg, bold: change });
+      const chat = new VimTranscript(() => undefined, () => 0, () => {}, () => {}, assert.fail);
+      for (const file of ["file.ts", "other.ts"]) {
+        const card = tool(name, { path: file }, name + file);
+        finish(card, "done");
+        assert.ok(card.render(100).join("").includes(label), appearance + " " + name);
+        chat.addChild(card);
+      }
+      assert.ok(chat.render(100).join("").includes(label), appearance + " grouped " + name);
+      assert.ok(nested[i].includes(label + theme.style(" file.ts", argumentStyle(theme))), appearance + " nested " + name);
+      assert.equal(boldText(nested[i]), change ? name : "");
+    }
+    const livePalette = tool("codemode", { code: "run()" }, "live-palette");
+    livePalette.markExecutionStarted();
+    livePalette.updateResult({ content: [], details: { calls: calls.map(call => ({ ...call, status: "running" })) } }, true);
+    livePalette.setExpanded(true);
+    now = 800;
+    for (const tick of timers.values()) tick();
+    for (const name of ["edit", "write"]) {
+      const line = livePalette.render(100).find(row => plain(row).includes(name + " file.ts"));
+      const [, red, green, blue] = line.match(/\x1b\[38;2;(\d+);(\d+);(\d+)m/);
+      assert.ok(+red > +green && +green > +blue, appearance + " running " + name);
+    }
+    finish(livePalette, "done");
+    now = 0;
     agents.invalidate();
     const [, scout, reviewer, command] = agents.render(100).filter(line => plain(line));
     const metadata = metadataStyle(theme);
@@ -461,7 +495,7 @@ try {
   assert.notEqual(animated, old, "pulse must animate without new tool output");
   assert.equal(plain(animated), plain(old), "animation does not add characters or cells");
   for (const frame of [old, animated]) {
-    assert.equal(boldText(frame.split("\n").find(line => plain(line))), "read", "only the tool name stays bold during the pulse");
+    assert.equal(boldText(frame.split("\n").find(line => plain(line))), "", "read stays quiet during the pulse");
   }
   assert.ok(animated.includes(themes.theme.style(":2-31", darkMetadata)), "read range stays quiet during animation");
   assert.ok(redraws > 0);
@@ -819,7 +853,7 @@ try {
     const tempEdit = tool("edit", { path: "scratch/new.ts" }, "temp-edit", subdir);
     finish(tempEdit, "Applied", false, { diff: "+1 const temporary = true;" });
     await Promise.resolve();
-    const quietTitle = themes.theme.style("edit", { fg: "toolTitle", bold: true });
+    const quietTitle = themes.theme.style("edit", { fg: rgbColor(181, 137, 0), bold: true });
     assert.ok(tempEdit.render(100).join("").includes(quietTitle));
     assert.ok(tempEdit.render(100).join("").includes(themes.theme.style("[tmp] scratch/new.ts", argumentStyle(themes.theme))));
     assert.doesNotMatch(body(tempEdit), /const temporary/);
@@ -1281,7 +1315,7 @@ try {
     ["docker run --rm -e API_TOKEN=secret app", "docker run --rm -e … app"],
     ["docker --context lab system prune --force", "docker system prune --force · lab"],
     ["ssh -o BatchMode=yes -T web 'journalctl -u nginx --since today --no-pager'", "ssh web › journalctl -u nginx --since today"],
-    ["ssh -i key host 'cd /srv && docker compose ps'", "ssh host › docker compose ps · guarded · cwd /srv"],
+    ["ssh -i key host 'cd /srv && docker compose ps'", "ssh host › … && docker compose ps · cwd /srv"],
     ["ssh host bash -s <<'SH'\nrm files\nSH", "ssh host › bash -s <<'SH' · 1 line"],
     ["ssh -p 2222 user@web sudo ss -lntp", "ssh -p 2222 user@web › sudo ss -lntp"],
     ["kubectl --token secret --context staging -n pay get pods --selector app=api -o wide", "kubectl get pods -l app=api -o wide · staging/pay"],
@@ -1417,6 +1451,22 @@ try {
   for (const command of ["umask 077", "umask -S; git status", "umask 888; pwd", "umask 077 || pwd", "umask 077 >log; pwd"]) {
     assert.match(body(shellCase(command, command)), /^ shell +umask /);
   }
+  const staged = "cd repo && git add -- tools/pi/COMPACT-TOOLS.md tools/pi/README.md tools/pi/extensions/compact-tools.ts";
+  for (const item of [shellCase(staged, "stage"), wrap([staged, "git status -sb"])]) {
+    for (const width of [32, 40, 64, 80, 140, 180]) {
+      const line = rows(item, width)[0];
+      assert.match(line, /… && git add --/);
+      assert.doesNotMatch(line, /guarded|· [?]/);
+      assert.ok(visibleWidth(line) <= width);
+    }
+    item.setExpanded(true, true);
+    assert.ok(rows(item, 200).some(line => line.includes(staged)));
+  }
+  const dryPush = "cd repo && git push --dry-run origin main";
+  for (const item of [shellCase(dryPush, "dry-push"), wrap([dryPush])]) {
+    assert.match(rows(item, 28)[0], /git .*--dry-run/);
+    assert.match(rows(item, 48)[0], /… && git push --dry-run/);
+  }
   const inventory = "cd ansible && export MODE=test && ansible-playbook -i inventory/cloud.yml playbooks/monitoring/victoria-metrics.yml --syntax-check";
   const format = "terraform fmt -check -diff terraform/live/base/terraform.tfvars terraform/live/base/main.tf && git diff --check";
   for (const [command, match] of [[inventory, /ansible-playbook .*victoria-metrics\.yml --syntax-check/], [format, /terraform fmt -check -diff .*terraform\.tfvars/]]) {
@@ -1440,9 +1490,13 @@ try {
   const wrapper = "key=$(mktemp) && (trap 'rm -f \"$key\"' EXIT; timeout 7 ssh-add -L | awk '/SECRET/ {print}' > \"$key\"; test -s \"$key\" && ";
   const remote = "ssh -o BatchMode=yes -o ConnectTimeout=5 -T -i \"$key\" ops@192.0.2.12 'python3 -' <<'PY'\nprint('PRIVATE')\nPY\n";
   const pinned = "export MODE=test\n(d=$(mktemp -d) || exit 1; trap 'rm -f -- \"$d/file\"; rmdir -- \"$d\"' EXIT; printf '%s\\n' 'SECRET DATA' > \"$d/file\"; ";
+  const trapText = pinned.replace("rmdir", 'echo "$(mktemp) && ("; rmdir');
+  assert.match(body(wrap([trapText + "ssh web uptime)"])), /… \|\| exit 1; ssh web › uptime/);
   for (const command of [wrapper + remote + ")", pinned + remote + ")", "(" + remote + ")"]) {
     for (const item of [shellCase(command, command), wrap([command, "git status"])]) {
       assert.match(rows(item, 80)[0], /ssh ops@192\.0\.2\.12 › python3 - <<'PY'/);
+      if (command.startsWith(pinned)) assert.match(rows(item, 80)[0], /… \|\| exit 1; ssh /);
+      if (command.startsWith(wrapper)) assert.match(rows(item, 80)[0], /… && ssh /);
       assert.doesNotMatch(body(item), /mktemp|SECRET|PRIVATE|trap|BatchMode/);
       item.setExpanded(true, true);
       assert.match(body(item), /PRIVATE/);
@@ -1476,7 +1530,7 @@ try {
   const inspect = "set -o pipefail; ssh -o BatchMode=yes -i SECRET_KEY web 'hostname; uptime' | { head -n 1; jq .; }";
   assert.match(rows(wrap([inspect]), 80)[0], /ssh web › hostname ; uptime \| …/);
   const sshRedirect = "cd dir && umask 077 && ssh -i SECRET_KEY web 'hostname' > out && diff -u <(sort out) expected";
-  assert.match(rows(wrap([sshRedirect]), 80)[0], /ssh web › … && … · guarded/);
+  assert.match(rows(wrap([sshRedirect]), 80)[0], /… && ssh web › … && …/);
   const retry = wrapper.split("test -s")[0] + 'if ! test -s "$key"; then ssh-add -L | awk \'/HIDDEN/\' > "$key"; fi; ssh -i "$key" web uptime;)';
   assert.match(rows(wrap([retry]), 80)[0], /ssh web › uptime/);
   const compressed = "rsync -avz -e 'ssh -o BatchMode=yes' /var/lib/data/source/ ops@host:/mnt/data/destination/";
@@ -1511,7 +1565,7 @@ try {
   const script = "node tools/pi/tests/compact-tools.test.mjs";
   const wrapped = wrap([prologue + script, "git status", "git diff", "pwd"], "failed-preview", "error");
   for (const width of [80, 100]) {
-    assert.match(rows(wrapped, width)[0], /^ codemode ×4 +node .*\/compact-tools.test.mjs .*Failed {3}$/);
+    assert.match(rows(wrapped, width)[0], /^ codemode ×4 +… && node .*\/compact-tools.test.mjs .*Failed {3}$/);
     assert.doesNotMatch(rows(wrapped, width)[0], /export|TEST_BIN|cd |hidden output/);
   }
   assert.match(rows(wrapped, 48)[0], /node .*compact.*Failed/);
@@ -1532,7 +1586,7 @@ try {
   assert.match(rows(wrap([cycle, "pwd", "ls"], "check-file", "error"), 80)[0], /node --check …\/commands.mjs .*Failed/);
   for (const prefix of [prologue, "export TEST=1; ", "env TEST=1 ", "set -o pipefail; FOO=bar; export TEST=1 && "]) {
     const call = shellCase(prefix + "CACHE=1 " + script, prefix);
-    assert.match(body(call), /^ shell +node .*compact-tools.test.mjs/);
+    assert.match(body(call), prefix.endsWith("&& ") ? /^ shell +… && node .*compact-tools.test.mjs/ : /^ shell +node .*compact-tools.test.mjs/);
     assert.doesNotMatch(body(call), /TEST|CACHE/);
   }
   for (const command of ["cd /tmp", "export MODE=test", "export -p && pwd", "env -i foo=bar node index.js", "export MODE=test || echo failed", "export MODE=test >log && pwd", "cd /tmp && pwd || exit 1"]) {
@@ -1580,7 +1634,7 @@ try {
   assert.doesNotMatch(body(envShell), /PI_TEST_ROOT|directory\/directory\/directory/);
   const guarded = shellCase('dir="' + longDir + '"; test -f "$dir/smoke.py" && rm -r -- "$dir" && test ! -e "$dir"', "shell-guarded");
   assert.match(body(guarded), /rm -r -- "…\/.*pi-smoke"/);
-  assert.match(body(guarded), /· guarded/);
+  assert.match(body(guarded), /^ shell +… && rm /);
   assert.doesNotMatch(body(guarded), /test -f|dir=/);
   const fallback = shellCase("test -f target && mv target saved || echo missing", "shell-boolean-fallback");
   assert.match(body(fallback), /test -f target && mv target saved · \+1 step$/);
@@ -1706,7 +1760,7 @@ try {
   await emit("agent_start");
   const replay = tool("codemode", { code: "await launch()" }, "replay");
   finish(replay, "done", false, { calls: [{ ...childResult("replay/1", "ok"), args: JSON.stringify(recoveredArgs).slice(0, 197) + "..." }] });
-  assert.match(rows(replay, 80)[0], /codemode +node .*compact-tools.test.mjs/);
+  assert.match(rows(replay, 80)[0], /codemode +… && node .*compact-tools.test.mjs/);
   const cut = tool("codemode", { code: "await launch()" }, "cut");
   finish(cut, "done", false, { calls: [checked, run].map((command, i) => ({ ...childResult("cut/" + (i + 1), "ok"),
     args: JSON.stringify({ command: command.replace("privateName", "x".repeat(220)) }).slice(0, 197) + "..." })) });
@@ -1745,7 +1799,7 @@ try {
   await emit("agent_start");
   const patchTrace = tool("codemode", { code: "await compare();" }, "patch");
   finish(patchTrace, "done", false, { calls: [patchCall] });
-  assert.match(body(patchTrace), /^ codemode +git diff --no-index/);
+  assert.match(body(patchTrace), /^ codemode +… && git diff --no-index/);
   assert.doesNotMatch(body(patchTrace), /failed/);
   patchTrace.setExpanded(true, true);
   assert.match(body(patchTrace), /cd \/tmp\/project && git diff/);

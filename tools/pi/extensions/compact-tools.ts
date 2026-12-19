@@ -86,7 +86,13 @@ function argumentColor(theme: Theme) {
   return theme.appearance === "dark" ? rgbColor(88, 110, 117) : theme.colors.dim;
 }
 
-function runningPulse(title: string, theme: Theme, step: number, strongLightPulse: boolean, boldLength = 0, sweepColumns?: number): string {
+function toolNameStyle(name: string, theme: Theme, normal = theme.colors.toolTitle) {
+  if (name === "read" || listTools.has(name)) return { fg: argumentColor(theme), bold: false };
+  if (name === "edit" || name === "write") return { fg: theme.appearance === "dark" ? rgbColor(181, 137, 0) : rgbColor(150, 110, 0), bold: true };
+  return { fg: normal, bold: true };
+}
+
+function runningPulse(title: string, theme: Theme, step: number, strongLightPulse: boolean, nameLength = 0, sweepColumns?: number, toolName = ""): string {
   const text = stripVTControlCharacters(title);
   const start = text.match(/^ */)![0];
   const content = text.slice(start.length);
@@ -94,7 +100,9 @@ function runningPulse(title: string, theme: Theme, step: number, strongLightPuls
   if (segments.length === 0) return text;
   const length = sweepColumns ?? visibleWidth(text) - start.length;
   const detailColor = colorToRgb(sweepColumns === undefined ? argumentColor(theme) : theme.colors.toolOutput);
-  const nameColor = sweepColumns === undefined ? colorToRgb(theme.colors.toolTitle) : detailColor;
+  const style = toolNameStyle(toolName, theme, sweepColumns === undefined ? theme.colors.toolTitle : theme.colors.toolOutput);
+  const nameColor = colorToRgb(style.fg);
+  const offset = toolName === "bash" ? commandPrefix.exec(content)?.[0].length ?? 0 : 0;
   // Compact calls need a complete sweep before they disappear; wide rows need small steps between frames.
   const duration = Math.max(8, Math.round(6 + length / 3));
   const cycle = sweepColumns === undefined ? Math.min(36, duration) : duration;
@@ -102,11 +110,11 @@ function runningPulse(title: string, theme: Theme, step: number, strongLightPuls
   const peak = (1 - Math.abs(2 * phase - 1)) * ((sweepColumns ?? segments.length) - 1);
   const spread = Math.max(1.5, sweepColumns === undefined ? Math.min(16, length * 0.26) : length / 3);
   const contrast = Math.max(18, 34 - Math.round(length / 3)) * (sweepColumns === undefined ? 0.45 : 1);
-  let output = start, run = "", previous = 0, bold = false;
+  let output = start, run = "", previous = 0, inName = false;
   const paint = (value: string, shade: number) => {
-    const { r, g, b } = bold ? nameColor : detailColor;
+    const { r, g, b } = inName ? nameColor : detailColor;
     const shift = (channel: number) => Math.max(0, Math.min(255, channel + shade));
-    return theme.style(value, { fg: rgbColor(shift(r), shift(g), shift(b)), bold });
+    return theme.style(value, { fg: rgbColor(shift(r), shift(g), shift(b)), bold: inName && style.bold });
   };
   let column = sweepColumns === undefined ? 0 : start.length;
   for (const { index, segment } of segments) {
@@ -116,12 +124,12 @@ function runningPulse(title: string, theme: Theme, step: number, strongLightPuls
     const separator = segment === "·" && (index === 0 || content[index - 1] === " ")
       && (index + 1 === content.length || content[index + 1] === " " || content.slice(index + 1) === "…");
     const shade = separator ? 0 : Math.round(contrast * (strongLightPulse ? -1.5 * (wave + 1) : wave));
-    const nextBold = index < boldLength;
-    if ((shade !== previous || nextBold !== bold) && run) { output += paint(run, previous); run = ""; }
+    const nextName = index >= offset && index < offset + nameLength;
+    if ((shade !== previous || nextName !== inName) && run) { output += paint(run, previous); run = ""; }
     run += segment;
     column += cells;
     previous = shade;
-    bold = nextBold;
+    inName = nextName;
   }
   return output + paint(run, previous);
 }
@@ -221,7 +229,7 @@ function shellProgram(command: string): string | undefined {
 
 type ShellLink = ";" | "&&" | "||" | "|" | "|&";
 type ShellStep = { link: ShellLink; words: string[]; redirected: boolean; heredoc?: string };
-type BashPreview = { steps: ({ link: ShellLink; text: string; head: string } & Partial<CommandPreview>)[]; badges: string[] };
+type BashPreview = { prefix?: string; steps: ({ link: ShellLink; text: string; head: string } & Partial<CommandPreview>)[]; badges: string[] };
 
 const compoundShellWords = /^(?:\{|\}|!|\[\[|\]\]|if|then|elif|else|fi|for|while|until|select|case|esac|do|done|function|coproc|time)$/;
 
@@ -349,29 +357,32 @@ function shellSetup(words: string[]): boolean {
   return true;
 }
 
-function wrappedCommand(source: string): string | undefined {
-  const start = /^(?:export \w+=(?:"\$[\w/.-]+"|[\w/.-]+)\n)?(?:\w+=\$\(mktemp\) && \(|\(\w+=\$\(mktemp -d\) \|\| exit 1; )trap 'rm -f [^'\n]+' EXIT; /.exec(source);
+function wrappedCommand(source: string) {
+  const start = /^(?:export \w+=(?:"\$[\w/.-]+"|[\w/.-]+)\n)?(?:\w+=\$\(mktemp\) (&&) \(|\(\w+=\$\(mktemp -d\) \|\| exit 1; )trap 'rm -f [^'\n]+' EXIT; /.exec(source);
   if (!start || !source.trimEnd().endsWith(")")) return;
   const inner = source.trimEnd().slice(start[0].length, -1);
   const setup = /^(?:(?:timeout \d+ )?ssh-add -L \| awk '[^'\n]+'|printf '%s\\n' '[^'\n]+') > "\$[\w./-]+"; (?:test -s "\$\w+" && )?/.exec(inner);
   if (!setup) return;
   const command = inner.slice(setup[0].length).replace(/^if ! test -s "\$\w+"; then ssh-add -L \| awk '[^'\n]+' > "\$\w+"; fi; /, "");
-  if (/^(?:ssh |ANSIBLE_SSH_ARGS="[^"\\\n]+" ansible-playbook )/.test(command)) return command;
+  if (/^(?:ssh |ANSIBLE_SSH_ARGS="[^"\\\n]+" ansible-playbook )/.test(command)) {
+    const prefix = start[1] || setup[0].endsWith("&& ") ? "… && " : "… || exit 1; ";
+    return { command, prefix };
+  }
 }
 
 function bashPreview(command: string, mode: "local" | "remote" | "prefix" = "local"): BashPreview | undefined {
   const remote = mode === "remote";
   const wrapped = remote ? undefined : wrappedCommand(command);
   const subshell = !remote && command.startsWith("(ssh ") && command.trimEnd().endsWith(")");
-  const parsed = scanShellSteps(subshell ? command.trimEnd().slice(1, -1) : wrapped ?? command, mode === "prefix");
+  const parsed = scanShellSteps(subshell ? command.trimEnd().slice(1, -1) : wrapped?.command ?? command, mode === "prefix");
   if (!parsed || (wrapped || subshell) && parsed.steps.length !== 1) {
-    if (mode !== "local" || !/^\s*\(?ssh\s/.test(wrapped ?? command)) return;
+    if (mode !== "local" || !/^\s*\(?ssh\s/.test(wrapped?.command ?? command)) return;
     return { steps: [{ link: ";", text: "ssh …", brief: "ssh …", head: "ssh" }], badges: [] };
   }
   const { steps, heredoc, tail } = parsed;
   if (mode === "prefix" && !tail) return;
   const vars = new Map<string, string>();
-  let i = 0, cwd = "", setup = false, env = false, guarded = Boolean(wrapped), partialGuard = false;
+  let i = 0, cwd = "", setup = false, env = false, partialGuard = false;
   for (; i + 1 < steps.length; i++) {
     const { words, link, redirected } = steps[i];
     const next = steps[i + 1].link;
@@ -397,12 +408,9 @@ function bashPreview(command: string, mode: "local" | "remote" | "prefix" = "loc
       setup = true;
     } else if (dir) {
       if (!partialGuard) cwd = shellDisplayWord(words[1], vars);
-    } else if (next === "&&" && (words[0] === "test" || words[0] === "[" && words.at(-1) === "]")) {
-      guarded = true;
-    } else {
+    } else if (next !== "&&" || !(words[0] === "test" || words[0] === "[" && words.at(-1) === "]")) {
       break;
     }
-    guarded ||= next === "&&" && !partialGuard;
   }
   if ((remote || tail && steps[i].words[0] !== "ssh") && steps.slice(i).some(({ words }) => words.some(word => shellAssignment.test(word))
     || words.some(word => /^(?:.*\/)?(?:ba|da|z|fi|k)?sh$|^(?:.*\/)?(?:python[\d.]*|node|ruby|perl|php|lua)$/.test(word))
@@ -429,16 +437,16 @@ function bashPreview(command: string, mode: "local" | "remote" | "prefix" = "loc
       const tail = rest.map(step => " " + step.link + " " + step.text).join("");
       const scope = [first.scope, ...nested.badges].filter(Boolean).join(" · ");
       const short = rest.map(step => " " + step.link + " " + (step.link === "|" && /^(?:awk|cut|grep|head|tail) /.test(step.text) ? "…" : step.brief ?? step.text)).join("");
-      return { text: first.text + tail, brief: (first.brief ?? first.text) + short, scope, priority: first.priority, change: first.change };
+      const prefix = nested.prefix ?? "";
+      return { text: prefix + first.text + tail, brief: prefix + (first.brief ?? first.text) + short, scope, priority: first.priority, change: first.change };
     }, words.slice(start));
     if ((remote || tail && display[0] !== "ssh") && (!detail || display.some(word => /^(?:.*\/)?(?:g?awk|mawk|sed)$/.test(word)))) {
       const text = detail ? display[0] + " …" : "…";
       return { link, text, brief: text, head: text };
     }
     const path = display.findIndex(word => /^['"]?…\//.test(word));
-    const prefix = partialGuard && index === 0 ? "… && " : "";
-    const text = prefix + (detail?.text ?? display.join(" ")) + suffix;
-    const brief = detail && prefix + detail.brief + suffix;
+    const text = (detail?.text ?? display.join(" ")) + suffix;
+    const brief = detail && detail.brief + suffix;
     const head = (detail?.target || detail?.priority?.length) && brief || display.slice(0, path < 0 ? 1 : path + 1).join(" ");
     return { ...detail, link, text, brief, head };
   });
@@ -451,9 +459,10 @@ function bashPreview(command: string, mode: "local" | "remote" | "prefix" = "loc
     first.target = true;
   }
   const lines = heredoc !== undefined && heredoc + (heredoc === 1 ? " line" : " lines");
-  const badges = [guarded && "guarded", cwd && "cwd " + cwd, lines, env && "env", setup && !cwd && "setup"].filter((item): item is string => Boolean(item));
-  if (!remote && !summarized[0].brief && summarized.length === 1 && !badges.length && !shortened && !command.includes("\n")) return;
-  return { steps: summarized, badges };
+  const prefix = wrapped?.prefix ?? (summarized[0].link === "&&" ? "… && " : "");
+  const badges = [cwd && "cwd " + cwd, lines, env && "env", setup && !cwd && "setup"].filter((item): item is string => Boolean(item));
+  if (!remote && !summarized[0].brief && summarized.length === 1 && !prefix && !badges.length && !shortened && !command.includes("\n")) return;
+  return { prefix, steps: summarized, badges };
 }
 
 function fitCommand(text: string, width: number, priority?: string[]) {
@@ -481,24 +490,18 @@ function focusIndex(steps: BashPreview["steps"]) {
   return steps[0].target ? 0 : Math.max(0, steps.findLastIndex(step => step.priority?.length));
 }
 
-function commandReserve(steps: BashPreview["steps"], index: number) {
-  const step = steps[index];
-  return step.target || step.priority?.length ? visibleWidth(step.head) + (index ? step.link.length + 3 : 0) : 0;
-}
-
 function bashPreviewLine(preview: BashPreview, width: number) {
   const { steps } = preview;
   const first = steps[0];
   const important = focusIndex(steps);
   const second = steps[Math.max(1, important)];
   const link = important > 1 ? " " + steps[1].link + " … " + second.link + " " : " " + second?.link + " ";
-  const reserve = commandReserve(steps, important) || 12;
-  const guarded = preview.badges.includes("guarded") ? width >= Math.max(reserve, Math.min(20, visibleWidth(first.brief ?? first.text))) + 10 ? " · guarded" : " · ?" : "";
+  const leading = preview.prefix ?? "";
   const extra = (shown: number) => {
     const count = steps.length - shown;
     return count > 0 ? ` · +${count} ${count === 1 ? "step" : "steps"}` : "";
   };
-  const room = width - guarded.length;
+  const room = width - leading.length;
   const before = first.scope && first.scope !== second?.scope ? " · " + first.scope : "";
   const after = second?.scope ? " · " + second.scope : "";
   const joined = second && first.text + before + link + second.text;
@@ -506,25 +509,29 @@ function bashPreviewLine(preview: BashPreview, width: number) {
   const pair = joined && [joined, brief].find(value => visibleWidth(value + after) + extra(2).length <= room);
   const focus = !pair && important > 0;
   const step = focus ? second : first;
-  const prefix = focus ? "… " + step.link + " " : "";
-  const more = pair ? extra(2) : Math.max(8, visibleWidth(step.head), Math.min(20, visibleWidth(step.brief ?? step.text))) + extra(1).length + prefix.length <= room ? extra(1) : "";
-  const available = Math.max(0, room - more.length - prefix.length);
+  const operator = focus ? "… " + step.link + " " : leading;
+  const minimum = step.priority?.reduce((size, flag) => Math.max(size, visibleWidth(flag) + 7), 8) ?? 8;
+  const prefix = !pair && width - operator.length < minimum ? "" : operator;
+  const more = pair ? extra(2) : Math.max(minimum, visibleWidth(step.head), Math.min(20, visibleWidth(step.brief ?? step.text))) + extra(1).length + prefix.length <= width ? extra(1) : "";
+  const available = Math.max(0, width - more.length - prefix.length);
   const scoped = step.scope ? visibleWidth(step.scope) + 3 : 0;
   const compact = step.brief && (visibleWidth(step.text) > available || scoped && visibleWidth(step.text) + scoped > available
     && !step.brief.includes("…") && visibleWidth(step.brief) + scoped <= available);
-  const text = pair || prefix + fitCommand(compact && step.brief ? step.brief : step.text, available, step.priority);
-  let badges = guarded;
+  const text = pair ? leading + pair : prefix + fitCommand(compact && step.brief ? step.brief : step.text, available, step.priority);
+  let badges = "";
   for (const badge of [pair ? second.scope : step.scope, ...preview.badges]) {
-    if (!badge || badge === "guarded") continue;
+    if (!badge) continue;
     const next = badges + " · " + badge;
     if (visibleWidth(text) + visibleWidth(next) + more.length <= width) badges = next;
   }
   return { text, badges, more };
 }
 
+const commandPrefix = /^… (?:\|\| exit 1;|&&|\|\||;|\|&?) /;
+
 function commandLine(preview: BashPreview, width: number, theme: Theme) {
   const { text, badges, more } = bashPreviewLine(preview, Math.max(0, width));
-  const prefix = /^… (?:&&|\|\||;|\|&?) /.exec(text)?.[0] ?? "";
+  const prefix = commandPrefix.exec(text)?.[0] ?? "";
   const title = text.slice(prefix.length).split(" ", 1)[0];
   const line = quietMetadata(theme, prefix) + theme.fg("toolTitle", theme.bold(title))
     + theme.style(text.slice(prefix.length + title.length), { fg: argumentColor(theme) });
@@ -1054,7 +1061,7 @@ function subagentToolPreview(name: string, args: string | undefined, target: str
       }
     } else preview = codemodeTarget({ name, args }, false) || preview;
   }
-  const title = theme.fg("toolTitle", theme.bold(label));
+  const title = theme.style(label, toolNameStyle(name, theme));
   const detail = preview && room > 0 ? theme.style(separator + clean(preview).replace(/[\p{Cc}\p{Cf}]/gu, " "),
     { fg: argumentColor(theme) }) : "";
   return truncateToWidth(title + detail + (more ? quietMetadata(theme, more) : ""), width);
@@ -1080,7 +1087,7 @@ function failedChain(summary: BashPreview): BashPreview {
   const start = title(first), end = title(last);
   if (!start || !end || start === end) return summary;
   const brief = start + (steps.length > 2 ? " … && … && " : " … && ") + end + " …";
-  return { steps: [{ ...first, text: steps.map(step => step.text).join(" && "), brief, head: brief, target: true }], badges: summary.badges };
+  return { prefix: summary.prefix, steps: [{ ...first, text: steps.map(step => step.text).join(" && "), brief, head: brief, target: true }], badges: summary.badges };
 }
 
 function commandColumn(width: number, codemode: boolean, count = 1) {
@@ -1158,7 +1165,7 @@ function readBatchLine(batch: ReadBatch, project: ProjectPaths, prefix: string, 
   const ranges = batch.ranges.map(({ start, end }) => start + "-" + (end ?? "…")).join(", ");
   const shown = ranges !== "1-…" && visibleWidth(basename(path)) + 2 + ranges.length <= room ? ":" + ranges : "";
   const file = shortenPath(path, "", 0, room - shown.length);
-  return truncateToWidth(prefix + theme.fg("toolTitle", theme.bold("read")) + theme.style(" " + file, { fg: argumentColor(theme) })
+  return truncateToWidth(prefix + theme.style("read", toolNameStyle("read", theme)) + theme.style(" " + file, { fg: argumentColor(theme) })
     + quietMetadata(theme, shown + count), width);
 }
 
@@ -1210,7 +1217,7 @@ function codemodeCallLines(call: CodemodeCall, theme: Theme, prefix: string, wid
     const display = bash && summary ? target.slice(title.length) : !target ? "" : (call.name === "bash" ? shellSeparator : " ") +
       (!expanded && room > 0 && ["read", "edit", "write"].includes(call.name) ? shortenPath(target, "", 0, room) : target);
     const error = expanded && failed;
-    const label = theme.style(title, error ? toolStatusStyle(theme, "error", true) : { fg: "toolTitle", bold: true });
+    const label = theme.style(title, error ? toolStatusStyle(theme, "error", true) : toolNameStyle(call.name, theme));
     heading = label + theme.style(display, error ? toolStatusStyle(theme, "error") : { fg: expanded ? theme.colors.toolOutput : argumentColor(theme) });
     if (bash && !error) heading = emphasizeArguments(bash.command, heading, header, theme);
   }
@@ -1222,9 +1229,11 @@ function codemodeCallLines(call: CodemodeCall, theme: Theme, prefix: string, wid
       const columns = rows.reduce((max, row) => Math.max(max, visibleWidth(row)), 0);
       for (let i = 0; i < rows.length; i++) {
         const bold = rows[i].match(/\x1b\[1m(.*?)(?:\x1b\[(?:0|22)?m|$)/)?.[1];
-        rows[i] = runningPulse(rows[i], theme, step, theme.appearance === "light", bold ? stripVTControlCharacters(bold).length : 0, columns);
+        const length = i === 0 && !bold && stripVTControlCharacters(rows[i]).startsWith(title) ? title.length
+          : bold ? stripVTControlCharacters(bold).length : 0;
+        rows[i] = runningPulse(rows[i], theme, step, theme.appearance === "light", length, columns, call.name);
       }
-    } else rows[0] = runningPulse(rows[0], theme, Math.floor(step), theme.appearance === "light", title.length);
+    } else rows[0] = runningPulse(rows[0], theme, Math.floor(step), theme.appearance === "light", title.length, undefined, call.name);
   }
   const lines = rows.map((row, i) => {
     const left = (i === 0 ? prefix : " ".repeat(prefixWidth)) + row;
@@ -1660,7 +1669,7 @@ export default function compactTools(pi: ExtensionAPI) {
             return [truncateToWidth(withRightMetadata(truncateToWidth(origin, Math.max(0, titleWidth)), meta, width), width)];
           }
           const animate = (text: string, boldLength = 0) => running
-            ? runningPulse(text, theme, pulseStep, false, boldLength) : text;
+            ? runningPulse(text, theme, pulseStep, false, boldLength, undefined, toolName) : text;
           const withMeta = (left: string) => withRightMetadata(left, meta, width);
           const withCount = (left: string, count: string) => {
             const suffix = count ? quietMetadata(theme, count, expanded) : "";
@@ -1712,7 +1721,7 @@ export default function compactTools(pi: ExtensionAPI) {
             return paint(withLastMeta(rows).map(row => truncateToWidth(row, width)));
           }
           const prefix = theme.style(label, context.isError ? toolStatusStyle(theme, "error", true)
-            : { fg: "toolTitle", bold: true });
+            : toolNameStyle(toolName, theme));
           const counts = stats ? [stats.added && `+${stats.added}`, stats.removed && `−${stats.removed}`,
             stats.modified && `~${stats.modified}`].filter(Boolean).join(" ") : list ? outcome ?? "" : "";
           const count = counts ? (meta || list ? " · " : " ") + counts : "";
@@ -1760,7 +1769,10 @@ export default function compactTools(pi: ExtensionAPI) {
         const startedAt = context.state.pulseStartedAt;
         context.state.foldConsecutive = !isPartial && !context.isError && (context.durationMs ?? 0) < minToolTimingMs &&
           (list || mcp || service || toolName === "read" || toolName === "write" || toolName === "tool_search");
-        if (context.state.foldConsecutive) context.state.groupStyle = metadataStyle(theme);
+        if (context.state.foldConsecutive) {
+          context.state.groupTitleStyle = toolNameStyle(toolName, theme);
+          context.state.groupStyle = metadataStyle(theme);
+        }
         if (progress && !context.isError && !isPartial) {
           const reports = (result.details as { reports?: ProgressReport[] } | undefined)?.reports;
           if (reports) return cacheLines(width => progressRows(reports, theme, expanded, " ".repeat(context.outputPad), width));
