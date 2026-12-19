@@ -233,7 +233,9 @@ type BashPreview = { prefix?: string; steps: ({ link: ShellLink; text: string; h
 
 const compoundShellWords = /^(?:\{|\}|!|\[\[|\]\]|if|then|elif|else|fi|for|while|until|select|case|esac|do|done|function|coproc|time)$/;
 
-function scanShellSteps(source: string, prefixOnly = false, argument?: (token: string, offset: number) => void): { steps: ShellStep[]; heredoc?: number; tail?: ShellLink } | undefined {
+type BashPreviewMode = "local" | "remote" | "prefix" | "generating";
+
+function scanShellSteps(source: string, mode: BashPreviewMode = "local", argument?: (token: string, offset: number) => void): { steps: ShellStep[]; heredoc?: number; tail?: ShellLink } | undefined {
   // This is a display-only lexer, not a shell parser. Unsupported syntax keeps the original preview.
   const space = /(?:[ \t\r]|\\\r?\n)+/y;
   const word = /(?:[^\s'"\\|;&<>()\x60$]+|\$\{[A-Za-z_]\w*\}|\$(?![({\[])|'[^']*'|"(?:[^"\\\x60$]|\$\{[A-Za-z_]\w*\}|\$(?![({\[])|\\[\s\S])*"|\\(?:\r?\n|[^\r\n]))+/y;
@@ -285,7 +287,8 @@ function scanShellSteps(source: string, prefixOnly = false, argument?: (token: s
     const sep = eat(operator, i) as ShellLink | undefined;
     if (sep) {
       if (!current.words.length) return;
-      if (prefixOnly && !["cd", "set", "umask", "export"].includes(current.words[0])) {
+      if (mode === "generating" && !source.slice(i + sep.length).trim()) break;
+      if (mode === "prefix" && !["cd", "set", "umask", "export"].includes(current.words[0])) {
         if (docs.length || sep !== "&&" && !(sep === "|" && current.words[0] === "ssh")) return;
         tail = sep;
         break;
@@ -315,8 +318,12 @@ function scanShellSteps(source: string, prefixOnly = false, argument?: (token: s
       continue;
     }
     const temporary = "UserKnownHostsFile=$(mktemp)";
-    const token = current.words[0] === "ssh" && current.words.at(-1) === "-o" && source.startsWith(temporary, i)
+    let token = current.words[0] === "ssh" && current.words.at(-1) === "-o" && source.startsWith(temporary, i)
       && /\s/.test(source[i + temporary.length] ?? "") ? temporary : eat(word, i);
+    if (mode === "generating") {
+      const unfinished = eat(/(?:'[^']*|"(?:[^"\\]|\\[\s\S])*)$/y, i + (token?.length ?? 0));
+      if (unfinished) token = (token ?? "") + unfinished;
+    }
     if (!token) return;
     // A continued word can include the file descriptor for the following redirect.
     if (/\\\r?\n/.test(token) && /[<>]/.test(source[i + token.length] ?? "")) return;
@@ -370,11 +377,11 @@ function wrappedCommand(source: string) {
   }
 }
 
-function bashPreview(command: string, mode: "local" | "remote" | "prefix" = "local"): BashPreview | undefined {
+function bashPreview(command: string, mode: BashPreviewMode = "local"): BashPreview | undefined {
   const remote = mode === "remote";
   const wrapped = remote ? undefined : wrappedCommand(command);
   const subshell = !remote && command.startsWith("(ssh ") && command.trimEnd().endsWith(")");
-  const parsed = scanShellSteps(subshell ? command.trimEnd().slice(1, -1) : wrapped?.command ?? command, mode === "prefix");
+  const parsed = scanShellSteps(subshell ? command.trimEnd().slice(1, -1) : wrapped?.command ?? command, mode);
   if (!parsed || (wrapped || subshell) && parsed.steps.length !== 1) {
     if (mode !== "local" || !/^\s*\(?ssh\s/.test(wrapped?.command ?? command)) return;
     return { steps: [{ link: ";", text: "ssh …", brief: "ssh …", head: "ssh" }], badges: [] };
@@ -424,6 +431,10 @@ function bashPreview(command: string, mode: "local" | "remote" | "prefix" = "loc
       if (start > 0 && !(wrapper && words[start].startsWith("-"))) env = true;
       else start = 0;
     }
+    if (mode === "generating" && (words[start] === "export" || words[start] === "env" || shellAssignment.test(words[start]))) {
+      const text = words[start].split("=", 1)[0];
+      return { link, text, head: text };
+    }
     const display = words.slice(start).map(word => {
       const text = shellDisplayWord(word, index === 0 ? vars : undefined);
       shortened ||= text !== word;
@@ -461,7 +472,7 @@ function bashPreview(command: string, mode: "local" | "remote" | "prefix" = "loc
   const lines = heredoc !== undefined && heredoc + (heredoc === 1 ? " line" : " lines");
   const prefix = wrapped?.prefix ?? (summarized[0].link === "&&" ? "… && " : "");
   const badges = [cwd && "cwd " + cwd, lines, env && "env", setup && !cwd && "setup"].filter((item): item is string => Boolean(item));
-  if (!remote && !summarized[0].brief && summarized.length === 1 && !prefix && !badges.length && !shortened && !command.includes("\n")) return;
+  if (mode === "local" && !summarized[0].brief && summarized.length === 1 && !prefix && !badges.length && !shortened && !command.includes("\n")) return;
   return { prefix, steps: summarized, badges };
 }
 
@@ -711,7 +722,7 @@ function emphasizeArguments(source: string, styled: string, header: string | und
   const preview = " " + stripVTControlCharacters(header).trim() + " ";
   if (preview.includes(" " + source + " ")) return styled;
   const ranges: [number, number][] = [];
-  const parsed = scanShellSteps(source, false, (word, start) => {
+  const parsed = scanShellSteps(source, "local", (word, start) => {
     if (word.includes("\n") || preview.includes(" " + word + " ")) return;
     if (word.includes(" ") && /^(?:['"]|.*=)/.test(word)) return;
     ranges.push([start, start + word.length]);
@@ -1249,7 +1260,7 @@ function codemodeCallLines(call: CodemodeCall, theme: Theme, prefix: string, wid
 }
 
 function codemodeRows(trace: CodemodeTrace | undefined, width: number, padding: string, theme: Theme, timing: string,
-  running: boolean, partial: boolean, expanded: boolean, folded: boolean, selected: number | undefined, step: number) {
+  running: boolean, partial: boolean, expanded: boolean, folded: boolean, selected: number | undefined, step: number | undefined) {
   const calls = trace?.calls ?? [];
   const column = commandColumn(width, true, calls.length);
   const prefix = padding + quietMetadata(theme, column, expanded);
@@ -1272,7 +1283,7 @@ function codemodeRows(trace: CodemodeTrace | undefined, width: number, padding: 
     const right = commandMeta(theme, width, status || (partial ? running ? "Running" : "Preparing" : ""), !!problem, timing, expanded);
     const room = right ? width - timingInset - visibleWidth(right) - 1 : width;
     const description = !details && trace?.failure !== undefined ? trace.failure : !partial && !calls.length ? "No tool calls" : activity;
-    const label = running ? padding + runningPulse(column.trimEnd(), theme, step, theme.appearance === "light", 0, expanded ? column.length : undefined)
+    const label = step !== undefined ? padding + runningPulse(column.trimEnd(), theme, step, theme.appearance === "light", 0, expanded ? column.length : undefined)
       + " ".repeat(column.length - column.trimEnd().length) : prefix;
     const title = description ? label + theme.style(truncateToWidth(description, Math.max(0, room - indent.length), "…"), { fg: argumentColor(theme) }) : label.trimEnd();
     const row = withRightMetadata(truncateToWidth(title, Math.max(0, room)), right, width);
@@ -1576,17 +1587,22 @@ export default function compactTools(pi: ExtensionAPI) {
         const expanded = context.expanded;
         context.state.commandView = bash || codemode;
         if (bash && (!expanded || context.isError)) delete context.state.bashLayout;
-        const running = context.isPartial && context.executionStarted && interactive && active;
+        const live = context.isPartial && interactive && active;
+        const running = live && context.executionStarted;
+        const pulsing = live && (context.executionStarted || bash || codemode);
         const smooth = expanded && codemode;
-        if (running) {
-          context.state.pulseStartedAt ??= Date.now();
+        const now = pulsing ? Date.now() : 0;
+        if (running) context.state.executionStartedAt ??= now;
+        if (pulsing) {
+          context.state.pulseStartedAt ??= now;
           const changed = pending.get(context.toolCallId)?.smooth !== smooth;
           pending.set(context.toolCallId, { invalidate: context.invalidate, smooth });
           if (changed) updateTimer();
         } else if (pending.delete(context.toolCallId)) updateTimer();
 
-        const liveMs = running ? Math.max(0, Date.now() - (context.state.pulseStartedAt as number)) : 0;
-        const pulseStep = smooth ? liveMs / pulseInterval : Math.floor(liveMs / pulseInterval);
+        const liveMs = running ? Math.max(0, now - (context.state.executionStartedAt as number)) : 0;
+        const phase = pulsing ? Math.max(0, now - (context.state.pulseStartedAt as number)) / pulseInterval : 0;
+        const pulseStep = smooth ? phase : Math.floor(phase);
         const scope = fileScope(toolName, args, context.cwd, context.state);
         const pathColor = scope === "project" ? "accent" : scope === "external" ? "warning" : scope === "tmp" ? "muted" : "toolOutput";
         const pathMarker = scope === "tmp" || scope === "external" ? `[${scope}] ` : "";
@@ -1625,17 +1641,22 @@ export default function compactTools(pi: ExtensionAPI) {
           : undefined;
         const searchScope = context.state.shellSearchScope as string | undefined;
         const padding = " ".repeat(context.outputPad);
-        const rawCommand = bash && typeof args?.command === "string" ? args.command : "";
-        let shell = context.state.bashInput as { raw: string; input: BashInput } | undefined;
-        if (bash && shell?.raw !== rawCommand) {
-          shell = { raw: rawCommand, input: bashInput(rawCommand) };
+        const complete = context.argsComplete || context.executionStarted || !context.isPartial;
+        const rawCommand = bash && typeof args?.command === "string" ? complete ? args.command : args.command.slice(0, 512) : "";
+        let shell = context.state.bashInput as { raw: string; input: BashInput; complete: boolean } | undefined;
+        if (bash && (shell?.raw !== rawCommand || shell.complete !== complete)) {
+          const input = bashInput(rawCommand);
+          if (!complete) {
+            input.summary = bashPreview(input.command, "generating") ?? null;
+            if (!input.summary) input.command = /^\s*([\w./-]+)/.exec(input.command)?.[1] ?? "";
+          }
+          shell = { raw: rawCommand, input, complete };
           context.state.bashInput = shell;
         }
         const command = shell?.input.command ?? "";
         if (bash) context.state.commandSource = command;
         const commandHeader = expanded ? context.state.commandHeader : undefined;
-        const complete = context.argsComplete || context.executionStarted || !context.isPartial;
-        const shellSummary = complete && shell ? storedBashPreview(shell.input) : undefined;
+        const shellSummary = shell ? storedBashPreview(shell.input) : undefined;
         const semantic = shellSummary?.steps[0].brief;
         const elapsedMs = context.isPartial ? liveMs : context.durationMs;
         const failed = bash && context.isError && !context.isPartial;
@@ -1654,8 +1675,8 @@ export default function compactTools(pi: ExtensionAPI) {
             : failed ? timedOut ? "Timed out" : cancelled ? "Cancelled" : "Failed" : friendlyMcp ? outcome : undefined;
           const timing = elapsedLabel(elapsedMs, !expanded && (timedOut || showLimit) ? limit : undefined);
           if (codemode) return codemodeRows(context.state.trace, width, padding, theme, timing, running, context.isPartial, expanded,
-            !expanded && !!context.state.codemodeFolded, expanded ? context.state.commandRow : undefined, pulseStep);
-          const column = bash && !expanded ? commandColumn(width, false) : "";
+            !expanded && !!context.state.codemodeFolded, expanded ? context.state.commandRow : undefined, pulsing ? pulseStep : undefined);
+          const column = bash && (!expanded || !complete) ? commandColumn(width, false) : "";
           const origin = padding + (column && quietMetadata(theme, column));
           const metadata = [status, timing].filter(Boolean).join(" · ");
           const available = width - timingInset;
@@ -1668,7 +1689,7 @@ export default function compactTools(pi: ExtensionAPI) {
           if (bash && !expanded && meta && titleWidth <= padding.length + column.length) {
             return [truncateToWidth(withRightMetadata(truncateToWidth(origin, Math.max(0, titleWidth)), meta, width), width)];
           }
-          const animate = (text: string, boldLength = 0) => running
+          const animate = (text: string, boldLength = 0) => pulsing
             ? runningPulse(text, theme, pulseStep, false, boldLength, undefined, toolName) : text;
           const withMeta = (left: string) => withRightMetadata(left, meta, width);
           const withCount = (left: string, count: string) => {
@@ -1685,7 +1706,7 @@ export default function compactTools(pi: ExtensionAPI) {
           };
           const paint = (rows: string[]) => expandedRows(rows, expanded, width, theme);
           if (bash) {
-            if (!expanded) {
+            if (!expanded || !complete) {
               const search = outcome ? " · " + outcome : "";
               const scope = searchScope ? " · " + searchScope : "";
               const room = Math.max(0, titleWidth - padding.length - column.length);
@@ -1695,7 +1716,7 @@ export default function compactTools(pi: ExtensionAPI) {
               const preview = !compact && shellSummary ? bashPreviewLine(shellSummary, limit) : undefined;
               const lines = command.split("\n");
               const more = compact?.more ?? preview?.more ?? (complete ? bashExtraLines(lines.length, limit) : "");
-              const line = compact?.line ?? previewText(preview ? preview.text + preview.badges : truncateToWidth(lines[0] || "…", limit - more.length));
+              const line = compact?.line ?? previewText(preview ? preview.text + preview.badges : truncateToWidth(lines[0] || (complete ? "…" : ""), limit - more.length));
               const header = origin + animate(line, compact?.title.length) + (count ? previewText(scope) : "");
               return [truncateToWidth(withMeta(header + quietMetadata(theme, count || more)), width)];
             }
@@ -1766,7 +1787,7 @@ export default function compactTools(pi: ExtensionAPI) {
             shellSummary, commandHeader, stats?.added, stats?.removed, stats?.modified], render);
       },
       renderResult(result, { expanded, isPartial }, theme, context) {
-        const startedAt = context.state.pulseStartedAt;
+        const startedAt = context.state.executionStartedAt;
         context.state.foldConsecutive = !isPartial && !context.isError && (context.durationMs ?? 0) < minToolTimingMs &&
           (list || mcp || service || toolName === "read" || toolName === "write" || toolName === "tool_search");
         if (context.state.foldConsecutive) {
