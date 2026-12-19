@@ -246,6 +246,7 @@ alias sz='source ~/.zshrc'
 
 alias v='nvim'
 alias b='btop'
+alias pi='pi-live'
 
 alias c='clear'
 alias e='exit'
