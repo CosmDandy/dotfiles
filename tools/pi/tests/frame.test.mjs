@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { stripVTControlCharacters } from "node:util";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import fs from "node:fs";
+import childProcess from "node:child_process";
 import { registerHooks, syncBuiltinESMExports } from "node:module";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -122,6 +123,15 @@ const assistant = (overrides = {}) => ({
 });
 const sessionFile = join(agentDir, "cache", "statusline", "sessions", `${process.pid}.json`);
 const activeEdge = /^ ╭─+╮ $/;
+function dividerLight(light) {
+  const row = editor.render(151)[0];
+  const cells = [...row.matchAll(/\x1b\[38;2;(\d+);(\d+);(\d+)m(╭?─+╮?)/g)]
+    .flatMap(([, r, g, b, run]) => Array(run.length).fill(Number(r) + Number(g) + Number(b)));
+  assert.equal(cells.length, 149);
+  const levels = cells.map(value => (value - cells[0]) * (light ? -1 : 1));
+  const peak = Math.max(0, ...levels);
+  return { peak, position: levels.indexOf(peak), width: levels.filter(value => value > 0).length };
+}
 async function start() {
   now = 10_000;
   await emit("agent_start");
@@ -796,9 +806,75 @@ try {
     await emit("tool_execution_end", { toolCallId: "one" });
     checkEdge(live);
     await emit("tool_execution_end", { toolCallId: "two" });
+    const running = editor.render(151);
     await emit("agent_settled", { aborted: false });
-    assert.match(top(), /^ ╭─+╮ $/);
+    assert.deepEqual(editor.render(151), running, "the return starts at the last breath color");
+    now += 160;
+    const wide = dividerLight(light);
+    assert.ok(wide.peak > 0 && wide.position > 60 && wide.position < 80);
+    now += 160;
+    const focused = dividerLight(light);
+    assert.ok(focused.width > 0 && focused.width < wide.width);
+    assert.ok(editor.render(151).at(-1).includes(themes.theme.getFgAnsi("borderMuted")));
+    assert.deepEqual(editor.render(151).map(plain), running.map(plain));
+    now += 160;
+    const idleRows = editor.render(151);
+    assert.ok(idleRows[0].includes(themes.theme.fg("borderMuted", "╭─")));
+    now += 1000;
+    assert.deepEqual(editor.render(151), idleRows);
+
+    await emit("agent_start");
+    now += 900;
+    const waiting = dividerLight(light);
+    assert.ok(waiting.peak > 0 && waiting.peak < 50 && waiting.position < 40);
+    await emit("before_provider_request");
+    await emit("message_start", { message: assistant() });
+    await delta("thinking_delta", now + 900);
+    await delta("text_delta", now, " ");
+    const thinking = dividerLight(light);
+    assert.ok(thinking.position > 60 && thinking.position < 80);
+    editor.setText("");
+    statuses.set("work-mode", "A10");
+    sessionName = "日本語 😀";
+    for (const width of [1, 2, 4, 8, 24, 80]) {
+      assert.equal(editor.render(width).length, 1);
+      assert.equal(visibleWidth(top(width)), width);
+    }
+    assert.match(top(80), / A10 ─+ 日本語 😀 /);
+    assert.ok(editor.render(80)[0].split("\x1b[38;2;").length > 8, "the folded divider also carries the wave");
     statuses.clear();
+    sessionName = undefined;
+    editor.setText("draft");
+    await delta("text_delta", now);
+    assert.deepEqual(dividerLight(light), thinking);
+    await delta("text_delta", now + 150);
+    const fading = dividerLight(light);
+    assert.ok(fading.peak > 0 && fading.peak < thinking.peak);
+    now += 150;
+    assert.equal(dividerLight(light).peak, 0, "later text does not restart the fade");
+    await emit("message_end", { message: assistant() });
+    await emit("before_provider_request");
+    now += 600;
+    assert.ok(dividerLight(light).peak > 0);
+    await emit("message_update", { assistantMessageEvent: { type: "toolcall_start" } });
+    now += 300;
+    assert.equal(dividerLight(light).peak, 0);
+    await emit("tool_execution_start", { toolCallId: "wave" });
+    now += 1000;
+    assert.equal(dividerLight(light).peak, 0);
+    await emit("tool_execution_end", { toolCallId: "wave" });
+    await emit("agent_settled", { aborted: false });
+    now += 200;
+    await emit("agent_start");
+    checkEdge(rest);
+    assert.equal(dividerLight(light).peak, 0);
+    now += 900;
+    await toggleMotion();
+    assert.equal(dividerLight(light).peak, 0);
+    await emit("agent_settled", { aborted: false });
+    await toggleMotion();
+    now += 200;
+    assert.deepEqual(editor.render(151), idleRows);
   }
 
   const testProvider = `pi-test-${process.pid}`;
@@ -1048,9 +1124,61 @@ try {
   console.log("STOCK PI (fixture data):\n" + [...stockEditor.render(100), ...stockFooter.render(100)].map(plain).join("\n"));
   console.log("CUSTOM PI (same context):\n" + [...editor.render(100), ...footer.render(100)].map(plain).join("\n"));
   await emit("session_shutdown");
+  const intervals = new Map();
+  mock.method(globalThis, "setInterval", (tick, ms) => {
+    const handle = { tick, unref() {} };
+    assert.ok(!intervals.has(ms));
+    intervals.set(ms, handle);
+    return handle;
+  });
+  mock.method(globalThis, "clearInterval", handle => {
+    for (const [ms, current] of intervals) if (handle === current) intervals.delete(ms);
+  });
+  process.env.TMUX = "fixture";
+  process.env.TMUX_PANE = "%1";
+  let visible = false;
+  mock.method(childProcess, "execFile", (file, args, options, done) => {
+    assert.equal(file, "tmux");
+    done(null, visible ? "@1\n@1 0 %1" : "@1\n@2 0 %2");
+  });
+  syncBuiltinESMExports();
+  await emit("session_start");
+  await emit("agent_start");
+  now += 900;
+  assert.ok(dividerLight(false).peak > 0);
+  intervals.get(2000).tick();
+  assert.equal(dividerLight(false).peak, 0);
+  await emit("agent_settled", { aborted: false });
+  assert.equal(intervals.has(16), false);
+  visible = true;
+  intervals.get(2000).tick();
+  await emit("agent_start");
+  await emit("agent_settled", { aborted: true });
+  assert.equal(intervals.has(16), false);
+  await emit("agent_start");
+  await emit("agent_settled", { aborted: false });
+  now += 480;
+  intervals.get(16).tick();
+  assert.equal(intervals.has(16), false);
+  const renders = mock.method(tui, "requestRender");
+  intervals.get(100).tick();
+  assert.equal(renders.mock.callCount(), 0, "no idle animation");
+  await emit("agent_start");
+  await emit("agent_settled", { aborted: false });
+  assert.ok(intervals.has(16));
+  await toggleFeedback();
+  assert.equal(intervals.has(16), false);
+  await toggleFeedback();
+  await emit("agent_start");
+  await emit("agent_settled", { aborted: false });
+  assert.ok(intervals.has(16));
+  await emit("session_shutdown");
+  assert.equal(intervals.size, 0);
   ctx.mode = "rpc";
   await emit("session_start");
   await emit("agent_start");
+  await emit("agent_settled", { aborted: false });
+  assert.equal(intervals.size, 0);
   assert.equal(existsSync(sessionFile), false, "noninteractive Pi must not publish a live session");
   console.log("PASS: Pi loader/editor/renderer, shared limits, no session heartbeat, timings, narrow widths and cleanup");
 } finally {

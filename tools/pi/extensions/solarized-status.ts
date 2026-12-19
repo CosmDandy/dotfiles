@@ -15,6 +15,9 @@ const agentColors: Record<string, ReturnType<typeof rgbColor>[]> = {
   A250: [rgbColor(207, 112, 102), rgbColor(181, 71, 65)],
 };
 const breathPeriod = 5800;
+const waveFade = 300;
+const settleDuration = 480;
+const ease = (phase: number) => (1 - Math.cos(Math.PI * Math.min(1, phase))) / 2;
 const switchDuration = 350;
 const fadeDuration = 180;
 const effortTones = {
@@ -22,6 +25,27 @@ const effortTones = {
   high: "warning", xhigh: "accent", max: "error",
 } as const;
 const darkPaper = rgbColor(0, 43, 54), lightPaper = rgbColor(253, 246, 227);
+
+function illuminate(text: string, age: number, wave: number, settle: number, paint: (run: string, strength: number) => string) {
+  const center = 0.5 - 0.45 * Math.cos(Math.PI * age / 3600);
+  const radius = 0.55 * (1 - ease(settle));
+  const focus = Math.sin(Math.PI * settle);
+  const level = (i: number) => {
+    const x = (i + 0.5) / text.length;
+    const moving = wave * (1 - ease(Math.abs(x - center) / 0.23));
+    const closing = radius ? focus * (1 - ease(Math.abs(x - 0.5) / radius)) : 0;
+    return Math.round(8 * Math.max(moving, closing));
+  };
+  let row = "", start = 0, current = level(0);
+  for (let i = 1; i <= text.length; i++) {
+    const next = i === text.length ? -1 : level(i);
+    if (current === next) continue;
+    row += paint(text.slice(start, i), current * 0.014);
+    current = next;
+    start = i;
+  }
+  return row;
+}
 
 function switchStrength(ms: number) {
   if (ms < 40) return -0.48;
@@ -268,6 +292,16 @@ export default function (pi: ExtensionAPI) {
   let stopFeedback: (() => void) | undefined;
   let selectEffort: (() => void) | undefined;
   let breathStart = 0;
+  let wait: { start: number; end?: number } | undefined;
+  let settledAt: number | undefined;
+  let animateFeedback: (() => void) | undefined;
+  let disposeFooter: (() => void) | undefined;
+  function waitForOutput(now: number) {
+    if (!wait || wait.end !== undefined) wait = { start: now };
+  }
+  function endWait(now: number) {
+    if (wait) wait.end ??= now;
+  }
   const working = () => busy || generatingSince !== undefined || activeTools.size > 0;
   let turnTiming: TurnTiming | undefined;
   const toolStarts = new Map<string, { from: number; phase: "bash" | "tools" }>();
@@ -352,17 +386,20 @@ export default function (pi: ExtensionAPI) {
       function stop() {
         clearInterval(frames);
         frames = undefined;
+        settledAt = undefined;
         agentSwitch = undefined;
         effortStart = undefined;
         awaitingEffort = false;
       }
       stopFeedback = stop;
+      animateFeedback = animate;
       function animate() {
         if (!frames) frames = setInterval(() => {
           const now = performance.now();
           if (effortStart !== undefined && now - effortStart >= switchDuration) effortStart = undefined;
           if (agentSwitch && now - agentSwitch.start >= (agentSwitch.fading ? fadeDuration : switchDuration)) agentSwitch = undefined;
-          if (!agentSwitch && effortStart === undefined) {
+          if (settledAt !== undefined && now - settledAt >= settleDuration) settledAt = undefined;
+          if (!agentSwitch && effortStart === undefined && settledAt === undefined) {
             clearInterval(frames);
             frames = undefined;
           }
@@ -489,7 +526,7 @@ export default function (pi: ExtensionAPI) {
             }
           }
 
-          private renderStatus(columns: number, modes: string[], border: (text: string) => string): string {
+          private renderStatus(columns: number, modes: string[], border: (text: string) => string, divider: (text: string) => string): string {
             if (columns <= 2) return border("─".repeat(columns));
             const theme = ctx.ui.theme;
             const light = theme.appearance === "light";
@@ -511,7 +548,7 @@ export default function (pi: ExtensionAPI) {
             const gap = columns - visibleWidth(suffix);
             const label = truncateToWidth(left, Math.max(0, gap - gapMin - 2), "");
             const prefix = visibleWidth(label) ? ` ${label} ` : "";
-            return prefix + border("─".repeat(gap - visibleWidth(prefix))) + suffix;
+            return prefix + divider("─".repeat(gap - visibleWidth(prefix))) + suffix;
           }
           protected renderTopBorder(columns: number, hiddenLineCount: number): string {
             this.hiddenAbove = hiddenLineCount;
@@ -533,7 +570,8 @@ export default function (pi: ExtensionAPI) {
             if (this.folded) this.hiddenAbove = 0;
             const bottom = lines.indexOf(this.bottomBorder, 1);
             const theme = ctx.ui.theme;
-            const elapsed = agentSwitch ? performance.now() - agentSwitch.start : switchDuration;
+            const now = performance.now();
+            const elapsed = agentSwitch ? now - agentSwitch.start : switchDuration;
             const fading = elapsed < fadeDuration ? agentSwitch?.fading : undefined;
             const limit = data.getExtensionStatuses().get("work-mode") ?? fading;
             const light = theme.appearance === "light";
@@ -544,11 +582,23 @@ export default function (pi: ExtensionAPI) {
               modes.push(theme.style(limit, { fg: strength ? switchColor(base, strength, light) : base }));
             }
             const edge = light ? lightEdge : darkEdge;
-            const intensity = motion ? (1 - Math.cos(2 * Math.PI * (performance.now() - breathStart) / breathPeriod)) / 2 : 0.45;
-            const borderColor = working() ? mixColors(edge.resting, edge.live, intensity, "srgb")
-              : undefined;
-            const border = (text: string) => borderColor ? theme.style(text, { fg: borderColor }) : theme.fg("borderMuted", text);
-            const status = this.renderStatus(innerWidth, modes, border);
+            const settle = settledAt === undefined ? 1 : (now - settledAt) / settleDuration;
+            const active = working() || settle < 1;
+            const intensity = active && motion ? (1 - Math.cos(2 * Math.PI * ((settledAt ?? now) - breathStart) / breathPeriod)) / 2 : 0.45;
+            const base = active ? mixColors(edge.resting, edge.live, intensity, "srgb") : theme.colors.borderMuted;
+            const returning = settle > 0 && settle < 1;
+            const color = returning ? mixColors(base, theme.colors.borderMuted, ease(settle * 1.6), "srgb") : base;
+            const border = (text: string) => active ? theme.style(text, { fg: color }) : theme.fg("borderMuted", text);
+            const age = wait ? now - wait.start : 0;
+            const fade = wait?.end === undefined ? 0 : now - wait.end;
+            const wave = active && motion && !hidden && age > 0 && fade < waveFade && !activeTools.size
+              ? ease((age - fade) / waveFade) * (1 - ease(fade / waveFade)) : 0;
+            const divider = (text: string) => {
+              if ((!wave && !returning) || text.length < 4) return border(text);
+              return illuminate(text, age, wave, settle, (run, strength) =>
+                strength ? theme.style(run, { fg: switchColor(color, strength, light) }) : border(run));
+            };
+            const status = this.renderStatus(innerWidth, modes, border, divider);
             if (this.folded) return [margin ? ` ${border("──")}${status}${border("──")} ` : status];
             return lines.map((line, i) => {
               if (i === 0) return margin ? ` ${border("╭─")}${status}${border("─╮")} ` : status;
@@ -586,7 +636,7 @@ export default function (pi: ExtensionAPI) {
         layout = undefined;
         tui.requestRender();
       });
-      return {
+      const component = {
         invalidate() { layout = undefined; },
         render(columns: number) {
           const margin = frameInset(columns);
@@ -659,18 +709,21 @@ export default function (pi: ExtensionAPI) {
           return rendered;
         },
         dispose() {
+          if (disposed) return;
           disposed = true;
           disposeEditor();
           unsubscribeFleet();
           unsubscribeLimit();
           stop();
-          if (stopFeedback === stop) stopFeedback = selectEffort = undefined;
+          if (stopFeedback === stop) stopFeedback = animateFeedback = selectEffort = disposeFooter = undefined;
           clearInterval(clock);
           child?.kill();
           if (refresh === update) refresh = undefined;
           if (redraw === requestRender) redraw = undefined;
         },
       };
+      disposeFooter = component.dispose;
+      return component;
     });
   }
   pi.on("session_start", async (_event, ctx) => {
@@ -722,6 +775,8 @@ export default function (pi: ExtensionAPI) {
     startTiming();
     busy = true;
     breathStart = performance.now();
+    settledAt = undefined;
+    wait = { start: breathStart };
     error = false;
     interrupted = false;
     redraw?.();
@@ -729,13 +784,16 @@ export default function (pi: ExtensionAPI) {
   pi.on("before_provider_request", () => {
     if (!busy || activeTools.size) return;
     generatingSince = performance.now();
+    waitForOutput(generatingSince);
     redraw?.();
   });
   pi.on("message_start", event => {
     if (event.message.role !== "assistant") return;
     // Provider timestamps include server wait before the stream's start event.
     const beforeStart = Math.max(0, Date.now() - event.message.timestamp);
-    generatingSince = performance.now() - beforeStart;
+    const now = performance.now();
+    generatingSince = now - beforeStart;
+    waitForOutput(now);
     stream = { textChunks: 0, toolCall: false };
     redraw?.();
   });
@@ -743,6 +801,7 @@ export default function (pi: ExtensionAPI) {
     if (generatingSince === undefined) return;
     const update = event.assistantMessageEvent;
     const now = performance.now();
+    if (update.type === "toolcall_start" || update.type === "toolcall_delta" || (update.type === "text_delta" && update.delta.trim())) endWait(now);
     if ((update.type === "text_delta" || update.type === "thinking_delta" || update.type === "toolcall_delta") && update.delta.length > 0) {
       stream.firstOutput ??= now;
       if (update.type === "text_delta") {
@@ -757,6 +816,7 @@ export default function (pi: ExtensionAPI) {
     if (turnTiming && !event.parentToolCallId) {
       toolStarts.set(event.toolCallId, { from: performance.now(), phase: event.toolName === "bash" ? "bash" : "tools" });
     }
+    wait = undefined;
     activeTools.add(event.toolCallId);
     redraw?.();
   });
@@ -775,6 +835,11 @@ export default function (pi: ExtensionAPI) {
     }
     turnTiming = undefined;
     toolStarts.clear();
+    if (busy && !event.aborted && !error && motion && !hidden && animateFeedback) {
+      settledAt = ended;
+      endWait(ended);
+      animateFeedback();
+    }
     busy = false;
     generatingSince = undefined;
     interrupted = event.aborted;
@@ -817,6 +882,7 @@ export default function (pi: ExtensionAPI) {
       const message = event.message;
       const started = generatingSince;
       const ended = performance.now();
+      endWait(ended);
       const elapsed = message.durationMs ?? (started === undefined ? undefined : ended - started);
       if (turnTiming && started !== undefined) {
         const split = Math.min(ended, Math.max(started, stream.firstOutput ?? ended));
@@ -850,7 +916,8 @@ export default function (pi: ExtensionAPI) {
   });
   pi.on("turn_end", () => refresh?.());
   pi.on("session_shutdown", () => {
-    stopFeedback?.();
+    disposeFooter?.();
+    wait = undefined;
     clearInterval(refreshTimer);
     clearInterval(paneTimer);
     hidden = activeCards = false;
@@ -870,7 +937,7 @@ export default function (pi: ExtensionAPI) {
   pi.on("model_select", () => { refresh?.(); redraw?.(); });
   pi.on("thinking_level_select", () => { selectEffort?.(); refresh?.(); redraw?.(); });
   pi.registerCommand("statusline-motion", {
-    description: "Toggle border breathing and switch feedback",
+    description: "Toggle border motion and switch feedback",
     handler: async (_args, ctx) => {
       motion = !motion;
       if (!motion) stopFeedback?.();
