@@ -1,0 +1,121 @@
+--- a/packages/coding-agent/src/modes/interactive/interactive-mode.ts
++++ b/packages/coding-agent/src/modes/interactive/interactive-mode.ts
+@@ -151,10 +151,10 @@
+ import { reportBug } from "./bug-report.ts";
+ import { createChatViewport } from "./chat-viewport.ts";
+ import { paintVimFrame } from "./vim-dock.ts";
+-import { VimTranscript } from "./vim-transcript.ts";
++import { type StreamEdge, VimTranscript } from "./vim-transcript.ts";
+ import { WhichKey, type WhichKeyAction } from "./which-key.ts";
+ import { ArminComponent } from "./components/armin.ts";
+-import { AssistantMessageComponent } from "./components/assistant-message.ts";
++import { AssistantMessageComponent, textPhase } from "./components/assistant-message.ts";
+ import { BashExecutionComponent } from "./components/bash-execution.ts";
+ import { BranchSummaryMessageComponent } from "./components/branch-summary-message.ts";
+ import { CompactionSummaryMessageComponent } from "./components/compaction-summary-message.ts";
+@@ -646,6 +646,7 @@
+ 	private streamingComponent: AssistantMessageComponent | undefined = undefined;
+ 	private readonly entriesRenderedByBoundaryCompaction = new Set<string>();
+ 	private streamingMessage: AssistantMessage | undefined = undefined;
++	private streamEdge?: StreamEdge;
+ 
+ 	// Tool execution tracking: toolCallId -> component
+ 	private pendingTools = new Map<string, ToolExecutionComponent>();
+@@ -1078,6 +1079,11 @@
+ 					if (transcript) this.chatContainer.paintVisible(screen, layout.width, transcript);
+ 				}
+ 				const clip = tui.canPinHeader && layout.root.children.find(box => box.scrollView === layout.primaryScrollView)?.clip;
++				if (clip && !mode && this.streamingComponent && this.streamEdge) {
++					const now = performance.now();
++					if (now - this.streamEdge.at >= 240) this.streamEdge = undefined;
++					else this.chatContainer.paintStream(screen, clip.y, this.streamEdge, now);
++				}
+ 				this.chatContainer.paintPinned(screen, layout.width, clip && clip.height > 1 ? clip.y : undefined);
+ 			};
+ 		}
+@@ -3890,6 +3896,18 @@
+ 							}
+ 						}
+ 					}
++					this.streamEdge = undefined;
++					const update = event.assistantMessageEvent;
++					if (this.renderer instanceof TuiAltScreen && update && (update.type === "toolcall_delta" || update.type === "text_delta") && update.delta) {
++						const part = event.message.content[update.contentIndex];
++						if (update.type === "toolcall_delta" && part?.type === "toolCall" && (part.name === "bash" || part.name === "codemode")) {
++							const block = this.pendingTools.get(part.id);
++							if (block) this.streamEdge = { block, effect: part.name === "codemode" ? "codemode" : "matrix", at: performance.now() };
++						} else if (update.type === "text_delta" && part?.type === "text" && part.text.trim() && part === event.message.content.at(-1)) {
++							const effect = textPhase(part.textSignature) === "commentary" ? "matrix" : "phosphor";
++							this.streamEdge = { block: this.streamingComponent, effect, at: performance.now() };
++						}
++					}
+ 					this.ui.requestRender();
+ 				}
+ 				break;
+@@ -3907,6 +3925,7 @@
+ 								: "Operation aborted";
+ 						this.streamingMessage.errorMessage = errorMessage;
+ 					}
++					this.streamEdge = undefined;
+ 					this.streamingComponent.updateContent(this.streamingMessage, false);
+ 
+ 					if (this.streamingMessage.stopReason === "aborted" || this.streamingMessage.stopReason === "error") {
+--- a/packages/coding-agent/src/modes/interactive/vim-transcript.ts
++++ b/packages/coding-agent/src/modes/interactive/vim-transcript.ts
+@@ -25,6 +25,8 @@
+ import { type VimPoint, VimText } from "./vim-text.ts";
+ 
+ const PROMPT_FOLD_DELAY_MS = 20_000;
++
++export type StreamEdge = { block: Component; effect: "matrix" | "phosphor" | "codemode"; at: number };
+ 
+ type ToolBlock = ToolExecutionComponent | BashExecutionComponent;
+ type Block = ToolBlock | AssistantMessageComponent;
+@@ -658,7 +660,47 @@
+ 					if (origin) origin.revision = viewport.scrollRevision;
+ 				} else if (this.focused) this.reveal();
+ 			});
++		}
++	}
++
++	paintStream(screen: string[], top: number, { block, effect, at }: StreamEdge, now: number): void {
++		const layout = this.childLines;
++		const viewport = this.viewport();
++		if (!viewport?.isFollowingEnd || !layout || layout.children.at(-1) !== block || !layout.parts.at(-1)?.length) return;
++		if (block instanceof ToolExecutionComponent && !block.compactCommand) return;
++		const offset = this.chatRow();
++		if (offset === undefined) return;
++		const row = top + offset + layout.lines.length - 1 - viewport.scrollTop;
++		if (row < top || row >= top + viewport.viewportHeight) return;
++		const line = screen[row];
++		if (!line || isImageLine(line) || /\x1b\]8;[^;]*;[^\x07\x1b]/.test(line)) return;
++		const ink = theme.appearance === "dark" ? rgbColor(135, 231, 195) : rgbColor(0, 110, 97);
++		const width = layout.width - (viewport.isScrollbarVisible && viewport.scrollbar === "auto" ? 1 : 0);
++		if (width < 4) return;
++		const body = (viewport.isScrollbarVisible ? sliceByColumn(line, 0, width, true) : line).trimEnd();
++		if (!body || !line.startsWith(body)) return;
++		if (effect !== "phosphor") {
++			const gap = effect === "codemode" ? line.indexOf("     ", line.search(/\S/)) : body.length;
++			if (gap < 0 || (effect !== "codemode" && visibleWidth(body) + 4 >= width)) return;
++			const glyphs = "01{}<>%#:/";
++			const tick = Math.floor(now / 80);
++			const char = (n: number) => glyphs[n % glyphs.length]!;
++			const tail = char(tick) + char(tick * 3 + 1) + char(tick * 7 + 4);
++			screen[row] = line.slice(0, gap) + " " + theme.style(tail, { fg: ink }) + line.slice(gap + 4);
++			return;
+ 		}
++		const plain = stripVTControlCharacters(body).trimEnd();
++		if (!plain || plain.endsWith("──")) return;
++		const suffix = plain.slice(-6);
++		const tail = (/^[ -~А-Яа-яЁё]+$/.test(suffix)
++			? suffix : sliceByColumn(plain, Math.max(0, visibleWidth(plain) - 6), 6, true)).trimStart();
++		const content = body.replace(/(?:\x1b\[[\d;]*m)+$/, "");
++		if (!tail || !content.endsWith(tail)) return;
++		const fade = Math.floor((now - at) / 40) / 6;
++		const glow = fade ? mixColors(ink, theme.colors.text, fade, "srgb") : ink;
++		const cursor = line[body.length] === " " ? "▏" : "";
++		screen[row] = content.slice(0, -tail.length) + theme.style(tail + cursor, { fg: glow })
++			+ body.slice(content.length) + line.slice(body.length + cursor.length);
+ 	}
+ 
+ 	paintVisible(screen: string[], width: number, { top, bottom, offset }: TranscriptPaintRegion): void {

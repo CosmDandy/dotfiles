@@ -27,7 +27,7 @@ index e86373a..b096c9c 100644
  	markdown: Markdown;
  }
  
-+function textPhase(signature?: string): TextSignatureV1["phase"] {
++export function textPhase(signature?: string): TextSignatureV1["phase"] {
 +	if (!signature?.startsWith("{")) return undefined;
 +	try {
 +		const parsed = JSON.parse(signature) as TextSignatureV1;
