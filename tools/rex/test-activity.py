@@ -59,6 +59,82 @@ with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
         sid = created['session_id']
         first = created['initial_windows'][0]['block_ids'][0]
         second = json.loads(call('window', 'new', '-s', sid, 'Review', *shell))['block_ids'][0]
+        scheduler = '''
+local handlers, timers = {}, {}
+local now, reads, unread = 0, 0, 0
+local revision, written = 1, 2
+local rex = {
+    on = function(name, fn) handlers[name] = fn end,
+    after = function(delay, fn)
+        if delay > 0 then table.insert(timers, {at=now + delay * 1000, run=fn}) end
+    end,
+    every = function() end,
+    call = function(method, args)
+        if method == 'session.view' then
+            reads = reads + 1
+            local pane = {block_id='b', creator_name='com.superlogical.terminal'}
+            local window = {window_id='window:12345678', label='Window 12345678',
+                focused_block_id='b', layers={{blocks={pane}}}}
+            return {revision=revision, active_window_id='other', windows={window}}
+        elseif method == 'client.list' then
+            return {clients={{info={kind='app', platform='macos'}, connection_state='connected', session_ids={'s'}}}}
+        elseif method == 'client.perform' then
+            assert(args.action == 'client.tab.unread' and args.args.block_id == 'b' and args.args.unread)
+            unread = unread + 1
+            return {}
+        end
+        assert(method == 'session.set_window_label', method)
+        return {revision=written}
+    end,
+}
+local function advance(ms)
+    while #timers > 0 do
+        table.sort(timers, function(a, b) return a.at < b.at end)
+        if timers[1].at > ms then break end
+        local timer = table.remove(timers, 1)
+        now = timer.at
+        timer.run()
+    end
+    now = ms
+end
+'''
+        timing = '''
+local ctx = {session_id='s', block_id='b'}
+local changed = handlers.session_view_changed
+local function status(state)
+    handlers['terminal.program_status_changed'](ctx, {record={app='pi', state=state, msg='task'}})
+end
+blocks.b = {records={}, routes={}}
+status('working')
+advance(15)
+status('error')
+advance(79)
+assert(unread == 0)
+advance(85)
+status('working')
+advance(250)
+assert(unread == 1)
+reads = 0
+status('working')
+advance(270)
+assert(reads == 1)
+changed(ctx, {revision=2})
+advance(350)
+assert(reads == 1)
+revision, written = 3, 5
+for i=1,20 do changed(ctx, {revision=3}) end
+advance(370)
+assert(reads == 2)
+changed(ctx, {revision=4})
+advance(450)
+assert(reads == 3)
+handlers['terminal.title_changed'](ctx, {title='changed'})
+handlers.session_removed(ctx)
+advance(600)
+assert(reads == 3 and #timers == 0)
+'''
+        call('do', '-s', sid, '-e', scheduler + script + timing)
+        print('PASS: first frame, label revisions, concurrent changes, burst and alert batching, session removal')
         fixture = '''
 local call = rex.call
 local function log(line)
@@ -206,8 +282,12 @@ end
         def send(pane, command):
             mux('send-keys', '-t', pane, command, 'Enter')
         execute(f'HOME={tmp} tmux -S {socket} -f {root}/tools/tmux/.tmux.conf new-session "/bin/zsh -f"')
-        wait(lambda: labels()[1] == 'tmux')
+        def attached(pane):
+            result = sp.run(['tmux', '-S', socket, 'list-clients', '-F', '#{pane_id}'], env=env,
+                            text=True, capture_output=True, timeout=4)
+            return result.returncode == 0 and result.stdout.strip() == pane
         try:
+            wait(lambda: labels()[1] == 'tmux' and attached('%0'))
             mux('new-window', '-d', '/bin/zsh -f')
             wait(lambda: mux('list-panes', '-a', '-F', '#{pane_pipe}').splitlines() == ['1', '1'])
             send('%0', f'source {root}/tools/zsh/conf.d/terminal-context.zsh')
@@ -242,7 +322,7 @@ end
             mux('wait-for', 'emitted')
             wait(lambda: mux('display-message', '-pt', '%0', '#{pane_current_command}') == 'zsh')
             execute(f'HOME={tmp} tmux -S {socket} attach')
-            wait(lambda: labels()[1] == 'tmux')
+            wait(lambda: labels()[1] == 'tmux' and attached('%1'))
             send('%1', r"printf '\033]7501;app=pi:state=working\007'")
             wait(lambda: labels()[1] == 'pi')
             assert log.read_text() == before

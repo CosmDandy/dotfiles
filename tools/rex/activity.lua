@@ -218,6 +218,7 @@ local function update(block, id, record, initial)
 	if not changed then
 		item.notify = last.notify
 	end
+	return item.notify
 end
 
 local function loadBlock(sid, bid)
@@ -395,24 +396,63 @@ local function render(sid)
 		local name = selected and caption(selected, manual, best, width) or manual or ""
 		local target = name == "" and default or name
 		if target ~= window.label then
-			local _, err = rex.call("session.set_window_label", { session_id = sid, window_id = wid, label = name })
+			local result, err =
+				rex.call("session.set_window_label", { session_id = sid, window_id = wid, label = name })
 			if not err then
 				window.label = target
+				if result.revision == view.revision + 1 then
+					view.revision = result.revision
+				end
 			end
 		end
 	end
 	view.ticking = ticking
 end
 
-local function refresh(sid)
-	if not sid or pending[sid] then
+local batchDelay = 0.08
+
+local function redraw(sid)
+	sessions[sid] = rex.call("session.view", { session_id = sid })
+	render(sid)
+end
+
+local function refresh(sid, notify)
+	if not sid then
 		return
 	end
-	pending[sid] = true
-	rex.after(0.08, function()
+	local batch = pending[sid]
+	if batch then
+		batch.dirty = true
+		batch.notify = batch.notify or notify
+		return
+	end
+	batch = { dirty = true, notify = notify }
+	pending[sid] = batch
+	local view = sessions[sid]
+	if not notify and not (view and view.recent) then
+		rex.after(1 / 60, function()
+			if pending[sid] == batch and not batch.notify then
+				batch.dirty = false
+				redraw(sid)
+			end
+		end)
+	end
+	rex.after(batchDelay, function()
+		if pending[sid] ~= batch then
+			return
+		end
 		pending[sid] = nil
-		sessions[sid] = rex.call("session.view", { session_id = sid })
-		render(sid)
+		if not batch.dirty then
+			return
+		end
+		redraw(sid)
+		local current = sessions[sid]
+		if current then
+			current.recent = true
+			rex.after(batchDelay, function()
+				current.recent = nil
+			end)
+		end
 	end)
 end
 
@@ -422,8 +462,8 @@ rex.on("terminal.program_status_changed", function(ctx, event)
 		block = loadBlock(ctx.session_id, ctx.block_id)
 		block.records[event.id or ""] = nil
 	end
-	update(block, event.id or "", event.record, false)
-	refresh(ctx.session_id)
+	local notify = update(block, event.id or "", event.record, false)
+	refresh(ctx.session_id, notify)
 end)
 rex.on("terminal.program_status_removed", function(ctx, event)
 	local block = blocks[ctx.block_id]
@@ -456,14 +496,18 @@ rex.on("terminal.title_changed", function(ctx, event)
 	end
 	refresh(ctx.session_id)
 end)
-rex.on("session_view_changed", function(ctx)
-	refresh(ctx.session_id)
+rex.on("session_view_changed", function(ctx, event)
+	local view = sessions[ctx.session_id]
+	if not view or event.revision > view.revision then
+		refresh(ctx.session_id)
+	end
 end)
 rex.on("block_removed", function(ctx)
 	blocks[ctx.block_id] = nil
 end)
 rex.on("session_removed", function(ctx)
 	sessions[ctx.session_id] = nil
+	pending[ctx.session_id] = nil
 end)
 rex.after(0, function()
 	for _, session in ipairs(rex.call("session.list").sessions) do
