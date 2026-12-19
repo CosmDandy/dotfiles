@@ -2,11 +2,13 @@ import { open, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import type { ExtensionAPI, Theme, ToolRenderers } from "@earendil-works/pi-coding-agent";
-import { mixColors, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { type Color, mixColors, rgbColor, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { stripToolControls, toolStatusStyle } from "../tool-status.ts";
 
 const tickMs = 40;
 const pulseMs = 5600;
+const flashMs = 400;
+const highlights = { dark: rgbColor(255, 255, 255), light: rgbColor(0, 0, 0) };
 const maxRows = 8;
 const runId = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
 const effortTones = new Map<string, Parameters<Theme["fg"]>[0]>([
@@ -35,9 +37,9 @@ type Result = { details?: Details; content?: { type: string; text?: string }[]; 
 type Completion = { runId?: string; workflowRunId?: string; status?: string; state?: string; durationMs?: number; error?: string;
   results?: Source[]; childRuns?: Source[]; childOutputs?: Source[] };
 type DiskRun = { runId: string; sessionId?: string; state: string; startedAt?: number; endedAt?: number; error?: string; steps?: Source[] };
-type Row = { key: number | string; name: string; title?: string; state: State; model?: string; effort?: string; context?: string;
+type Row = { key: number | string; slot?: number; flashUntil?: number; name: string; title?: string; state: State; model?: string; effort?: string; context?: string;
   tokens?: number; duration?: number; started?: number; file?: string; runId?: string; error?: string; tool?: string; args?: string; target?: string; toolStarted?: number };
-type Card = { planned: Row[]; rows: Row[]; active: boolean; state?: State; error?: string; duration?: number; asyncId?: string; started?: number; historical?: boolean; workflow?: boolean };
+type Card = { phase?: number; nextSlot?: number; flashUntil?: number; planned: Row[]; rows: Row[]; active: boolean; state?: State; error?: string; duration?: number; asyncId?: string; started?: number; historical?: boolean; workflow?: boolean };
 type PreviewTool = (tool: string, args: string | undefined, target: string | undefined, theme: Theme, width: number) => string;
 type TimedLine = (left: string, time: string, width: number, theme: Theme) => string;
 type QuietMetadata = (theme: Theme, text: string) => string;
@@ -118,6 +120,9 @@ function projectRow(source: Source, key: Row["key"], previous: Row | undefined, 
   const state = stateOf(source, active);
   const name = source.agent ?? previous?.name ?? fallback?.name ?? "agent";
   return {
+    slot: previous?.slot,
+    flashUntil: active && previous && isActive(previous.state) && !isActive(state) ? Date.now() + flashMs
+      : previous?.state === state ? previous.flashUntil : undefined,
     key, name, title: rowTitle({ ...source, sessionName: source.sessionName ?? source.progress?.sessionName }, name, previous?.title ?? fallback?.title), state, model,
     effort: source.progress?.thinking ?? source.thinking ?? previous?.effort,
     context: source.context ?? context ?? previous?.context ?? fallback?.context,
@@ -136,7 +141,12 @@ function setRows(card: Card, sources: Source[], context?: string) {
     const key = rowKey(source, i);
     const old = previous.get(key);
     if (card.active && source.runId && old?.runId === source.runId && !isActive(old.state) && isActive(stateOf(source, true))) return old;
-    return projectRow(source, key, old, card.planned[source.index ?? i], context, card.active);
+    const row = projectRow(source, key, old, card.planned[source.index ?? i], context, card.active);
+    if (row.slot === undefined) {
+      row.slot = card.nextSlot ?? 0;
+      card.nextSlot = row.slot + 1;
+    }
+    return row;
   });
 }
 
@@ -148,24 +158,40 @@ function settle(card: Card, state: State, error?: string, duration?: number) {
   card.error = firstLine(error) || undefined;
 }
 
-function runningDot(theme: Theme): string {
-  const phase = (Date.now() % pulseMs) / pulseMs;
+function agentDot(theme: Theme, state: State, now: number, offset: number): string {
+  if (!isActive(state)) return " ";
+  const period = state === "queued" ? pulseMs * 1.5 : pulseMs;
+  const phase = (now % period) / period + offset;
   const strength = (1 - Math.cos(phase * 2 * Math.PI)) / 2;
+  if (state === "queued") return theme.style("◌", { fg: mixColors(theme.colors.muted, theme.colors.accent, strength * 0.55, "srgb") });
   const dim = mixColors(theme.colors.toolPendingBg, theme.colors.accent, 0.16, "srgb");
   return theme.style("●", { fg: mixColors(dim, theme.colors.error, strength, "srgb") });
 }
 
 function cardLines(card: Card, theme: Theme, width: number, padding: string, preview: PreviewTool, timedLine: TimedLine, quietMetadata: QuietMetadata): string[] {
-  const title = padding + theme.fg("toolTitle", theme.bold("subagents"));
+  const now = Date.now();
+  const flash = (fg: Color, state: State, until?: number) => {
+    if (!until || until <= now) return fg;
+    const peak = mixColors(theme.colors[tones[state]], highlights[theme.appearance], 0.32, "srgb");
+    return mixColors(fg, peak, Math.min(1, (until - now) / flashMs), "srgb");
+  };
+  const title = padding + (card.state && card.flashUntil && card.flashUntil > now
+    ? theme.style(theme.bold("subagents"), { fg: flash(theme.colors.toolTitle, card.state, card.flashUntil) })
+    : theme.fg("toolTitle", theme.bold("subagents")));
   const separator = quietMetadata(theme, " · ");
   const rows = card.rows.length ? card.rows : card.planned;
   const shown = card.active ? visibleRows(rows, row => row.state) : rows.slice(0, maxRows);
   const hidden = rows.length - shown.length;
   const names = shown.map(row => clean(row.title ?? row.name));
-  const nameTone = (name: string, state: State) => isActive(state) ? theme.fg("toolTitle", name)
-    : theme.style(name, state === "completed" || state === "failed" ? toolStatusStyle(theme, tones[state])
-      : { fg: mixColors(theme.colors.toolOutput, theme.colors[tones[state]], 0.58) });
-  const withRole = (row: Row, title: string, state = row.state) => nameTone(title, state) + (row.title ? separator + theme.fg("muted", clean(row.name)) : "");
+  const nameTone = (name: string, state: State, until?: number) => {
+    if (isActive(state)) return theme.fg("toolTitle", name);
+    const tone = tones[state];
+    const style = tone === "success" || tone === "error" ? toolStatusStyle(theme, tone)
+      : { fg: mixColors(theme.colors.toolOutput, theme.colors[tone], 0.58) };
+    style.fg = flash(style.fg, state, until);
+    return theme.style(name, style);
+  };
+  const withRole = (row: Row, title: string, state = row.state) => nameTone(title, state, card.flashUntil) + (row.title ? separator + theme.fg("muted", clean(row.name)) : "");
   const count = (row: Row) => row.tokens === undefined ? "" : quietMetadata(theme, tokenText(row.tokens));
   const list = (labels: string[]) => labels.join(theme.fg("toolOutput", ", "));
   const overflow = hidden ? [truncateToWidth(`${padding}  ${theme.fg("muted", `… ${hidden} more · /agents`)}`, width)] : [];
@@ -183,7 +209,7 @@ function cardLines(card: Card, theme: Theme, width: number, padding: string, pre
     return [timedLine(title + (status ? separator + status : "") + detail, end, width, theme), ...overflow];
   }
   const lines = [fit(title + (names.length ? separator + list(shown.map((row, i) =>
-    card.active ? nameTone(clean(row.name), row.state) : withRole(row, names[i]))) : ""))];
+    card.active ? nameTone(clean(row.name), row.state, row.flashUntil) : withRole(row, names[i]))) : ""))];
   if (!card.active) return [...lines, ...overflow];
   const nameWidths = names.map(visibleWidth);
   const nameColumn = Math.max(0, ...nameWidths);
@@ -195,11 +221,11 @@ function cardLines(card: Card, theme: Theme, width: number, padding: string, pre
     const effortLabel = effort && (tone ? theme.style(effort, { fg: mixColors(theme.colors.muted, theme.colors[tone], 0.35, "srgb") })
       : theme.fg("muted", effort));
     const profile = [label && theme.fg("muted", label), effortLabel].filter(Boolean).join(" ");
-    const total = row.started !== undefined && row.state === "running" ? Math.max(row.duration ?? 0, Date.now() - row.started) : row.duration;
+    const total = row.started !== undefined && row.state === "running" ? Math.max(row.duration ?? 0, now - row.started) : row.duration;
     const context = row.context === "fresh" ? theme.fg("toolTitle", "fresh") : row.context === "fork" ? theme.fg("muted", "fork") : "";
     const meta = [row.title && theme.fg("muted", clean(row.name)), profile, context, count(row)].filter(Boolean).join(separator);
-    const marker = row.state === "queued" ? theme.fg("muted", "◌") : row.state === "running" ? runningDot(theme) : " ";
-    const name = nameTone(names[i], row.state);
+    const marker = agentDot(theme, row.state, now, (card.phase ?? 0) + (row.slot ?? i) * 0.382);
+    const name = nameTone(names[i], row.state, row.flashUntil);
     const columns = meta ? " ".repeat(nameColumn - nameWidths[i]) + separator + meta : "";
     const left = `${padding}  ${marker} ${name}${columns}`;
     lines.push(timedLine(left, total === undefined ? "" : elapsed(total), width, theme));
@@ -260,6 +286,7 @@ export function registerSubagentChat(pi: ExtensionAPI, preview: PreviewTool, tim
   let redraw: (() => void) | undefined, hidden = false;
   let spin: ReturnType<typeof setInterval> | undefined, refresh: ReturnType<typeof setTimeout> | undefined;
   let reading = false, dirty = false, generation = 0;
+  let phase = 0, fadeUntil = 0;
   let listeners: (() => void)[] = [];
   const active = new Set<Card>(), asyncCards = new Map<string, Card>(), slashCards = new Map<string, Card>();
   const endings = new Map<string, Completion>();
@@ -268,14 +295,22 @@ export function registerSubagentChat(pi: ExtensionAPI, preview: PreviewTool, tim
   const deferredUsage = new Map<string, Card>();
 
   function repaint() { if (!hidden) redraw?.(); }
+  function stopIdle() {
+    if (!active.size && spin && Date.now() >= fadeUntil) { clearInterval(spin); spin = undefined; }
+  }
   function track(card: Card) {
     const hadActive = active.size > 0;
-    if (card.active) active.add(card); else active.delete(card);
+    if (card.active) {
+      card.phase ??= phase++ * 0.2718;
+      active.add(card);
+    } else if (active.delete(card) && !hidden && !card.historical && redraw && (card.state === "completed" || card.state === "failed")) {
+      card.flashUntil = fadeUntil = Date.now() + flashMs;
+    }
     if (hadActive !== (active.size > 0)) pi.events.emit("dotfiles:active-chat-cards", !hadActive);
     if (active.size && redraw && !spin) {
-      spin = setInterval(repaint, tickMs);
+      spin = setInterval(() => { repaint(); stopIdle(); }, tickMs);
       spin.unref();
-    } else if (!active.size && spin) { clearInterval(spin); spin = undefined; }
+    } else stopIdle();
   }
   function fillCommands(card: Card) {
     if (hidden || !transcriptRoot || !card.active) return;
@@ -384,7 +419,10 @@ export function registerSubagentChat(pi: ExtensionAPI, preview: PreviewTool, tim
           if (!isActive(state)) {
             settle(card, state, status.error, durationOf(status));
             asyncCards.delete(id);
-          } else card.active = true;
+          } else {
+            card.active = true;
+            card.historical = false;
+          }
           track(card);
           fillCommands(card);
           repaint();
@@ -439,6 +477,7 @@ export function registerSubagentChat(pi: ExtensionAPI, preview: PreviewTool, tim
     if (spin) clearInterval(spin);
     if (refresh) clearTimeout(refresh);
     spin = refresh = undefined;
+    phase = fadeUntil = 0;
     reading = dirty = hidden = false;
     redraw = undefined;
   }
