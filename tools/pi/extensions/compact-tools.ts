@@ -682,6 +682,16 @@ function within(root: string, path: string): boolean {
   return child !== ".." && !child.startsWith(`..${sep}`) && !isAbsolute(child);
 }
 
+type ProjectPaths = { root: string; display: string; cwd: string };
+
+function projectPath(path: string, project: ProjectPaths): string {
+  const target = resolveToolPath(path, project.cwd);
+  if (!target) return path;
+  if (within(project.root, target)) return relative(project.root, target) || ".";
+  if (within(project.display, target)) return relative(project.display, target) || ".";
+  return isAbsolute(path) && within(homedir(), path) ? "~/" + relative(homedir(), path) : path;
+}
+
 const editPreviewLines = 12;
 const highlightLimit = 16_000;
 
@@ -998,7 +1008,7 @@ function codemodeLabel(name: string): string {
 
 const codemodeTargetKeys = ["path", "file_path", "command", "query", "text", "title", "url", "pattern", "uri", "server"];
 
-function codemodeTarget(call: Pick<CodemodeCall, "name" | "args">, expanded: boolean): string {
+function codemodeTarget(call: Pick<CodemodeCall, "name" | "args">, expanded: boolean, project?: ProjectPaths): string {
   if (!call.args.startsWith("{")) return clean(call.args).replace(/[\x80-\x9f]/g, ""); // Model calls carry a provider/model ID instead of JSON.
   let args: Record<string, unknown>;
   try { args = JSON.parse(call.args); } catch {
@@ -1012,7 +1022,8 @@ function codemodeTarget(call: Pick<CodemodeCall, "name" | "args">, expanded: boo
   if (typeof target !== "string") return "";
   const range = call.name === "read" ? formatReadLineRange(args.offset, args.limit) : "";
   if (call.name === "bash") return clean(expanded ? target : target.split("\n", 1)[0]).replace(/[\x80-\x9f]/g, "");
-  return preview({ query: target }).replace(/[\x80-\x9f]/g, "") + range;
+  const display = !expanded && project && ["read", "edit", "write"].includes(call.name) ? projectPath(target, project) : target;
+  return preview({ query: display }).replace(/[\x80-\x9f]/g, "") + range;
 }
 
 function subagentToolPreview(name: string, args: string | undefined, target: string | undefined, theme: Theme, width: number): string {
@@ -1102,7 +1113,58 @@ function codemodeCommand(call: CodemodeCall, input?: BashInput): BashPreview | u
   }
 }
 
+type ReadBatch = {
+  path: string;
+  calls: CodemodeCall[];
+  ranges: { start: number; end?: number }[];
+};
+
+function readRequest(call: CodemodeCall) {
+  if (call.name !== "read" || call.status !== "ok" || call.error || call.cost || elapsedLabel(call.durationMs)) return;
+  try {
+    const { path, offset, limit } = JSON.parse(call.args);
+    if (typeof path !== "string" || !path) return;
+    if ([offset, limit].some(value => value != null && typeof value !== "number" && typeof value !== "string")) return;
+    const start = Number(offset ?? 1);
+    const end = limit == null ? undefined : start + Number(limit) - 1;
+    if (!Number.isSafeInteger(start) || start < 1 || end !== undefined && (!Number.isSafeInteger(end) || end < start)) return;
+    return { path, start, end };
+  } catch { return; }
+}
+
+function batchReads(calls: CodemodeCall[]) {
+  const rows: (CodemodeCall | ReadBatch)[] = [];
+  for (const call of calls) {
+    const request = readRequest(call);
+    if (!request) { rows.push(call); continue; }
+    const { path, start, end } = request;
+    const last = rows.at(-1);
+    if (!last || !("ranges" in last) || last.path !== path) {
+      rows.push({ path, calls: [call], ranges: [{ start, end }] });
+      continue;
+    }
+    last.calls.push(call);
+    const previous = last.ranges.at(-1)!;
+    if (previous.end !== undefined && previous.end + 1 === start) previous.end = end;
+    else if (previous.start !== start || previous.end !== end) last.ranges.push({ start, end });
+  }
+  return rows;
+}
+
+function readBatchLine(batch: ReadBatch, project: ProjectPaths, prefix: string, width: number, theme: Theme) {
+  const path = preview({ path: projectPath(batch.path, project) }).replace(/[\x80-\x9f]/g, "");
+  const count = " ×" + batch.calls.length;
+  const room = width - visibleWidth(prefix) - 5 - count.length;
+  const ranges = batch.ranges.map(({ start, end }) => start + "-" + (end ?? "…")).join(", ");
+  const shown = ranges !== "1-…" && visibleWidth(basename(path)) + 2 + ranges.length <= room ? ":" + ranges : "";
+  const file = shortenPath(path, "", 0, room - shown.length);
+  return truncateToWidth(prefix + theme.fg("toolTitle", theme.bold("read")) + theme.style(" " + file, { fg: argumentColor(theme) })
+    + quietMetadata(theme, shown + count), width);
+}
+
 type CodemodeTrace = {
+  rows: (CodemodeCall | ReadBatch)[];
+  project: ProjectPaths;
   calls: CodemodeCall[];
   inputs: Map<CodemodeCall, BashInput>;
   commands: Map<CodemodeCall, BashPreview | undefined>;
@@ -1132,13 +1194,17 @@ function codemodeCallLines(call: CodemodeCall, theme: Theme, prefix: string, wid
     title = compact.title;
     heading = compact.line + quietMetadata(theme, compact.more);
   } else if (!expanded && call.name === "bash") {
-    const program = bash && /^([\w.-]+)(?=\s|$)/.exec(bash.command.trimStart())?.[1];
-    title = program || shellLabel;
-    heading = theme.fg("toolTitle", theme.bold(title)) + (!program || program !== bash?.command ? quietMetadata(theme, " …") : "");
+    const source = bash?.command.trimStart() ?? "";
+    const afterCd = /^cd[ \t]+(?:'[^'\n]+'|"[^"$\x60\\\n]+"|[\w./:@%,+=~-]+)[ \t]*(&&|;|\n)\s*([\w./-]+)(?=[\s;|&<>]|$)/.exec(source);
+    const skip = afterCd && !compoundShellWords.test(afterCd[2]);
+    const link = skip ? "… " + (afterCd[1] === "\n" ? ";" : afterCd[1]) + " " : "";
+    title = skip ? afterCd[2] : /^([\w.-]+)(?=\s|$)/.exec(source)?.[1] ?? shellLabel;
+    const more = skip ? source.length > afterCd[0].length : source !== title;
+    heading = quietMetadata(theme, link) + theme.fg("toolTitle", theme.bold(title)) + (more ? quietMetadata(theme, " …") : "");
   } else if (expanded && bash && commandOnly) {
     heading = emphasizeArguments(bash.command, highlighted(bash.command, "bash", text => theme.fg("toolOutput", text)), header, theme);
   } else {
-    const target = bash?.command ?? codemodeTarget(call, expanded);
+    const target = bash?.command ?? codemodeTarget(call, expanded, trace.project);
     if (bash && summary) title = target.split(/\s/, 1)[0];
     const room = limit - visibleWidth(title) - 1;
     const display = bash && summary ? target.slice(title.length) : !target ? "" : (call.name === "bash" ? shellSeparator : " ") +
@@ -1182,7 +1248,7 @@ function codemodeRows(trace: CodemodeTrace | undefined, width: number, padding: 
   const details = expanded && selected === undefined;
   const summary = partial || details || folded || !calls.length;
   const lines: string[] = [];
-  if (summary || trace?.failure !== undefined || (timing && calls.length > 1)) {
+  if (summary || trace?.failure !== undefined) {
     let failures = 0, cancelled = 0;
     const counts = new Map<string, number>();
     if (folded || partial) for (const call of calls) {
@@ -1205,15 +1271,23 @@ function codemodeRows(trace: CodemodeTrace | undefined, width: number, padding: 
   }
   if (!summary && trace) {
     const offset = lines.length;
-    for (const [index, call] of calls.entries()) {
+    for (const [index, item] of trace.rows.entries()) {
       const row = index + offset;
       const leading = row === 0 ? prefix : indent;
-      const preview = codemodeCallLines(call, theme, leading, width, false, undefined, trace, false, undefined,
-        calls.length === 1 && row === 0 && timing ? timing : undefined);
-      if (row === selected) {
-        const detail = codemodeCallLines(call, theme, leading, width, true, undefined, trace, false, preview[0]);
-        for (const line of expandedRows(detail, true, width, theme)) lines.push(line);
-      } else lines.push(preview[0]);
+      if ("ranges" in item && item.calls.length > 1 && row !== selected) {
+        lines.push(readBatchLine(item, trace.project, leading, width, theme));
+        continue;
+      }
+      const group = "ranges" in item ? item.calls : [item];
+      for (const [i, call] of group.entries()) {
+        const start = i ? indent : leading;
+        const preview = codemodeCallLines(call, theme, start, width, false, undefined, trace, false, undefined,
+          calls.length === 1 && row === 0 && timing ? timing : undefined);
+        if (row === selected) {
+          const detail = codemodeCallLines(call, theme, start, width, true, undefined, trace, false, preview[0]);
+          for (const line of expandedRows(detail, true, width, theme)) lines.push(line);
+        } else lines.push(preview[0]);
+      }
     }
   }
   return lines;
@@ -1276,7 +1350,7 @@ export default function compactTools(pi: ExtensionAPI) {
   let active = false;
   let session = 0;
   let deltaQueue = Promise.resolve();
-  const projectRoots = new Map<string, string>();
+  const projectRoots = new Map<string, ProjectPaths>();
   const writeKinds = new Map<string, string>();
   const codemodeBash = new Map<string, Map<string, BashInput>>();
   const finishedRows = new Map<object, { width: number; lines: string[]; bytes: number }>();
@@ -1327,21 +1401,29 @@ export default function compactTools(pi: ExtensionAPI) {
   const tempRoots = [tmpdir(), "/tmp", "/var/tmp"].map(path => canonicalPath(resolve(path)));
   const editSnapshots = new Map<string, { before: string; path: string; language: string }>();
 
+  function projectRoot(cwd: string) {
+    let project = projectRoots.get(cwd);
+    if (!project) {
+      const current = canonicalPath(resolve(cwd));
+      let root = current;
+      for (let dir = current; ; dir = dirname(dir)) {
+        if (existsSync(join(dir, ".git"))) { root = dir; break; }
+        if (dirname(dir) === dir) break;
+      }
+      const lexical = resolve(cwd, relative(current, root));
+      project = { root, cwd: current, display: canonicalPath(lexical) === root ? lexical : root };
+      projectRoots.set(cwd, project);
+    }
+    return project;
+  }
+
   function fileScope(toolName: string, args: Record<string, unknown> | undefined, cwd: string, state: Record<string, unknown>): FileScope | undefined {
     if (toolName !== "read" && toolName !== "write" && toolName !== "edit") return undefined;
     const path = args?.path ?? args?.file_path;
     if (typeof path !== "string" || !path) return undefined;
     const cached = state.pathScope as PathScopeCache | undefined;
     if (cached?.path === path && cached.cwd === cwd) return cached.scope;
-    let root = projectRoots.get(cwd);
-    if (root === undefined) {
-      root = canonicalPath(resolve(cwd));
-      for (let dir = root; ; dir = dirname(dir)) {
-        if (existsSync(join(dir, ".git"))) { root = dir; break; }
-        if (dirname(dir) === dir) break;
-      }
-      projectRoots.set(cwd, root);
-    }
+    const { root } = projectRoot(cwd);
     const target = resolveToolPath(path, cwd);
     if (!target) return undefined;
     const absolute = canonicalPath(target);
@@ -1525,7 +1607,8 @@ export default function compactTools(pi: ExtensionAPI) {
           : bash || codemode || mcp ? "" : toolName === "ls"
           ? preview({ path: args?.path ?? "." }) : list
             ? [args?.pattern, args?.path ?? "."].filter(value => typeof value === "string").map(value => preview({ path: value })).join(" · ")
-            : preview(args ?? {});
+            : !expanded && scope === "project" && typeof args?.path === "string"
+              ? preview({ path: projectPath(args.path, projectRoot(context.cwd)) }) : preview(args ?? {});
         const readRange = toolName === "read" && typeof args?.path === "string" && argsPreview
           ? formatReadLineRange(args.offset, args.limit) : "";
         const outcome = !context.isPartial && !context.isError
@@ -1665,7 +1748,7 @@ export default function compactTools(pi: ExtensionAPI) {
               context.invalidate();
               return { handled: true };
             }
-            if (event.y > 0 || trace.failure === undefined && !elapsedLabel(elapsedMs)) context.state.commandRow = event.y;
+            if (event.y > 0 || trace.failure === undefined) context.state.commandRow = event.y;
           },
         };
         if (context.isPartial || codemode || failed) return cacheLines(render);
@@ -1688,7 +1771,8 @@ export default function compactTools(pi: ExtensionAPI) {
           const differences = new Set(calls.filter(call => call.status === "error" &&
             diffFound(inputs.get(call)?.command, call.shellOutcome, call.error)));
           const commands = new Map(calls.map(call => [call, codemodeCommand(call, inputs.get(call))]));
-          const trace: CodemodeTrace = { calls, inputs, differences, commands };
+          const rows = isPartial ? calls : batchReads(calls);
+          const trace: CodemodeTrace = { calls, rows, project: projectRoot(context.cwd), inputs, differences, commands };
           context.state.trace = trace;
           context.state.commandSource = calls.length === 1 ? inputs.get(calls[0])?.command : undefined;
           const header = expanded ? context.state.commandHeader : undefined;
@@ -1706,6 +1790,7 @@ export default function compactTools(pi: ExtensionAPI) {
             const message = error?.type === "text" ? clean(error.text) : "";
             trace.failure = message.split("Script error:\n").at(-1)!.trim().split("\n", 1)[0].replace(/\s+/g, " ");
           }
+          context.state.commandGroup = calls.length > 1 || calls.length > 0 && trace.failure !== undefined;
           if (!expanded && !isPartial || commandOnly && context.state.commandRow !== undefined) return new Text("", 0, 0);
           const output = !isPartial && !commandOnly && expanded ? content.map(block =>
             block.type === "text" ? shellLog(block.text)

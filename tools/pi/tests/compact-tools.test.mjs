@@ -88,7 +88,9 @@ try {
       name: "bash", id: "anchored/" + (i + 1), args: JSON.stringify({ command }),
       status: i === 1 ? "error" : "ok", error: i === 1 ? "bad revision" : undefined,
     }));
-    finish(batch, "shared output", false, { calls });
+    const reads = [1, 21].map(offset => ({ name: "read", id: "read/" + offset, status: "ok",
+      args: JSON.stringify({ path: "file.ts", offset, limit: 20 }) }));
+    finish(batch, "shared output", false, { calls: [...reads, ...calls] }, 15_000);
     chat.addChild(new Text("before\n".repeat(16), 0, 0));
     chat.addChild(first);
     chat.addChild(batch);
@@ -103,17 +105,20 @@ try {
       screenX: x, screenY: y - viewport.scrollTop, width, height: lines.length })?.handled);
     const initial = await draw();
     const row = initial.findIndex(line => line.includes("Failed"));
-    assert.match(initial[row - 2], /git status -sb/);
-    assert.match(initial[row - 1], /×3 +pwd/);
+    assert.match(initial[row - 4], /git status -sb/);
+    assert.equal(initial[row - 3], "");
+    assert.match(initial[row - 2], /×5 +read file\.ts:1-40 ×2/);
+    assert.match(initial[row - 1], / +pwd/);
     viewport.scrollTo(row - 5, { disableFollow: true });
-    click(initial, row - 1, 2);
+    click(initial, row - 2, 2);
     const folded = await draw();
-    assert.match(folded[row - 1], /×3 +3 shell +1 failed/);
+    assert.match(folded[row - 2], width === 40 ? /×5 +2 read, 3 … +1 failed/ : /×5 +2 read, 3 shell +1 failed/);
     assert.doesNotMatch(folded.join("\n"), /git diff/);
-    click(folded, row - 1, 2);
+    click(folded, row - 2, 2);
     assert.deepEqual(await draw(), initial);
     click(initial, row, 16);
     const single = await draw();
+    assert.deepEqual(single.slice(0, row), initial.slice(0, row));
     assert.match(single[viewport.scrollTop + 5], /git --no-pager/);
     assert.match(single.join("\n"), /bad revision[\s\S]*git diff --stat/);
     assert.doesNotMatch(single.join("\n"), /shared output/);
@@ -227,7 +232,7 @@ try {
   finish(scripts[1], "result", false, { calls: [{ ...reads[0], id: "second/1" }, { id: "second/2", name: "bash", status: "ok", args: '{"command":"fixture"}' }] });
   const groupRows = [...readRows, " codemode ×2  read item-0", "              fixture"];
   assert.deepEqual(rows(transcript), groupRows);
-  assert.deepEqual(transcript.render(100).map(plain), ["", ...groupRows]);
+  assert.deepEqual(transcript.render(100).map(plain), ["", ...readRows, "", ...groupRows.slice(9)]);
   const groupLine = transcript.render(100).find(line => plain(line));
   assert.equal(boldText(groupLine), "read");
   assert.ok(groupLine.includes(themes.theme.style("codemode ×9  ", darkMetadata)));
@@ -787,8 +792,30 @@ try {
     symlinkSync(fixture, join(subdir, "scratch"), "dir");
     const projectRead = tool("read", { path: "../tmp/local.ts" }, "project-read", subdir);
     finish(projectRead, "code");
-    assert.ok(projectRead.render(100).join("").includes(themes.theme.style("../tmp/local.ts", argumentStyle(themes.theme))));
+    assert.ok(projectRead.render(100).join("").includes(themes.theme.style("tmp/local.ts", argumentStyle(themes.theme))));
     assert.doesNotMatch(body(projectRead), /\[tmp\]/, "a project inside the system temp directory still wins");
+    const paths = ["read", "edit", "write"].map(name => ({ name, id: name, status: "ok", args: JSON.stringify({ path: join(subdir, "local.ts") }) }));
+    for (const call of paths) {
+      const file = tool(call.name, JSON.parse(call.args), "abs-" + call.name, subdir);
+      finish(file, "done");
+      assert.match(body(file), / src\/local\.ts/);
+      file.setExpanded(true);
+      assert.ok(rows(file, 200)[0].includes(join(subdir, "local.ts")));
+    }
+    const nestedFiles = tool("codemode", { code: "run()" }, "files", subdir);
+    const outside = join(fixture, "project-other", "local.ts");
+    finish(nestedFiles, "done", false, { calls: [...paths, { ...paths[0], args: JSON.stringify({ path: outside }) }] });
+    assert.deepEqual(rows(nestedFiles, 200), [" codemode ×4  read src/local.ts", "              edit src/local.ts",
+      "              write src/local.ts", "              read " + outside]);
+    const relativeFile = tool("read", { path: "src/local.ts" }, "rel-read", subdir);
+    finish(relativeFile, "done");
+    assert.match(body(relativeFile), / src\/src\/local\.ts/);
+    finish(nestedFiles, "done", false, { calls: [paths[0], { ...paths[0], args: '{"path":"src/local.ts"}' }] });
+    assert.deepEqual(rows(nestedFiles), [" codemode ×2  read src/local.ts", "              read src/src/local.ts"]);
+    finish(nestedFiles, "done", false, { calls: [paths[0], paths[0]] });
+    assert.deepEqual(rows(nestedFiles), [" codemode ×2  read src/local.ts ×2"]);
+    nestedFiles.setExpanded(true);
+    assert.equal(rows(nestedFiles, 200).filter(line => line.includes(join(subdir, "local.ts"))).length, 2);
     const tempEdit = tool("edit", { path: "scratch/new.ts" }, "temp-edit", subdir);
     finish(tempEdit, "Applied", false, { diff: "+1 const temporary = true;" });
     await Promise.resolve();
@@ -1054,11 +1081,11 @@ try {
     content: [{ type: "text", text: "Script completed\nWall time 10.5 seconds\nOutput:\n" }, { type: "text", text: "script answer" }],
     details: { calls: [nestedRead, shortShell, nestedEdit, nestedFailure, cancelled] }, durationMs: 10_500,
   });
-  assert.match(rows(trace)[0], /^ codemode ×5 +10\.5 s {3}$/);
+  assert.equal(rows(trace)[0], " codemode ×5  read src/app.ts:2-31");
   assert.ok(childFrame("search · codex").includes(themes.theme.style("Failed", failedStyle)));
-  assert.equal(rows(trace).length, 6);
-  assert.match(rows(trace, 38)[4], /Failed/);
-  assert.match(rows(trace)[5], /sleep 99 +Cancelled {3}$/);
+  assert.equal(rows(trace).length, 5);
+  assert.match(rows(trace, 38)[3], /Failed/);
+  assert.match(rows(trace)[4], /sleep 99 +Cancelled {3}$/);
   assert.doesNotMatch(body(trace), /[✓✗⊘]|1 failed|1 cancelled/);
   assert.doesNotMatch(body(trace), /script answer|Search failed|const calls/);
   trace.setExpanded(true);
@@ -1122,7 +1149,7 @@ try {
   fast.setExpanded(false);
   assert.deepEqual(rows(fast), compact);
   trace.setExpanded(false);
-  assert.equal(clickRow(trace, 5)?.handled, true);
+  assert.equal(clickRow(trace, 4)?.handled, true);
   assert.match(body(trace), /search · codex[\s\S]*Search failed[\s\S]*sleep 99/);
   assert.doesNotMatch(body(trace), /const calls|script answer/);
   trace.setExpanded(false);
@@ -1131,16 +1158,55 @@ try {
   const nestedChain = child("bash", JSON.stringify({ command: "set -e; printf alpha; printf beta; printf gamma" }),
     "ok", { durationMs: 10_000 });
   finish(slow, "done", false, { calls: [{ ...shortShell, durationMs: 9999 }, nestedChain] }, 10_100);
-  assert.equal(rows(slow).length, 3);
-  assert.match(rows(slow)[0], /^ codemode ×2 +10\.1 s {3}$/);
-  assert.match(rows(slow)[1], /printf "hello" ; sleep 2$/);
-  assert.match(rows(slow)[2], /printf alpha .*10\.0 s {3}$/);
+  assert.equal(rows(slow).length, 2);
+  assert.match(rows(slow)[0], /^ codemode ×2 +printf "hello" ; sleep 2$/);
+  assert.match(rows(slow)[1], /printf alpha .*10\.0 s {3}$/);
+  assert.equal(clickRow(slow, 1).handled, true);
+  assert.equal(slow.commandRow, 0);
+  assert.match(rows(slow)[0], /^ codemode ×2 +printf "hello" *$/);
   slow.setExpanded(true);
+  assert.match(rows(slow)[0], /^ codemode ×2 +10\.1 s {3}$/);
   assert.match(body(slow), /sleep 2[\s\S]*printf gamma/);
+
+  const page = (offset, limit, props = {}) => child("read", JSON.stringify({ path: "tools/pi/README.md", offset, limit }), "ok", props);
+  const pages = Array.from({ length: 7 }, (_, i) => page(1 + i * 350, 350));
+  const pageGroup = tool("codemode", { code: "await run()" }, "pages");
+  const showPages = calls => finish(pageGroup, "shared output", false, { calls }, 31_500);
+  showPages([...pages, nestedEdit]);
+  assert.deepEqual(rows(pageGroup), [" codemode ×8  read tools/pi/README.md:1-2450 ×7", "              edit src/settings.ts"]);
+  assert.match(rows(pageGroup, 40)[0], /^ cm ×8 +read .*README\.md:1-2450 ×7$/);
+  for (const width of [1, 4, 12, 24, 40, 48, 80]) assert.ok(pageGroup.render(width).every(line => visibleWidth(line) <= width));
+  assert.equal(clickRow(pageGroup, 1).handled, true);
+  assert.equal(rows(pageGroup).length, 8);
+  for (let i = 0; i < 7; i++) assert.ok(rows(pageGroup)[i].includes("README.md:" + (i * 350 + 1) + "-" + (i + 1) * 350));
+  assert.doesNotMatch(body(pageGroup), /shared output|await run/);
+  pageGroup.setExpanded(false);
+  showPages([page(null, 50), page(180, 41), page(410, 21), { ...nestedFailure, error: "denied" }]);
+  assert.match(rows(pageGroup)[0], /README\.md:1-50, 180-220, 410-430 ×3$/);
+  assert.equal(clickRow(pageGroup, 2).handled, true);
+  assert.match(body(pageGroup), /README\.md:1-50, 180-220, 410-430 ×3[\s\S]*denied/);
+  pageGroup.setExpanded(false);
+  showPages([page(1, 10), page(11, 10, { status: "error" }), page(21, 10), page(31, 10, { status: "cancelled" }),
+    page(41, 10), page(51, 10, { durationMs: 12000 }), page(61, 10), nestedEdit, page(71, 10), nestedRead, page(81, 10)]);
+  assert.equal(rows(pageGroup).length, 11);
+  assert.match(rows(pageGroup)[1], /11-20 +Failed/);
+  assert.match(rows(pageGroup)[3], /31-40 +Cancelled/);
+  assert.match(rows(pageGroup)[5], /51-60 +12\.0 s/);
+  const cutRead = child("read", '{"path":"tools/pi/README.md","offset":1,"lim...', "ok");
+  showPages([cutRead, cutRead, page(4, 10), page(14, null)]);
+  assert.equal(rows(pageGroup).length, 3);
+  assert.match(rows(pageGroup)[2], /README\.md:4-… ×2$/);
+  showPages([page(1, 10), page(11, 10)]);
+  assert.equal(clickRow(pageGroup, 1, 2).handled, true);
+  assert.match(body(pageGroup), /codemode ×2 +2 read/);
+  assert.equal(clickRow(pageGroup, 1, 2).handled, true);
+  assert.match(body(pageGroup), /codemode ×2 +read tools\/pi\/README.md:1-20 ×2$/);
 
   const onlyRead = tool("codemode", { code: "await task();" }, "single-hidden-read");
   finish(onlyRead, "done", false, { calls: [nestedRead] });
   assert.deepEqual(rows(onlyRead), [" codemode     read src/app.ts:2-31"]);
+  finish(onlyRead, "done", false, { calls: [nestedRead] }, 12300);
+  assert.match(body(onlyRead), /read src\/app\.ts:2-31 +12\.3 s {3}$/);
   onlyRead.setExpanded(true);
   for (const name of ["codemode", "read", "mcp__knowledge__read"]) {
     const failure = tool(name, {}, "long-" + name);
@@ -1493,6 +1559,13 @@ try {
   assert.match(body(complex), /^ codemode +git status -sb && …$/);
   assert.equal(complex.rendererState.foldConsecutive, false);
   const mixedSetup = wrap(['cd /tmp && echo "$(date)"', 'cd /project && git status --short; pwd']);
+  assert.equal(rows(mixedSetup)[0], " codemode ×2  … && echo …");
+  assert.equal(body(wrap(["cd '/tmp/demo dir' && runner --key SECRET"])), " codemode     … && runner …");
+  assert.equal(body(wrap(["cd repo; runner --key SECRET"])), " codemode     … ; runner …");
+  assert.equal(body(wrap(["cd repo && ./runner --key SECRET"])), " codemode     … && ./runner …");
+  for (const tail of [";", ">out", "| other"]) assert.equal(body(wrap(["cd repo && runner" + tail])), " codemode     … && runner …");
+  assert.doesNotMatch(body(wrap(["cd repo && export KEY=SECRET && runner"])), /SECRET/);
+  assert.doesNotMatch(body(wrap(['cd "$(pwd)" && runner SECRET'])), /runner|SECRET/);
   assert.match(rows(mixedSetup)[1], /… && git status --short/);
   assert.doesNotMatch(body(wrap(["echo 'git status && foo' \"$(date)\""])), /status && …/);
   const setupShell = shellCase("set -euo pipefail\ncd tools/pi\ngit status --short", "shell-setup");
@@ -1969,7 +2042,7 @@ try {
     assert.match(rows(narrowScript, 50)[0], /Error: oops +Failed/);
     assert.match(rows(narrowScript, 18)[0], /Failed/);
     trace.setExpanded(false);
-    assert.match(rows(trace, 18)[4], /Failed/);
+    assert.match(rows(trace, 18)[3], /Failed/);
     const narrowFailure = tool("bash", { command: "false" });
     finish(narrowFailure, "failure", true);
     assert.match(rows(narrowFailure, 18)[0], /Failed/);

@@ -52,7 +52,7 @@
 +	joinPrevious = false;
 +
 +	get compactCommand(): boolean {
-+		return !!this.rendererState.commandView && !this.expanded && !this.hideComponent;
++		return !!this.rendererState.commandView && !this.rendererState.commandGroup && !this.expanded && !this.hideComponent;
 +	}
 +
 +	get commandRow(): number {
