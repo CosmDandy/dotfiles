@@ -27,7 +27,7 @@ index e86373a..b096c9c 100644
  	markdown: Markdown;
  }
  
-+export function textPhase(signature?: string): TextSignatureV1["phase"] {
++function textPhase(signature?: string): TextSignatureV1["phase"] {
 +	if (!signature?.startsWith("{")) return undefined;
 +	try {
 +		const parsed = JSON.parse(signature) as TextSignatureV1;
@@ -37,15 +37,15 @@ index e86373a..b096c9c 100644
 +	}
 +}
 +
-+function answerText(text: string): string {
++function answerColor() {
 +	const contrast = theme.appearance === "dark" ? rgbColor(255, 255, 255) : rgbColor(0, 0, 0);
-+	return theme.style(text, { fg: mixColors(theme.colors.text, contrast, theme.appearance === "dark" ? 0.2 : 0.3, "srgb") });
++	return mixColors(theme.colors.text, contrast, theme.appearance === "dark" ? 0.2 : 0.3, "srgb");
 +}
 +
  /**
   * Component that renders a complete assistant message
   */
-@@ -105,17 +124,56 @@ export class AssistantMessageComponent extends Container {
+@@ -105,17 +124,64 @@ export class AssistantMessageComponent extends Container {
  		}
  	}
  
@@ -54,6 +54,14 @@ index e86373a..b096c9c 100644
 +
 +	get hasAnswer(): boolean {
 +		return this.markdownSlots.some((slot) => slot.kind === "answer");
++	}
++
++	get streamProse() {
++		const slot = this.markdownSlots.at(-1);
++		if (!slot || slot.kind === "thinking") return;
++		const start = this.contentContainer.getRenderedChildRow(slot.markdown);
++		if (start === undefined) return;
++		return { start, color: slot.kind === "answer" ? answerColor() : theme.colors.text };
 +	}
 +
 +	get undecoratedLines(): readonly string[] | undefined {
@@ -105,7 +113,7 @@ index e86373a..b096c9c 100644
  			transferCopyRows(lines, zoned);
  			this.zoneLines = { source: lines, lines: zoned };
  		}
-@@ -125,6 +183,10 @@ export class AssistantMessageComponent extends Container {
+@@ -125,6 +191,10 @@ export class AssistantMessageComponent extends Container {
  	updateContent(message: AssistantMessage, isStreaming = this.isStreaming): void {
  		this.lastMessage = message;
  		this.isStreaming = isStreaming;
@@ -116,14 +124,14 @@ index e86373a..b096c9c 100644
  
  		// Clear content container
  		this.contentContainer.clear();
-@@ -158,12 +220,16 @@ export class AssistantMessageComponent extends Container {
+@@ -158,12 +228,16 @@ export class AssistantMessageComponent extends Container {
  				// Assistant text messages with no background - trim the text
  				// Set paddingY=0 to avoid extra spacing before tool executions
  				const text = content.text.trim();
 +				const answer = completed && textPhase(content.textSignature) !== "commentary";
 +				if (answer && this.markdownSlots.at(-1)?.kind === "commentary") needsSpacer = true;
 +				const padding = answer ? this.outputPad : Math.max(1, this.outputPad);
-+				const color = answer ? answerText : (value: string) => theme.fg("text", value);
++				const color = (value: string) => answer ? theme.style(value, { fg: answerColor() }) : theme.fg("text", value);
  				addVisibleChild(
  					markdownBlock(
 -						"text",
@@ -135,7 +143,7 @@ index e86373a..b096c9c 100644
  								transform: createMarkdownTransform(
  									"assistant",
  									() => this.isStreaming,
-@@ -242,14 +308,12 @@ export class AssistantMessageComponent extends Container {
+@@ -242,14 +316,12 @@ export class AssistantMessageComponent extends Container {
  		// Check if incomplete/failed - show after partial content.
  		// For aborted/error tool calls, tool execution components show the error.
  		// Length stops can happen before a tool call is complete, so surface them here too.

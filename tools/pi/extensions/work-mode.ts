@@ -144,8 +144,10 @@ export default async function (pi: ExtensionAPI) {
       ctx.ui.notify("Install the managed pi-subagents package and restart Pi.", "warning");
       return;
     }
+    const previous = agentLimit;
     agentLimit = agentLimits[(agentLimits.indexOf(agentLimit) + 1) % agentLimits.length];
     syncLimit(ctx);
+    if (agentLimit !== previous) pi.events.emit("dotfiles:agent-limit-changed", { previous, limit: agentLimit });
   }
 
   const description = "Cycle agent limit: " + agentLimits.map(limit => limit || "off").join(", ");

@@ -319,7 +319,7 @@ try {
   assert.equal(body(agents), compactAgentRows);
   assert.equal(visibleWidth("◌"), 1);
   assert.equal(visibleWidth("●"), 1);
-  assert.equal(globalThis.setInterval.mock.calls[0].arguments[1], 40, "the dot requests up to 25 frames a second");
+  assert.equal(globalThis.setInterval.mock.calls.at(-1).arguments[1], 40, "the dot requests up to 25 frames a second");
   const beforeDotTick = redraws;
   for (const tick of timers.values()) tick();
   assert.equal(redraws, beforeDotTick + 1, "the dot requests a TUI redraw without a tool or footer event");
@@ -482,7 +482,7 @@ try {
   assert.match(body(read), /^ *read src\/app.ts:2-31$/);
   assert.ok(read.render(100).join("\n").includes(themes.theme.style("src/app.ts", argumentStyle(themes.theme)) + themes.theme.style(":2-31", darkMetadata)));
   assert.doesNotMatch(body(read), /[├│]/);
-  assert.equal(timers.size, 0, "argument streaming must not start a timer");
+  assert.equal(timers.size, 0, "read argument streaming must not start a timer");
   read.markExecutionStarted();
   assert.match(body(read), /^ *read/);
   assert.equal(timers.size, 1);
@@ -530,6 +530,44 @@ try {
   assert.notEqual(pulseFrame(longPulse), longStart, "a long command has a longer cycle");
   finish(shortPulse, "");
   finish(longPulse, "");
+
+  {
+    const shell = tool("bash", {}, "generating-shell");
+    const code = tool("codemode", {}, "generating-code");
+    assert.equal(body(shell).trim(), "shell");
+    shell.updateArgs({ command: "printf 'hello" });
+    assert.match(body(shell), /^ shell +printf 'hello$/);
+    shell.updateArgs({ command: "git st" });
+    code.updateArgs({ code: "const secret =" });
+    assert.match(body(shell), /^ shell +git st$/);
+    assert.match(body(code), /^ codemode +Preparing {3}$/);
+    shell.updateArgs({ command: "git --no-pager status -sb", timeout: 5, hidden: "secret" });
+    code.updateArgs({ code: "const secret = 'never show this';" });
+    const start = [pulseFrame(shell), pulseFrame(code)];
+    assert.match(plain(start[0]), /^ shell +git status -sb$/);
+    assert.match(plain(start[1]), /^ codemode +Preparing$/);
+    assert.equal(timers.size, 1);
+    now += 10_320;
+    for (const tick of timers.values()) tick();
+    const generated = [pulseFrame(shell), pulseFrame(code)];
+    assert.deepEqual(generated.map(plain), start.map(plain));
+    for (const i of [0, 1]) assert.notEqual(generated[i], start[i]);
+    shell.setArgsComplete();
+    code.setArgsComplete();
+    assert.deepEqual([pulseFrame(shell), pulseFrame(code)], generated);
+    shell.markExecutionStarted();
+    code.markExecutionStarted();
+    assert.equal(pulseFrame(shell), generated[0]);
+    assert.equal(pulseFrame(code).split(/ {2,}/)[0], generated[1].split(/ {2,}/)[0]);
+    assert.match(body(code), /^ codemode +Running {3}$/);
+    shell.updateResult({ content: [{ type: "text", text: "delayed tail" }] }, true);
+    assert.doesNotMatch(body(shell), /delayed tail|limit|\d+\.\d s/);
+    now += 250;
+    for (const tick of timers.values()) tick();
+    assert.match(body(shell), /delayed tail/);
+    finish(shell, "");
+    finish(code, "");
+  }
 
   const dotColors = line => {
     const colors = [];
@@ -600,6 +638,30 @@ try {
   assert.doesNotMatch(body(bash), /still running/, "manual expansion bypasses the live preview delay");
   finish(bash, "log line 1\nFAIL: expected 200, received 500", true);
   assert.equal(timers.size, 0);
+  {
+    const shell = tool("bash", {}, "partial-secret");
+    const code = tool("codemode", {}, "partial-script");
+    code.setExpanded(true);
+    code.updateArgs({ code: "secret".repeat(10_000) });
+    assert.doesNotMatch(body(code), /secret/);
+    for (const command of ["export TOKEN=secret", "TOKEN=secret", "curl -H 'Authorization: secret", "curl -H 'Authorization: secret' https://example.com",
+      "set -e\nmysql -psecret -h ", "cd repo && ./runner --key secret", "python3 -c 'print(secret", "bash -c 'echo secret",
+      "docker run -e TOKEN=secret app", "kubectl --token secret get pods", "cat <<EOF\n" + "secret".repeat(10_000)]) {
+      shell.updateArgs({ command });
+      for (const expanded of [false, true]) {
+        shell.setExpanded(expanded);
+        assert.doesNotMatch(body(shell), /secret/);
+      }
+    }
+    events.emit("dotfiles:pane-hidden", true);
+    const before = redraws;
+    for (const tick of timers.values()) tick();
+    assert.equal(redraws, before);
+    events.emit("dotfiles:pane-hidden", false);
+    finish(shell, "");
+    finish(code, "");
+    assert.equal(timers.size, 0, "ending during generation releases the shared timer");
+  }
   assert.match(body(bash), /^ shell +npm test ; echo done/);
   const failedPreview = bash.render(100).join("");
   const failedStyle = failureStyle(themes.theme);
@@ -1269,10 +1331,11 @@ try {
   const devops = tool("bash", {
     command: "kubectl --context homelab --namespace monitoring get pods --selector 'app in (grafana, prometheus)' -o wide",
   }, "devops-kube");
-  assert.doesNotMatch(body(devops), /^ shell +kubectl get/, "wait for complete shell arguments");
+  const generatingKube = body(devops);
+  assert.match(generatingKube, /^ shell +kubectl get pods -l /);
   devops.setArgsComplete();
   devops.markExecutionStarted();
-  assert.match(body(devops), /^ shell +kubectl get pods -l /);
+  assert.equal(body(devops), generatingKube, "formatted shell arguments stay in place at execution");
   devops.updateResult({ content: [{ type: "text", text: "partial pod list" }] }, true);
   assert.doesNotMatch(body(devops), /partial pod list/);
   finish(devops, "pod result", false, undefined, 520);
@@ -2237,6 +2300,7 @@ try {
   assert.equal(rows(cacheStream).length, 1, "a successful command keeps just its header");
   assert.doesNotMatch(body(cacheStream), /"passed"/);
 
+  const preparing = tool("codemode", { code: "partial" }, "interrupted-generation");
   const interrupted = tool("bash", { command: "sleep 100" }, "interrupted");
   interrupted.setExpanded(true);
   interrupted.markExecutionStarted();
@@ -2244,6 +2308,7 @@ try {
   await emit("agent_end");
   assert.equal(timers.size, 0, "abort must clean up animation");
   interrupted.invalidate();
+  preparing.invalidate();
   assert.equal(timers.size, 0, "resizing an interrupted row must not restart animation");
   if (spawnSync("delta", ["--version"]).status === 0) {
     const { channel } = await import("node:diagnostics_channel");
