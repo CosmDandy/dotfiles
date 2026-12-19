@@ -7,7 +7,7 @@ import { stripToolControls, toolStatusStyle } from "../tool-status.ts";
 
 const tickMs = 40;
 const pulseMs = 5600;
-const flashMs = 400;
+const flashMs = 600;
 const highlights = { dark: rgbColor(255, 255, 255), light: rgbColor(0, 0, 0) };
 const maxRows = 8;
 const runId = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
