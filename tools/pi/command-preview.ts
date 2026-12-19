@@ -1,7 +1,7 @@
 import { basename } from "node:path";
 import { sliceByColumn, visibleWidth } from "@earendil-works/pi-tui";
 
-export type CommandPreview = { text: string; brief: string; scope: string; priority?: string[]; change?: boolean; file?: boolean };
+export type CommandPreview = { text: string; brief: string; scope: string; priority?: string[]; change?: boolean; target?: boolean };
 
 const programs = new Set(`
   git gh glab docker docker-compose podman nerdctl crictl ctr buildctl skopeo
@@ -32,7 +32,7 @@ const programs = new Set(`
   conntrack nft iptables ip6tables iptables-save iptables-restore firewall-cmd ufw wg wg-quick
   tailscale zerotier-cli virsh qm pct cloud-init apt apt-get apt-cache dpkg dpkg-query rpm yum dnf
   pacman apk snap flatpak make cmake ninja gcc clang python python3 perl ruby node bun deno uv
-  pip pip3 go cargo rustc npm npx pnpm yarn tmux screen vim nvim nano gpg sqlite3 psql
+  pip pip3 ruff go cargo rustc npm npx pnpm yarn tmux screen vim nvim nano gpg sqlite3 psql
   mysql redis-cli pg_isready nginx apachectl haproxy promtool amtool logcli
 `.trim().split(/\s+/));
 
@@ -46,17 +46,19 @@ function option(words: string[], i: number, names: string[]): [string, number] |
 }
 
 function ssh(words: string[], prefix: string[], remote: (command: string) => CommandPreview | undefined): CommandPreview | undefined {
-  let i = 0;
+  let i = 0, executes = true;
   for (; i < words.length && words[i].startsWith("-"); i++) {
     const word = words[i];
     if (word === "--") { i++; break; }
     if (/^-[46AaCfGgKkMNnqsTtVvXxYy]+$/.test(word)) {
+      if (/[GN]/.test(word)) executes = false;
       if (!/^-[qTtv]+$/.test(word)) prefix.push(word);
       continue;
     }
     const arg = option(words, i, ["-o", "-i", "-F", "-S", "-J", "-l", "-p", "-L", "-R", "-D", "-W", "-O"]);
     if (!arg) return;
-    if (!/^-[oiFS]/.test(word) || /^['"]?(?:HostName|Port|User|ProxyJump|RemoteCommand|LocalForward|RemoteForward)[= ]/i.test(arg[0])) {
+    if (/^-[WO]/.test(word)) executes = false;
+    if (!/^-[oiFS]/.test(word) || word.startsWith("-o") && /^['"]?(?:HostName|Port|User|ProxyJump|LocalForward|RemoteForward)[= ]/i.test(arg[0])) {
       prefix.push(...words.slice(i, arg[1] + 1));
     }
     i = arg[1];
@@ -65,15 +67,15 @@ function ssh(words: string[], prefix: string[], remote: (command: string) => Com
   prefix.push(words[i++]);
   const host = prefix.join(" ");
   if (host.includes("\n")) return;
-  if (i === words.length) return { text: host, brief: host, scope: "" };
+  if (!executes || i === words.length) return { text: host, brief: host, scope: "" };
   const raw = words.slice(i).join(" ");
-  const opaque = { text: host + " › …", brief: host + " › …", scope: "" };
+  const opaque = { text: host + " › …", brief: host + " › …", scope: "", target: true };
   if (words.slice(i).some(word => /^(?:\d*|&)[<>]/.test(word))) return opaque;
   const literal = /^'[^']*'$/.test(raw) || /^"[^"$\\\x60]*"$/.test(raw);
   if (!literal && /['"$\\]/.test(raw)) return opaque;
   const detail = remote(literal ? raw.slice(1, -1) : raw);
   if (!detail) return opaque;
-  return { ...detail, text: host + " › " + detail.text, brief: host + " › " + detail.brief };
+  return { ...detail, text: host + " › " + detail.text, brief: host + " › " + detail.brief, target: true };
 }
 
 function fileLabel(path: string) {
@@ -85,8 +87,46 @@ function fileLabel(path: string) {
   return quote ? quote[1] + label + quote[1] : label;
 }
 
+function rsyncArgs(args: string[]) {
+  const paths = args.findIndex(word => !word.startsWith("-"));
+  if (paths < 0 || args.length - paths < 2 || !args.slice(0, paths).every(flag => /^(?:-[avnrihHz]+|--(?:ignore-existing|dry-run|delete))$/.test(flag))) return;
+  const files = args.slice(paths);
+  if (files.some(word => word.startsWith("-") || !/^[\w…./:@-]+$/.test(word))) return;
+  const endpoint = (word: string) => {
+    const colon = word.indexOf(":");
+    const host = word.slice(0, colon + 1).replace(/^[\w.-]+@/, "…@");
+    const path = word.slice(colon + 1);
+    const suffix = path.endsWith("/") ? "/" : "";
+    return host + fileLabel(suffix ? path.slice(0, -1) : path) + suffix;
+  };
+  const flags = args.slice(0, paths).filter(flag => flag !== "-vi" && flag !== "--ignore-existing");
+  return [...flags, endpoint(files[0]), ...(files.length > 2 ? ["…"] : []), endpoint(files.at(-1)!)];
+}
+
+const filePrograms = new Set(["uv", "rsync", "ansible-playbook", "terraform", "tofu", "node", "rg", "grep"]);
+
 function fileArgs(program: string, args: string[]): string[] | undefined {
   if (args.some(word => /^(?:\d*|&)[<>]/.test(word))) return;
+  if (program === "rsync") return rsyncArgs(args);
+  if (program === "uv" && args[0] === "run") {
+    const options = args.slice(1);
+    while (options[0] === "--offline" || options[0] === "--no-project") options.shift();
+    const script = options[0] === "-m" && options[1] === "py_compile" ? 2 : 0;
+    if (!/^[^-].*\.py['"]?$/.test(options[script] ?? "")) return;
+    options[script] = fileLabel(options[script]);
+    return ["run", ...options];
+  }
+  if (program === "ansible-playbook") {
+    if (!args.some(arg => /\.ya?ml['"]?$/.test(arg))) return;
+    return args.map(arg => !arg.startsWith("-") && /\.ya?ml['"]?$/.test(arg) ? fileLabel(arg) : arg)
+      .filter((arg, i, all) => arg !== "…" || !all[i + 1]?.startsWith("…/"));
+  }
+  if ((program === "terraform" || program === "tofu") && args[0] === "fmt") {
+    const paths = args.findIndex((arg, i) => i > 0 && !arg.startsWith("-"));
+    if (paths < 0 || args.slice(paths).some(arg => arg.startsWith("-"))) return;
+    return [...args.slice(0, paths), fileLabel(args[paths]), ...(paths + 1 < args.length ? ["…"] : [])];
+  }
+  if (program !== "node" && program !== "rg" && program !== "grep") return;
   const first = args.findIndex(word => !word.startsWith("-"));
   if (first < 0) return;
   const flags = args.slice(0, first);
@@ -125,9 +165,16 @@ export function commandPreview(words: string[], remote?: (command: string) => Co
     while (words[i] === "-n" || words[i] === "-E" || words[i] === "-u" && words[i + 1]) i += words[i] === "-u" ? 2 : 1;
   }
   const program = basename(words[i] ?? "");
-  if (!programs.has(program)) return;
+  if (!programs.has(program)) {
+    if (i !== 0 || !/^"\$[A-Za-z_]\w*"$/.test(program) || words.length !== 2 || words[1] !== "--version") return;
+    const text = words.join(" ");
+    return { text, brief: text, scope: "", target: true };
+  }
   const prefix = [...words.slice(0, i), program];
-  if (program === "ssh") return remote && ssh((raw ?? words).slice(i + 1), prefix, remote);
+  if (program === "ssh") {
+    const opaque = prefix.join(" ") + " …";
+    return (remote && ssh((raw ?? words).slice(i + 1), prefix, remote)) ?? { text: opaque, brief: opaque, scope: "" };
+  }
   const search = program === "rg" || program === "grep";
   const kube = program === "kubectl", helm = program === "helm", git = program === "git";
   const docker = program === "docker" || program === "podman";
@@ -145,7 +192,12 @@ export function commandPreview(words: string[], remote?: (command: string) => Co
       brief.push(...words.slice(i));
       break;
     }
-    if (important.test(word) || compose && action === "up" && word === "-d" || ansible && word === "-C" || program === "rsync" && word === "-n") priority.push(word);
+    if (important.test(word) || compose && action === "up" && word === "-d"
+      || ansible && /^(?:-[vD]*C[vCD]*|--syntax-check|--list-hosts|--list-tasks)$/.test(word)
+      || terraform && action === "fmt" && /^--?check(?:=true|=false|=0|=1)?$/.test(word)
+      || program === "rsync" && /^-[avrihHz]*n[avnrihHz]*$/.test(word)) priority.push(word);
+    const transport = program === "rsync" && option(words, i, ["-e", "--rsh"]);
+    if (transport && /^(?:ssh|'ssh [^']+'|"ssh [^"]+")$/.test(transport[0])) { i = transport[1]; continue; }
     if ((git || search || systemd || program === "ls" || program === "ip") && word === "--color=never") continue;
     if (program === "node" && i === 1 && word === "--input-type=module" && words.at(-1) === "-") {
       text.push(word);
@@ -244,7 +296,7 @@ export function commandPreview(words: string[], remote?: (command: string) => Co
     text.push(word);
     brief.push(word);
   }
-  const file = (program === "node" || search) && fileArgs(program, brief.slice(prefix.length));
-  return { text: text.join(" "), brief: (file ? [...prefix, ...file] : brief).join(" "), file: Boolean(file), scope: [context, scope].filter(Boolean).join("/"),
+  const file = filePrograms.has(program) && fileArgs(program, brief.slice(prefix.length));
+  return { text: text.join(" "), brief: (file ? [...prefix, ...file] : brief).join(" "), target: Boolean(file), scope: [context, scope].filter(Boolean).join("/"),
     priority, change: (docker || compose || git || kube || helm || terraform || systemd) && changes.has(action) };
 }

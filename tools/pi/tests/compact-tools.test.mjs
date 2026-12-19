@@ -985,7 +985,7 @@ try {
   finish(crowded, "done", false, { calls: [missing, ...Array.from({ length: 9 }, (_, i) => ({
     ...nestedBash, args: JSON.stringify({ command: `printf shell-${i}` }), status: "ok", durationMs: 10_000,
   }))] });
-  assert.deepEqual(rows(crowded), [" codemode · printf shell-0 · printf shell-1 · +8 calls · 1 failed"]);
+  assert.deepEqual(rows(crowded), [" codemode · 1 read · +9 calls · 1 failed"]);
 
   const fast = tool("codemode", { code: "const value = 1;" }, "codemode-fast");
   fast.markExecutionStarted();
@@ -1162,6 +1162,100 @@ try {
     })) });
     return item;
   };
+  const mask = "umask 077; uv run --offline --no-project -m py_compile /tmp/job/snapshot.py && uv run --offline --no-project /tmp/job/snapshot.py --check";
+  for (const item of [shellCase(mask, "umask"), wrap([mask, "pwd"])]) {
+    assert.match(rows(item, 80)[0], /uv run .*snapshot\.py --check/);
+    assert.doesNotMatch(rows(item, 80)[0], /umask|--offline/);
+    item.setExpanded(true, true);
+    assert.match(body(item), /umask 077/);
+  }
+  for (const command of ["umask 077", "umask -S; git status", "umask 888; pwd", "umask 077 || pwd", "umask 077 >log; pwd"]) {
+    assert.match(body(shellCase(command, command)), /^ umask /);
+  }
+  const inventory = "cd ansible && export MODE=test && ansible-playbook -i inventory/cloud.yml playbooks/monitoring/victoria-metrics.yml --syntax-check";
+  const format = "terraform fmt -check -diff terraform/live/base/terraform.tfvars terraform/live/base/main.tf && git diff --check";
+  for (const [command, match] of [[inventory, /ansible-playbook .*victoria-metrics\.yml --syntax-check/], [format, /terraform fmt -check -diff .*terraform\.tfvars/]]) {
+    for (const item of [shellCase(command, command), wrap([command, "pwd", "ls"])]) {
+      assert.match(rows(item, 80)[0], match);
+      assert.match(rows(item, 48)[0], command === inventory ? /--syntax-check/ : /-check/);
+    }
+  }
+  const rsync = "rsync --dry-run --ignore-existing -vi -e 'ssh -o BatchMode=yes -o ConnectTimeout=5 -T' /mnt/data/audit.pdf /mnt/data/summary.pdf operator@192.0.2.9:Downloads/";
+  for (const item of [shellCase(rsync, "copy"), wrap([rsync + " && sha256sum /mnt/data/audit.pdf", "pwd"])]) {
+    assert.match(rows(item, 80)[0], /rsync --dry-run .*audit\.pdf … .*192\.0\.2\.9:Downloads\//);
+    assert.doesNotMatch(rows(item, 80)[0], /BatchMode|ConnectTimeout/);
+    assert.match(rows(item, 48)[0], /--dry-run/);
+    item.setExpanded(true, true);
+    assert.match(body(item), /--ignore-existing -vi -e 'ssh -o BatchMode=yes/);
+  }
+  const machines = "ssh -o BatchMode=yes -o ConnectTimeout=5 -T -o UserKnownHostsFile=$(mktemp) operator@192.0.2.12 'hostname; qm list | awk \"NR>1 {print \\$1}\"; pct list | cut -c1-70'";
+  const batch = wrap(Array(6).fill(machines));
+  assert.match(rows(batch, 80)[0], /ssh operator@192\.0\.2\.12 › hostname ; qm list \| … ; pct list \| …/);
+  assert.doesNotMatch(body(batch), /mktemp|awk|BatchMode/);
+  const wrapper = "key=$(mktemp) && (trap 'rm -f \"$key\"' EXIT; timeout 7 ssh-add -L | awk '/SECRET/ {print}' > \"$key\"; test -s \"$key\" && ";
+  const remote = "ssh -o BatchMode=yes -o ConnectTimeout=5 -T -i \"$key\" ops@192.0.2.12 'python3 -' <<'PY'\nprint('PRIVATE')\nPY\n";
+  const pinned = "export MODE=test\n(d=$(mktemp -d) || exit 1; trap 'rm -f -- \"$d/file\"; rmdir -- \"$d\"' EXIT; printf '%s\\n' 'SECRET DATA' > \"$d/file\"; ";
+  for (const command of [wrapper + remote + ")", pinned + remote + ")", "(" + remote + ")"]) {
+    for (const item of [shellCase(command, command), wrap([command, "git status"])]) {
+      assert.match(rows(item, 80)[0], /ssh ops@192\.0\.2\.12 › python3 - <<'PY'/);
+      assert.doesNotMatch(body(item), /mktemp|SECRET|PRIVATE|trap|BatchMode/);
+      item.setExpanded(true, true);
+      assert.match(body(item), /PRIVATE/);
+    }
+  }
+  const ansible = wrapper + 'ANSIBLE_SSH_ARGS="-o BatchMode=yes -i $key" ansible-playbook -i cloud.yml playbooks/vpn-flow.yml --check --diff --limit lab)';
+  assert.match(rows(wrap([wrapper + remote + ")", ansible, "git status"]), 80)[0], /ansible-playbook .*vpn-flow.yml --check --diff/);
+  for (const command of ["ssh -o UserKnownHostsFile=$(unknown) web uptime", wrapper + "printf 'ssh host uptime')", wrapper + remote + "rm other)", "printf '%s' 'ssh host uptime'", "(ssh web uptime) || echo failed"]) {
+    assert.doesNotMatch(body(wrap([command])), /ssh [^ ]+ ›/);
+  }
+  for (const command of ["(ssh web 'hostname; PASSWORD=HIDDEN git status')", "(ssh web 'python3 -c \"print(123456)\"')",
+    wrapper + "ssh -i SECRET_KEY -B eth0 web hostname)", "ssh web 'hostname; export PASSWORD=HIDDEN; uptime'",
+    "(ssh web 'sudo /usr/bin/awk \"HIDDEN\"')", "(ssh web 'node -p \"HIDDEN\"')",
+    "(ssh -o 'RemoteCommand=echo HIDDEN' web)", wrapper + "ssh web 'bash -lc \"echo HIDDEN\"')"]) {
+    for (const item of [shellCase(command, command), wrap([command])]) {
+      assert.doesNotMatch(rows(item, 200)[0], /HIDDEN|123456|SECRET_KEY/);
+      item.setExpanded(true, true);
+      assert.match(body(item), /HIDDEN|123456|SECRET_KEY/);
+    }
+  }
+  for (const flag of ["-G", "-N", "-O check", "-W web:22"]) {
+    assert.doesNotMatch(body(wrap(["(ssh " + flag + " web uptime)"])), /›|uptime/);
+  }
+  const background = "ssh -i SECRET_KEY web uptime & wait";
+  for (const item of [shellCase(background, "background"), wrap([background])]) {
+    assert.match(rows(item, 120)[0], /ssh …$/);
+    item.setExpanded(true, true);
+    assert.match(body(item), /SECRET_KEY/);
+  }
+  assert.doesNotMatch(body(wrap(["cd dir && python3 -c 'HIDDEN' && diff <(sort file) other"])), /HIDDEN/);
+  const inspect = "set -o pipefail; ssh -o BatchMode=yes -i SECRET_KEY web 'hostname; uptime' | { head -n 1; jq .; }";
+  assert.match(rows(wrap([inspect]), 80)[0], /ssh web › hostname ; uptime \| …/);
+  const sshRedirect = "cd dir && umask 077 && ssh -i SECRET_KEY web 'hostname' > out && diff -u <(sort out) expected";
+  assert.match(rows(wrap([sshRedirect]), 80)[0], /ssh web › … && … · guarded/);
+  const retry = wrapper.split("test -s")[0] + 'if ! test -s "$key"; then ssh-add -L | awk \'/HIDDEN/\' > "$key"; fi; ssh -i "$key" web uptime;)';
+  assert.match(rows(wrap([retry]), 80)[0], /ssh web › uptime/);
+  const compressed = "rsync -avz -e 'ssh -o BatchMode=yes' /var/lib/data/source/ ops@host:/mnt/data/destination/";
+  for (const width of [72, 80]) assert.match(rows(wrap([compressed]), width)[0], /rsync -avz .*\/source\/ .*host:.*\/destination\//);
+  for (const [command, flag] of [["ansible-playbook verylongpath/everything-in-production.yml -CD", "-CD"],
+    ["terraform fmt -diff -recursive -list=false -check=true .", "-check=true"], ["tofu fmt -recursive -diff -check=false .", "-check=false"]]) {
+    for (const item of [shellCase(command, command), wrap([command])]) assert.ok(rows(item, 48)[0].includes(flag));
+  }
+  const firstFile = wrap(["node tools/pi/tests/compact-tools.test.mjs", "node --check /tmp/other.mjs && node /tmp/other.mjs"]);
+  assert.match(rows(firstFile, 80)[0], /node .*\/compact-tools.test\.mjs/);
+  const failedSetup = wrap(["cd /tmp && mkdir a && for f in *; do echo ok; done", "git status"], "failed-setup", "error");
+  assert.match(rows(failedSetup, 48)[0], /mkdir a && … .*1 failed/);
+  const failedVersion = wrap(['cd /tmp && export BIN=runner && "$BIN" --version && node --test tools/pi/tests/example.test.mjs', "git status"], "failed-version", "error");
+  assert.match(rows(failedVersion, 80)[0], /"\$BIN" --version .*1 failed/);
+  const failedChecks = "cd src && ruff format files/relay.py tests/test_relay.py && ruff check files/relay.py tests/test_relay.py && uv run --offline --no-project -B -m unittest discover -s tests";
+  const mixedResult = wrap([failedChecks, inventory], "mixed-result", "error");
+  assert.match(rows(mixedResult, 80)[0], /ruff format … && … && uv run … .*1 failed/);
+  assert.doesNotMatch(body(mixedResult), /ansible-playbook/);
+  mixedResult.setExpanded(true, true);
+  assert.match(body(mixedResult), /ruff format[\s\S]*uv run[\s\S]*ansible-playbook/);
+  const failedLast = tool("codemode", { code: "run()" }, "failed-last");
+  finish(failedLast, "done", false, { calls: [child("bash", JSON.stringify({ command: "git push" }), "ok"), child("bash", JSON.stringify({ command: "terraform validate" }), "error")] });
+  assert.deepEqual(rows(failedLast, 80), [" codemode · terraform validate · +1 call · 1 failed"]);
+  assert.doesNotMatch(body(wrap(["unknown-command", "git push"], "unknown-failure", "error")), /git push/);
   const prologue = "cd /tmp/project && export TEST_BIN=/long/test/path MODE='local test' && ";
   const script = "node tools/pi/tests/compact-tools.test.mjs";
   const wrapped = wrap([prologue + script, "git status", "git diff", "pwd"], "failed-preview", "error");
@@ -1268,7 +1362,7 @@ try {
     assert.doesNotMatch(header, /heredoc|privateName|&&|\+1 call/);
   }
   assert.match(body(shellCase(run, "stdin")), /node --input-type=module - <<'JS' · 2 lines$/);
-  assert.match(rows(wrap([checked, run], "failed-check", "error"), 200)[0], /--check - <<'JS' · 2 lines · node .*<<'JS' · 2 lines · 1 failed/);
+  assert.match(rows(wrap([checked, run], "failed-check", "error"), 200)[0], /--check - <<'JS' · 2 lines · \+1 call · 1 failed/);
   assert.match(rows(wrap([viaStdin(true, "void 1;"), viaStdin(false, "void 2;")]), 200)[0], /--check - <<'JS' · 1 line · node .*<<'JS' · 1 line/);
   assert.match(rows(wrap([checked, viaStdin(false, sources[1])]), 200)[0], /--check - <<'JS' · 2 lines · node .*<<'JS' · 1 line/);
   const checkOnly = checked.replace("--check -", "--check  -");
