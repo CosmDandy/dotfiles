@@ -47,6 +47,10 @@ mock.method(globalThis, "setInterval", callback => {
   return handle;
 });
 mock.method(globalThis, "clearInterval", handle => timers.delete(handle));
+function advance(ms) {
+  now += ms;
+  for (const tick of [...timers.values()]) tick();
+}
 async function emit(type, event = {}) {
   let result;
   for (const handler of extension.handlers.get(type) ?? []) {
@@ -77,6 +81,145 @@ function finish(component, text, isError = false, details, durationMs) {
 try {
   await emit("session_start");
   await emit("agent_start");
+  for (const appearance of ["dark", "light"]) {
+    const path = fileURLToPath(new URL("../themes/solarized-" + appearance + ".json", import.meta.url));
+    const theme = themes.loadThemeFromPath(path, "truecolor");
+    themes.setThemeInstance(theme);
+    const run = async (name, args, id, result = {}, isError = false, output = "done") => {
+      const card = tool(name, args, id);
+      card.setArgsComplete();
+      await emit("tool_execution_start", { toolName: name, toolCallId: id, args });
+      card.markExecutionStarted();
+      card.render(100);
+      await emit("tool_execution_end", { toolName: name, toolCallId: id, result, isError });
+      finish(card, output, isError, result, 15_000);
+      return card;
+    };
+    const wave = await run("bash", { command: "pause 1234567890123456789" }, "wave");
+    const failed = await run("bash", { command: "false" }, "failed", {}, true);
+    const comparison = await run("bash", { command: "git diff --no-index a b" }, "diff",
+      { shellOutcome: { kind: "exit", exitCode: 1 } }, true, "diff --git a/a b/b\n--- a/a\n+++ b/b");
+    const cancelled = await run("bash", { command: "sleep 99" }, "cancelled", { shellOutcome: { kind: "cancelled" } }, true);
+    const read = await run("read", { path: "test.txt" }, "read-glow");
+    const cm = await run("codemode", { code: "privateScript()" }, "cm-glow", { calls: [
+      { name: "read", id: "bad", status: "error", args: '{"path":"test.txt"}' },
+    ] });
+    assert.equal(timers.size, 1, "all finishing tools share the running clock");
+    const frame = card => card.render(100).join("");
+    const sample = () => [wave, failed, comparison, cancelled, read, cm].map(frame);
+    const first = sample();
+    const crest = line => {
+      const levels = [...line.split("shell        ")[1].matchAll(/\x1b\[38;2;(\d+);\d+;\d+m([\w ]+)/g)]
+        .flatMap(([, red, text]) => Array(text.length).fill(Number(red))).slice(0, 25);
+      return levels.indexOf(Math.max(...levels));
+    };
+    const before = redraws;
+    advance(40);
+    assert.equal(redraws, before + 1);
+    const peak = sample();
+    advance(80);
+    const valley = sample();
+    assert.ok(crest(first[0]) < crest(peak[0]) && crest(peak[0]) < crest(valley[0]), "the crest coasts to the edge");
+    advance(80);
+    const second = sample();
+    advance(120);
+    const warm = sample();
+    advance(320);
+    const cooler = sample();
+    advance(360);
+    assert.equal(timers.size, 0, "last glow frame retires the clock");
+    const cold = sample();
+    for (const rows of [first, peak, valley, second, warm, cooler]) assert.deepEqual(rows.map(plain), cold.map(plain));
+    assert.ok(!first[0].includes(theme.style("15.0 s", metadataStyle(theme))));
+    assert.ok(warm[0].includes(theme.style("15.0 s", metadataStyle(theme))));
+    for (const i of [0, 4, 5]) {
+      assert.notEqual(warm[i], cooler[i]);
+      assert.notEqual(cooler[i], cold[i]);
+    }
+    const red = theme.style("shell        ", failureStyle(theme));
+    assert.ok(cold[1].includes(red) && valley[1].includes(red));
+    assert.ok(!peak[1].includes(red) && !second[1].includes(red));
+    assert.notEqual(peak[1], second[1]);
+    assert.equal(warm[1], cold[1]);
+    assert.match(plain(cold[2]), /Differences/);
+    assert.match(plain(cold[3]), /Cancelled/);
+    assert.equal(first[3], cold[3], "cancellation does not signal success");
+    assert.ok(!cold[2].includes(red) && !cold[3].includes(red));
+    assert.doesNotMatch(plain(first[5]), /privateScript/);
+    const failedRead = theme.style("read", { ...failureStyle(theme), bold: true });
+    assert.ok(cold[5].includes(failedRead) && !peak[5].includes(failedRead));
+    wave.invalidate();
+    assert.deepEqual(sample(), cold);
+    assert.equal(timers.size, 0);
+    for (const error of [false, true]) {
+      const id = "expanded-" + error;
+      const job = tool("bash", { command: "sleep 10" }, id);
+      job.setArgsComplete();
+      job.markExecutionStarted();
+      job.render(100);
+      job.setExpanded(true);
+      advance(160);
+      await emit("tool_execution_end", { toolName: "bash", toolCallId: id, result: {}, isError: error });
+      finish(job, "done", error, {}, 400);
+      advance(40);
+      const lit = job.render(100);
+      advance(80);
+      const next = job.render(100);
+      advance(80);
+      const last = job.render(100);
+      advance(800);
+      const rest = job.render(100);
+      assert.notEqual(lit[1], next[1]);
+      assert.notEqual(last[1], next[1]);
+      assert.deepEqual(lit.map(plain), rest.map(plain));
+      assert.deepEqual(lit.slice(2), rest.slice(2));
+      assert.equal(timers.size, 0);
+    }
+    const history = tool("bash", { command: "git --no-pager status --short" }, "restored");
+    finish(history, "one\ntwo\nthree\nfour\nfive\nsix\nseven\n\x1b[38;5;300mextra\x1b[0m");
+    const closed = history.render(80);
+    assert.equal(timers.size, 0, "history does not replay a completion");
+    history.setExpanded(true, true);
+    const initial = history.render(80);
+    advance(160);
+    assert.deepEqual(initial.map(plain), history.render(80).map(plain));
+    assert.notDeepEqual(initial, history.render(80));
+    history.setExpanded(true);
+    const sibling = tool("bash", { command: "pwd" }, "sibling");
+    finish(sibling, "directory");
+    sibling.render(80);
+    sibling.setExpanded(true);
+    const dimSibling = sibling.render(80);
+    const dim = history.render(80);
+    advance(40);
+    const rising = history.render(80);
+    advance(120);
+    const shown = history.render(80);
+    assert.notDeepEqual(dimSibling, sibling.render(80), "Ctrl+O lights each opened block");
+    assert.deepEqual(dim.map(plain), shown.map(plain));
+    assert.deepEqual(rising.map(plain), shown.map(plain));
+    const top = dim.findIndex(row => row.includes("one"));
+    const bottom = dim.findIndex(row => row.includes("seven"));
+    assert.notEqual(dim[top], rising[top]);
+    assert.equal(dim[bottom], rising[bottom]);
+    assert.notEqual(rising[bottom], shown[bottom]);
+    assert.equal(timers.size, 0);
+    history.setExpanded(false);
+    assert.deepEqual(history.render(80), closed);
+    history.setExpanded(true);
+    advance(40);
+    history.setExpanded(false);
+    assert.equal(timers.size, 0, "closing cancels the reveal");
+    const hidden = await run("bash", { command: "pwd" }, "hidden");
+    events.emit("dotfiles:pane-hidden", true);
+    assert.equal(timers.size, 0);
+    const still = frame(hidden);
+    events.emit("dotfiles:pane-hidden", false);
+    advance(120);
+    assert.equal(frame(hidden), still);
+  }
+  now = 0;
+  themes.initTheme("dark", false);
   const { VimTranscript } = await load("@earendil-works/pi-coding-agent/dist/modes/interactive/vim-transcript.js");
   for (const width of [40, 100]) {
     const chat = new VimTranscript(() => viewport, () => 0, () => {}, () => {}, assert.fail);
@@ -286,6 +429,9 @@ try {
   const emptyProgress = tool("agent_progress", {});
   finish(emptyProgress, "empty", false, { reports: [] });
   assert.match(body(emptyProgress), /No progress reported/);
+  advance(160);
+  assert.equal(timers.size, 0, "opening a folded group leaves no idle timer");
+  now = 0;
   const agents = tool("subagent", { tasks: [
     { agent: "scout", model: "openai-codex/gpt-6.2-sol:medium" },
     { agent: "reviewer", model: "openai-codex/gpt-6.2-astra:xhigh" },
@@ -378,9 +524,10 @@ try {
       + dot + theme.fg("muted", "fork") + dot + theme.style("8.4k tok", metadataStyle(theme))), appearance);
     const dimDot = mixColors(theme.colors.toolPendingBg, theme.colors.accent, .16, "srgb");
     const halfDot = mixColors(dimDot, theme.colors.error, .5, "srgb");
+    const offset = (1 - 0.382) * 5600;
     const dotColors = [[0, dimDot], [1400, halfDot], [2800, theme.colors.error], [4200, halfDot], [5600, dimDot]];
     for (const [at, fg] of dotColors) {
-      now = at;
+      now = offset + at;
       for (const tick of timers.values()) tick();
       const [title, settledRow, runningRow] = agents.render(100).filter(line => plain(line));
       assert.match(plain(runningRow), /^ {3}● reviewer · Astra xhigh · fork · 8\.4k tok/);
@@ -405,6 +552,7 @@ try {
   finish(agents, "RAW STDOUT", true, { results: [settled, {
     agent: "reviewer", index: 1, exitCode: 1, usage: { input: 8100, output: 580 }, error: "verification failed\nstack trace",
   }] }, 15_000);
+  advance(400);
   agents.setOutputPad(2);
   assert.match(rows(agents)[0], /^ {2}subagents · /);
   agents.setOutputPad(1);
@@ -453,6 +601,7 @@ try {
   assert.match(body(early), /^ subagents · Verify output · basic 22 tok — synthetic failure$/m);
   assert.doesNotMatch(body(early), /detached message/);
   assert.ok(rows(early, 20).every(row => visibleWidth(row) <= 20));
+  advance(400);
   assert.equal(timers.size, 0, "completion before receipt settles rather than restarting animation");
 
   const tasks = Array.from({ length: 10 }, (_, i) => ({ agent: "basic", task: `Check case ${i + 1}` }));
@@ -477,6 +626,7 @@ try {
   wideNames.markExecutionStarted();
   assert.deepEqual(rows(wideNames).slice(1), ["   ◌ 審査員 · Sol · fresh", "   ◌ agent  · Astra · fresh"]);
   finish(wideNames, "");
+  advance(400);
   const read = tool("read", { path: "src/app.ts", offset: 2, limit: 30 });
   assert.equal(rows(read).length, 1);
   assert.match(body(read), /^ *read src\/app.ts:2-31$/);
@@ -595,6 +745,7 @@ try {
     for (const expanded of [false, true]) {
       direct.setExpanded(expanded);
       codemode.setExpanded(expanded);
+      now += 160;
       const frames = Array.from({ length: 16 }, () => {
         now += 120;
         for (const tick of timers.values()) tick();
@@ -623,6 +774,7 @@ try {
   assert.match(body(bash), /^ shell +npm test ; echo done/);
   assert.doesNotMatch(body(bash), /bash/);
   bash.setExpanded(true);
+  advance(160);
   assert.equal(timers.size, 1, "parallel visible tools share one timer");
   assert.ok(bash.render(100).join("").includes(themes.highlightCode("echo done", "bash")[0]));
   finish(read, "const answer = 42;");
@@ -673,6 +825,7 @@ try {
   assert.match(body(bash), /Failed/);
   const bashClick = bash.handleMouse({ type: "click", button: "left", x: 5, y: 1, width: 100, height: 3 });
   assert.equal(bashClick?.handled, true);
+  now += 160;
   assert.match(body(bash), /^ *npm test/);
   assert.match(body(bash), /^ {2}echo done/m);
   assert.ok(bash.render(100).join("").includes(themes.highlightCode("npm test", "bash")[0]));
@@ -680,6 +833,7 @@ try {
   assert.equal(bash.commandOnly, true);
   bash.handleMouse({ type: "click", button: "left", x: 5, y: 1, width: 100, height: 3 });
   assert.equal(bash.commandOnly, false);
+  now += 160;
   for (const commandLine of ["npm test", "echo done"]) {
     assert.ok(bash.render(100).join("").includes(themes.theme.style(commandLine, failedStyle)));
   }
@@ -1185,6 +1339,7 @@ try {
   assert.doesNotMatch(body(trace), /[✓✗⊘]|1 failed|1 cancelled/);
   assert.doesNotMatch(body(trace), /script answer|Search failed|const calls/);
   trace.setExpanded(true);
+  now += 160;
   assert.ok(childFrame('search · codex').includes(themes.theme.style("Failed", failedStyle)));
   assert.ok(childFrame('search · codex').includes(themes.theme.style("search · codex", { ...failedStyle, bold: true })));
   assert.match(plain(childFrame('sleep 99')), /sleep 99 +Cancelled {3}$/);
@@ -1322,7 +1477,7 @@ try {
   finish(codeError, "\x1b[38:2::255:0:0mscript failed\x1b[0m", true);
   assert.match(body(codeError), /codemode +script failed +Failed {3}$/);
   const scriptFailure = codeError.render(100).join("");
-  assert.ok(scriptFailure.includes(themes.theme.style("codemode     ", darkMetadata)));
+  assert.ok(scriptFailure.includes(themes.theme.style("codemode     ", failedStyle)));
   assert.ok(scriptFailure.includes(themes.theme.style("Failed", failedStyle)));
   assert.ok(scriptFailure.includes(themes.theme.style("script failed", argumentStyle(themes.theme))));
   assert.doesNotMatch(codeError.render(100).join(""), /\x1b\[38:2/);
@@ -2137,8 +2292,8 @@ try {
     assert.equal(globalThis.setInterval.mock.calls.at(-1).arguments[1], 120, "the compact view returns to its usual cadence");
     wide.setExpanded(true);
     finish(wide, "done", false, { calls: [{ ...child, status: "ok" }] });
-    const settled = wide.render(width);
-    assert.deepEqual(at(1720), settled, "the expanded animation stops after completion");
+    const settled = at(1840);
+    assert.deepEqual(at(1880), settled, "the expanded animation stops after completion");
 
     const failedStyle = failureStyle(themes.theme);
     const contrast = appearance === "dark" ? rgbColor(255, 255, 255) : rgbColor(0, 0, 0);
@@ -2148,6 +2303,7 @@ try {
       assert.doesNotMatch(body(card), /--no-pager/);
       for (const only of [true, false]) {
         card.setExpanded(true, only);
+        now += 160;
         const command = card.render(80).find(line => plain(line).includes("--no-pager"));
         assert.ok(command.includes(revealed("--no-pager")), appearance + ": reveal the omitted flag");
         assert.ok(!command.includes(revealed("--short")));
@@ -2173,6 +2329,7 @@ try {
       assert.ok(collapsed.includes(themes.theme.style(preview, argumentStyle(themes.theme))), `${appearance}: muted command preview`);
       assert.doesNotMatch(collapsed, /\x1b\[48;/);
       call.setExpanded(true);
+      now += 160;
       assert.ok(call.render(100).join("\n").includes(themes.theme.style(command.split("\n")[0], failedStyle)));
     }
     bash.setExpanded(true);

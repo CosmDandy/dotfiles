@@ -202,6 +202,20 @@ try {
       if (failed) assert.match(plain(settled[0]), /child failed/);
     }
   }
+  const interrupted = group(theme.theme, "interrupted", true);
+  interrupted.send(rows, true);
+  const oneDone = rows.map((row, i) => i ? row : { ...row, status: "completed" });
+  interrupted.send(oneDone, true);
+  visible(false);
+  interrupted.send(oneDone.map((row, i) => i === 1 ? { ...row, status: "failed" } : row), true);
+  now += 100;
+  visible(true);
+  await drain();
+  const resumed = interrupted.frame()[0];
+  now += 400;
+  assert.equal(interrupted.frame()[0], resumed, "neither interrupted nor hidden child flashes replay");
+  interrupted.send([], false);
+  now += 400; tick();
   const siblings = ["left", "right"].map(id => group(theme.theme, id, true));
   for (const card of siblings) card.send(rows.slice(0, 1), true);
   assert.notDeepEqual(markers(siblings[0].frame()), markers(siblings[1].frame()), "simultaneous single launches breathe independently");

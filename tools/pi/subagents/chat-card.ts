@@ -301,6 +301,7 @@ export function registerSubagentChat(pi: ExtensionAPI, preview: PreviewTool, tim
   function track(card: Card) {
     const hadActive = active.size > 0;
     if (card.active) {
+      if (hidden) for (const row of card.rows) row.flashUntil = undefined;
       card.phase ??= phase++ * 0.2718;
       active.add(card);
     } else if (active.delete(card) && !hidden && !card.historical && redraw && (card.state === "completed" || card.state === "failed")) {
@@ -530,7 +531,10 @@ export function registerSubagentChat(pi: ExtensionAPI, preview: PreviewTool, tim
       pi.events.on("dotfiles:pane-hidden", value => {
         const wasHidden = hidden;
         hidden = value === true;
-        if (hidden && active.size) dirty = true;
+        if (hidden && active.size) {
+          dirty = true;
+          for (const card of active) for (const row of card.rows) row.flashUntil = undefined;
+        }
         if (!wasHidden || hidden) return;
         if (dirty) refreshAsync();
         for (const card of active) fillCommands(card);
@@ -593,7 +597,7 @@ export function registerSubagentChat(pi: ExtensionAPI, preview: PreviewTool, tim
     }
     return component(card, theme, options.outputPad);
   });
-  return (management: ToolRenderers): ToolRenderers => {
+  function wrap(management: ToolRenderers): ToolRenderers {
     const isLaunch = (args?: { action?: string }) => !args?.action;
     return {
       renderShell: "self",
@@ -619,5 +623,6 @@ export function registerSubagentChat(pi: ExtensionAPI, preview: PreviewTool, tim
         return { render: () => [], invalidate() {} };
       },
     };
-  };
+  }
+  return { wrap, repaint };
 }
