@@ -40,7 +40,7 @@
       }
     }
   },
-  "defaultTools": ["+codemode"],
+  "defaultTools": ["+codemode", "+grep", "+find", "+ls"],
   "doubleEscapeAction": "none",
   "notices": {
     "cacheMisses": false,

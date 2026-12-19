@@ -11,6 +11,7 @@ jq -e --slurpfile defaults "$defaults" '
   then error("Expected a Pi settings object")
   else .
   end
+  | if .defaultTools == ["+codemode"] then .defaultTools = $defaults[0].defaultTools else . end
   | $defaults[0].subagents as $managed
   | ($managed * (.subagents // {})
      # Migrate only the old managed tool lists.

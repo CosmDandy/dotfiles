@@ -71,6 +71,7 @@ in
     ".pi/agent/extensions/solarized-status.ts".source = link "tools/pi/extensions/solarized-status.ts";
     ".pi/agent/extensions/compaction.ts".source = link "tools/pi/extensions/compaction.ts";
     ".pi/agent/extensions/compact-tools.ts".source = link "tools/pi/extensions/compact-tools.ts";
+    ".pi/agent/extensions/bash-batch.ts".source = link "tools/pi/extensions/bash-batch.ts";
     ".pi/agent/extensions/work-mode.ts".source = link "tools/pi/extensions/work-mode.ts";
     ".pi/agent/subagent-package".source = "${piTools.subagents}/lib/node_modules";
     ".pi/agent/agents".source = link "tools/pi/agents";

@@ -17,6 +17,20 @@ test("includes the idle timeout and terminal progress in a fresh profile", () =>
   assert.ok(settings.subagents.modelScope.allow.includes("litellm/gpt-6.3-astra"));
 });
 
+test("adds search tools to the managed profile without replacing custom tool choices", t => {
+  const directory = mkdtempSync(join(tmpdir(), "pi-tools-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const path = join(directory, "settings.json");
+  const managed = ["+codemode", "+grep", "+find", "+ls"];
+  assert.deepEqual(JSON.parse(readFileSync(defaultsPath)).defaultTools, managed);
+  for (const tools of [["+codemode"], ["bash", "read"], []]) {
+    writeFileSync(path, JSON.stringify({ defaultTools: tools }));
+    const result = spawnSync("bash", [script, defaultsPath, path], { encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(readFileSync(path)).defaultTools, tools[0] === "+codemode" ? managed : tools);
+  }
+});
+
 test("upgrades the old managed agent tool lists, preserving other settings", t => {
   const directory = mkdtempSync(join(tmpdir(), "pi-subagents-settings-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));

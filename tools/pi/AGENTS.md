@@ -121,8 +121,14 @@ Never guess targets or fall back to whole-note edits. Report `staged` as queued,
 
 Each of these cost real turns; they are the mistakes I actually repeat.
 
-- For a single operation, call a directly available tool. Use Codemode to run
-  independent calls in parallel or filter and combine their results.
+- Prefer direct tools: grep for content (literal: true for exact text), find for
+  globs, ls for directories. Bash supports any command; for literal text use
+  `rg -F -- 'text'`. Use regex when the pattern needs it.
+- Prefer bash_batch when available for independent shell commands. Check each
+  result; retry only failed work after checking for side effects.
+- Use Codemode for mixed calls, chaining or filtering. Prefer storing data over
+  re-parsing code with eval. String.raw preserves backslashes, not shell quoting;
+  template interpolation still runs.
 - Keep complex shell or Python logic in one standalone script and check its syntax
   before execution. Avoid nesting JavaScript, shell, Python, and SSH quoting.
 - In zsh, a glob matching nothing is a hard error, not an empty list. Quote the
@@ -133,6 +139,8 @@ Each of these cost real turns; they are the mistakes I actually repeat.
 - Files: Edit for a change, sed for the same change across many files, a script for
   generated content; Read with offset/limit for a known file, Grep to find. Never a
   heredoc or `cat` to write a repo file.
+- After an Edit mismatch, re-read the affected region. Use short unique anchors,
+  include nearby context for duplicates, and merge overlapping changes.
 - Ad-hoc Python runs from stdin, no file: `uv run - <<'PY'` with PEP 723 deps in the
   header, never bare `python3` or `pip` (the system interpreter lacks the packages). A
   quoted `'PY'` heredoc needs no escaping, which a nested `python -c` does.

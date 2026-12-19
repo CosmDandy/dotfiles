@@ -4,15 +4,27 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+const batch = fileURLToPath(new URL('../extensions/bash-batch.ts', import.meta.url));
+const { defaultTools } = JSON.parse(readFileSync(new URL('../settings.json', import.meta.url)));
 
 const fixtureProvider = `
 import { createAssistantMessageEventStream } from '@earendil-works/pi-ai';
 export default function(pi) {
+  pi.on('tool_call', event => {
+    if (event.toolName === 'bash' && event.input.command === 'printf blocked') {
+      return { block: true, reason: 'Blocked by fixture' };
+    }
+  });
   pi.registerProvider('fixture', {
     baseUrl: 'http://127.0.0.1:1', apiKey: 'fixture', api: 'fixture',
     models: [{ id: 'local', name: 'Local', reasoning: false, input: ['text'], contextWindow: 100000,
       maxTokens: 1000, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }],
     streamSimple(_model, context) {
+      for (const name of ['read', 'bash', 'edit', 'write', 'grep', 'find', 'ls', 'codemode', 'bash_batch']) {
+        if (!pi.getActiveTools().includes(name)) throw new Error('Missing tool: ' + name);
+      }
       const stream = createAssistantMessageEventStream();
       const calls = context.messages.some(message => message.role === 'toolResult')
         ? [] : JSON.parse(process.env.FIXTURE_CALLS);
@@ -40,10 +52,10 @@ function run(t, calls, settings = {}) {
   mkdirSync(agentDir);
   mkdirSync(sessionDir);
   writeFileSync(extension, fixtureProvider);
-  writeFileSync(join(agentDir, 'settings.json'), JSON.stringify(settings));
+  writeFileSync(join(agentDir, 'settings.json'), JSON.stringify({ defaultTools, ...settings }));
   const child = spawnSync(process.env.PI_TEST_BIN ?? 'pi', [
     '--offline', '--no-mcp', '--no-extensions', '--no-context-files', '--session-dir', sessionDir,
-    '-e', 'builtin:codemode', '-e', extension, '--tools', 'bash,codemode', '--model', 'fixture/local', '-p', 'Test shell outcomes.',
+    '-e', 'builtin:codemode', '-e', extension, '-e', batch, '--model', 'fixture/local', '-p', 'Test shell outcomes.',
   ], { cwd: dir, timeout: 15000, encoding: 'utf8', env: {
     HOME: dir, PATH: process.env.PATH, PI_CODING_AGENT_DIR: agentDir, PI_TELEMETRY: '0', FIXTURE_CALLS: JSON.stringify(calls),
   } });
@@ -54,6 +66,56 @@ function run(t, calls, settings = {}) {
   return Object.fromEntries(rows.map(row => row.message).filter(message => message?.role === 'toolResult')
     .map(message => [message.toolCallId, message]));
 }
+
+test('managed defaults expose direct searches and preserve Bash and Codemode', t => {
+  const messages = run(t, [
+    call('grep', 'grep', { pattern: 'registerProvider(', literal: true, path: 'fixture.ts' }),
+    call('find', 'find', { pattern: '*.ts' }),
+    call('ls', 'ls', { path: '.' }),
+    call('bash', 'bash', { command: 'printf ok | tr a-z A-Z' }),
+    call('codemode', 'codemode', { code: 'return eval("6 * 7")' }),
+  ]);
+  for (const name of ['grep', 'find', 'ls', 'bash', 'codemode']) assert.equal(messages[name].isError, false, name);
+  assert.match(messages.grep.content[0].text, /registerProvider\(/);
+  assert.match(messages.find.content[0].text, /fixture.ts/);
+  assert.match(messages.ls.content[0].text, /fixture.ts/);
+  assert.match(messages.bash.content[0].text, /OK/);
+  assert.match(messages.codemode.content.map(block => block.text).join('\n'), /\b42\b/);
+});
+
+test('batch preserves independent outcomes and input order even on partial failure', t => {
+  const { batch } = run(t, [call('batch', 'bash_batch', { commands: [
+    { command: 'sleep 0.2; printf "%s" \'a(b\'' },
+    { command: 'printf bad >&2; exit 7' },
+    { command: 'sleep 30', timeout: 0.1 },
+    { command: 'printf done' },
+  ] })]);
+  assert.equal(batch.isError, true);
+  assert.match(batch.content[0].text, /\[1\] exit 0\na\(b.*\[2\] exit 7\nbad.*\[3\] timeout.*\[4\] exit 0\ndone/s);
+  assert.deepEqual(batch.details.calls.map(call => call.shellOutcome), [
+    { kind: 'exit', exitCode: 0 }, { kind: 'exit', exitCode: 7 }, { kind: 'timeout' }, { kind: 'exit', exitCode: 0 },
+  ]);
+});
+
+test('batch respects Bash hooks and executes a successful sibling only once', t => {
+  const { batch } = run(t, [call('batch', 'bash_batch', { commands: [
+    { command: 'printf blocked' }, { command: 'printf once >> count' },
+  ] })]);
+  assert.equal(batch.isError, true);
+  assert.match(batch.content[0].text, /Blocked by fixture/);
+  assert.deepEqual(batch.details.calls.map(call => call.isError), [true, false]);
+  assert.equal(batch.nestedCalls.calls.length, 2);
+});
+
+test('batch shares the preview without hiding later results', t => {
+  const { batch } = run(t, [call('batch', 'bash_batch', { commands: [
+    { command: 'printf "%040000d" 0' }, { command: 'printf still-visible' },
+  ] })]);
+  assert.equal(batch.isError, false);
+  assert.deepEqual(batch.details.calls.map(call => call.previewTruncated), [true, false]);
+  assert.match(batch.content[0].text, /preview truncated.*still-visible/s);
+  assert.ok(Buffer.byteLength(batch.content[0].text) < 30000);
+});
 
 const manyBytes = 'printf "%0600d" 0';
 
