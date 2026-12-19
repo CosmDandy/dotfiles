@@ -148,6 +148,94 @@ for (const appearance of ['dark', 'light']) test(`${appearance}: stream effects 
 });
 
 for (const appearance of ['dark', 'light']) {
+  test(appearance + ': code wave lands only on the copied block and leaves the gutter clean', async t => {
+    const { ui, term, transcript, update, finish, draw, visibleWidth, chat } = await fixture(appearance, 48);
+    t.after(() => ui.stop());
+    let now = 0;
+    t.mock.method(performance, 'now', () => now);
+    transcript.setScrollbar('always');
+    const code = 'const a = 123;\nconsole.log(a);';
+    const fence = String.fromCharCode(96).repeat(3);
+    const block = [fence + 'js', code, fence].join('\n');
+    await update(text(block + '\n\n' + block));
+    await finish();
+    const frame = () => { draw(); return ui.getScreenLines(); };
+    const idle = frame();
+    const rows = idle.map(strip);
+    const head = rows.findLastIndex(line => line.includes('─ js ─'));
+    const foot = rows.findLastIndex(line => line.includes('⧉'));
+    assert.ok(head > 0 && foot === head + 3);
+    assert.equal(rows.filter(line => line.includes('⧉')).length, 2);
+    assert.ok(!chat.render(47).join('').includes('⧉'));
+    assert.doesNotMatch(idle[head + 1], /\x1b\[48;/);
+    assert.ok(new Set(idle[head + 1].match(/\x1b\[38;[\d;]+m/g)).size > 1);
+    const click = async y => {
+      for (const release of [false, true]) ui.handleSelectionMouseEvent({ button: 0, x: 1, y, release });
+      await Promise.resolve();
+      return frame();
+    };
+    const flashes = [];
+    ui.flash = s => flashes.push(s);
+    ui.copySelection = async s => { assert.equal(s, code); return true; };
+    const first = await click(foot);
+    assert.notEqual(first[head], idle[head]);
+    assert.deepEqual(first.map(strip), rows);
+    assert.equal(ui.hasActiveSelection(), false);
+    now = 740;
+    const wave = frame();
+    assert.deepEqual(wave.slice(0, head), idle.slice(0, head));
+    assert.equal(strip(wave[head + 1]), '│' + rows[head + 1].slice(1));
+    assert.ok(wave.every(line => visibleWidth(line) <= term.columns));
+    now = 1100;
+    const check = frame();
+    assert.equal(strip(check[foot]), rows[foot].replace('⧉', '✓'));
+    assert.deepEqual(check.slice(0, foot), idle.slice(0, foot));
+    now = 2300;
+    assert.deepEqual(frame(), idle);
+    assert.deepEqual(flashes, []);
+    ui.copySelection = async () => 'Unavailable';
+    assert.deepEqual(await click(head + 1), idle);
+    assert.deepEqual(flashes, ['Unavailable']);
+    let resolve;
+    ui.copySelection = () => new Promise(done => { resolve = done; });
+    await click(head);
+    ui.resetTextSelection();
+    resolve(true);
+    await Promise.resolve();
+    assert.deepEqual(frame(), idle);
+    ui.copySelection = async () => true;
+    await click(head + 2);
+    term.columns = 14;
+    now += 1100;
+    const narrow = frame();
+    assert.ok(narrow.every(line => !line.includes('✓') && visibleWidth(line) <= term.columns));
+    assert.equal(ui.codeWave, undefined);
+  });
+
+  test(appearance + ': a zero-padding copy wave tints only the first grapheme', async t => {
+    const { ui, mode, draw, update, finish } = await fixture(appearance, 32);
+    t.after(() => ui.stop());
+    let now = 0;
+    t.mock.method(performance, 'now', () => now);
+    mode.streamingComponent.setOutputPad(0);
+    const fence = String.fromCharCode(96).repeat(3);
+    await update(text([fence, '界example', fence].join('\n')));
+    await finish();
+    const idle = ui.getScreenLines();
+    const row = idle.findIndex(line => strip(line).startsWith('界'));
+    assert.ok(row >= 0);
+    ui.copySelection = async () => true;
+    for (const release of [false, true]) ui.handleSelectionMouseEvent({ button: 0, x: 0, y: row, release });
+    await Promise.resolve();
+    now = 825;
+    draw();
+    const lit = ui.getScreenLines()[row];
+    assert.equal(strip(lit), strip(idle[row]));
+    const color = (line, glyph) => line.split(glyph)[0].match(/\x1b\[38;[\d;]+m/g)?.at(-1);
+    assert.notEqual(color(lit, '界'), color(idle[row], '界'));
+    assert.equal(color(lit, 'example'), color(idle[row], 'example'));
+  });
+
   test(appearance + ': commentary light stays on the last four margin cells', async t => {
     const { ui, update, draw, finish, chat } = await fixture(appearance);
     t.after(() => ui.stop());
