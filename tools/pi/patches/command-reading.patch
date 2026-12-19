@@ -14,7 +14,7 @@
  			return { handled: true };
  		});
  	}
-@@ -225,6 +226,21 @@
+@@ -225,6 +226,20 @@
  
  	get isHidden(): boolean {
  		return this.hideComponent;
@@ -30,64 +30,67 @@
 +		const source = this.rendererState.commandSource;
 +		const header = this.commandHeader;
 +		if (!source || !header || this.isPartial) return true;
-+		const prefix = this.toolName === "codemode" ? "codemode · " : "shell · ";
-+		const shown = header.startsWith(prefix) ? header.slice(prefix.length) : header;
++		const shown = header.replace(/^(?:shell|codemode|sh|cm) +/, "");
 +		return shown !== source && !shown.startsWith(source + " · ") && !shown.startsWith(source + "  ");
  	}
  
  	get commandOnly(): boolean {
-@@ -266,15 +282,23 @@
+@@ -234,6 +249,7 @@
+ 	setExpanded(expanded: boolean, commandOnly = false): void {
+ 		this.expanded = expanded;
+ 		this.rendererState.commandOnly = expanded && commandOnly && !!this.rendererState.commandView;
++		if (!this.commandOnly) this.rendererState.commandRow = undefined;
+ 		this.updateDisplay();
+ 	}
+ 
+@@ -261,25 +277,27 @@
+ 	override invalidate(): void {
+ 		super.invalidate();
+ 		this.updateDisplay();
++	}
++
++	joinPrevious = false;
++
++	get compactCommand(): boolean {
++		return !!this.rendererState.commandView && !this.expanded && !this.hideComponent;
++	}
++
++	get commandRow(): number {
++		return this.rendererState.commandRow ?? 0;
+ 	}
+ 
  	groupSize = 1;
  	groupOpen = false;
- 	groupCalls?: unknown[];
-+	private groupPrograms?: Set<string>;
+-	groupCalls?: unknown[];
  
  	setGroupLeader(leader?: ToolExecutionComponent): void {
  		this.groupSize = 1;
- 		this.groupCalls = undefined;
-+		this.groupPrograms = undefined;
- 		const calls = this.rendererState.codemodeCalls;
+-		this.groupCalls = undefined;
+-		const calls = this.rendererState.codemodeCalls;
  		if (leader && leader !== this) {
  			leader.groupSize++;
  			if (!leader.groupOpen) this.groupSize = 0;
--			if (calls && this.rendererState.commandRank === undefined) {
-+			if (this.rendererState.commandRank !== undefined) {
-+				const names = leader.groupPrograms ??= new Set<string>(leader.rendererState.commandPrograms);
-+				for (const program of this.rendererState.commandPrograms ?? []) {
-+					if (names.size >= 4) break;
-+					names.add(program);
-+				}
-+			} else if (calls) {
- 				leader.groupCalls ??= [...leader.rendererState.codemodeCalls];
- 				for (const call of calls) leader.groupCalls.push(call);
- 			}
-@@ -288,6 +312,16 @@
- 		return this.rendererState.commandRank ?? (this.rendererState.foldConsecutive ? this.toolName : undefined);
+-			if (calls) {
+-				leader.groupCalls ??= [...leader.rendererState.codemodeCalls];
+-				for (const call of calls) leader.groupCalls.push(call);
+-			}
+ 		}
+-		this.rendererState.showGroupCalls = leader !== this && !!leader?.groupOpen;
  	}
  
-+	private commandGroupTitle(width: number): string {
-+		const label = "… " + this.groupSize + " calls";
-+		const names = Array.from(this.groupPrograms ?? []);
-+		for (let count = Math.min(3, names.length); count; count--) {
-+			const title = label + " · " + names.slice(0, count).join(", ") + (count < names.length ? ", …" : "");
-+			if (title.length + this.outputPad <= width) return title;
-+		}
-+		return label;
-+	}
-+
- 	override render(width: number): readonly string[] {
+ 	get groupKey(): string | undefined {
+@@ -292,9 +310,7 @@
  		if (!this.groupSize) return [];
  		if (this.groupSize === 1) return this.renderTool(width);
-@@ -295,7 +329,7 @@
- 		this.rendererState.showGroupCalls = this.groupOpen;
- 		const summary = this.groupCalls && this.rendererState.groupSummary?.(this.groupCalls);
- 		const header = this.rendererState.commandRank !== undefined
--			? theme.style("… " + this.groupSize + " calls", this.rendererState.groupStyle ?? { fg: "dim" })
-+			? theme.style(this.commandGroupTitle(width), this.rendererState.groupStyle ?? { fg: "dim" })
- 			: theme.style(label, { fg: "toolTitle", bold: true }) + theme.style(" ×" + this.groupSize + (summary ? " · " : ""), this.rendererState.groupStyle ?? { fg: "dim" }) + (summary || "");
+ 		const label = this.toolName.replace(/^mcp__/, "").replaceAll("__", " · ");
+-		this.rendererState.showGroupCalls = this.groupOpen;
+-		const summary = this.groupCalls && this.rendererState.groupSummary?.(this.groupCalls);
+-		const header = theme.style(label, { fg: "toolTitle", bold: true }) + theme.style(" ×" + this.groupSize + (summary ? " · " : ""), this.rendererState.groupStyle ?? { fg: "dim" }) + (summary || "");
++		const header = theme.style(label, { fg: "toolTitle", bold: true }) + theme.style(" ×" + this.groupSize, this.rendererState.groupStyle ?? { fg: "dim" });
  		const lines = ["", truncateToWidth(" ".repeat(this.outputPad) + header, width)];
  		return this.groupOpen ? lines.concat(this.renderTool(width)) : lines;
-@@ -310,6 +344,7 @@
+ 	}
+@@ -308,13 +324,14 @@
  		if (this.hasRendererDefinition() && this.getRenderShell() === "self") {
  			const contentLines = this.selfRenderContainer.render(width);
  			this.selfRenderHeight = contentLines.length;
@@ -95,6 +98,28 @@
  			if (contentLines.length === 0 && this.imageComponents.length === 0) {
  				return [];
  			}
+ 
+ 			const lines: string[] = [];
+ 			if (contentLines.length > 0) {
+-				lines.push("");
++				if (!this.joinPrevious) lines.push("");
+ 				// Append in a loop: spreading hundreds of thousands of wrapped lines exceeds V8's argument limit.
+ 				for (const line of contentLines) lines.push(line);
+ 			}
+@@ -345,10 +362,11 @@
+ 			event = { ...event, y: event.y - 2, height: event.height - 2 };
+ 		}
+ 		if (!this.hasRendererDefinition() || this.getRenderShell() !== "self") return super.handleMouse(event);
+-		if (event.y <= 0 || event.y > this.selfRenderHeight) return undefined;
++		const y = event.y - (this.joinPrevious ? 0 : 1);
++		if (y < 0 || y >= this.selfRenderHeight) return undefined;
+ 		return this.selfRenderContainer.handleMouse({
+ 			...event,
+-			y: event.y - 1,
++			y,
+ 			height: this.selfRenderHeight,
+ 		});
+ 	}
 --- a/packages/coding-agent/src/modes/interactive/vim-transcript.ts
 +++ b/packages/coding-agent/src/modes/interactive/vim-transcript.ts
 @@ -11,6 +11,7 @@
@@ -137,28 +162,30 @@
  		this.detail = undefined;
  	}
  
-@@ -381,24 +389,81 @@
+@@ -381,24 +389,82 @@
  		}
  	}
  
 -	private anchorOpening(tool: ToolBlock): void {
+-		const viewport = this.viewport();
+-		if (!viewport) return;
+-		viewport.scrollTo(viewport.scrollTop, { disableFollow: true });
 +	private headerRow(item: Position): number {
 +		const tool = item.block;
 +		return item.row + item.first + (tool instanceof ToolExecutionComponent && tool.groupOpen && tool.groupSize > 1 ? 2 : 0);
 +	}
 +
 +	private anchorOpening(tool: ToolBlock, first = true): void {
- 		const viewport = this.viewport();
--		if (!viewport) return;
--		viewport.scrollTo(viewport.scrollTop, { disableFollow: true });
++		const viewport = this.viewport();
  		const item = this.positionOf(tool);
 -		if (!item) return;
 -		const groupRows = tool instanceof ToolExecutionComponent && tool.groupOpen && tool.groupSize > 1 ? 2 : 0;
 -		const screenRow = item.row + item.first + groupRows - viewport.scrollTop;
 -		this.opening = { tool, screenRow: Math.max(0, screenRow) };
 +		if (!viewport || !item) return;
-+		const screenRow = Math.max(0, this.headerRow(item) - viewport.scrollTop);
-+		if (first) this.origins.set(tool, { row: screenRow, revision: viewport.scrollRevision, follow: viewport.isFollowingEnd });
++		const row = this.headerRow(item) - viewport.scrollTop;
++		const screenRow = Math.max(0, row + (tool instanceof ToolExecutionComponent ? tool.commandRow : 0));
++		if (first) this.origins.set(tool, { row, revision: viewport.scrollRevision, follow: viewport.isFollowingEnd });
 +		else if (this.origins.get(tool)?.revision !== viewport.scrollRevision) this.origins.delete(tool);
 +		viewport.scrollTo(viewport.scrollTop, { disableFollow: true });
 +		this.opening = { tool, screenRow };
@@ -228,7 +255,7 @@
  		return result;
  	}
  
-@@ -508,7 +573,7 @@
+@@ -508,7 +574,7 @@
  			} else if (key("escape") && detail.anchor) detail.anchor = undefined;
  			else if (key("right") && item.block instanceof ToolExecutionComponent && item.block.commandOnly && !detail.anchor) {
  				item.block.setExpanded(true);
@@ -237,7 +264,7 @@
  				this.revealPending = true;
  			} else if (key("escape") || key("return") || key("left")) {
  				this.closeDetail();
-@@ -531,7 +596,7 @@
+@@ -531,7 +597,7 @@
  				this.detail.wasExpanded = item.block.isExpanded;
  				if (item.block instanceof ToolExecutionComponent) {
  					this.detail.wasCommandOnly = item.block.commandOnly;
@@ -246,23 +273,29 @@
  				} else item.block.setExpanded(true);
  				this.anchorOpening(item.block);
  			}
-@@ -551,6 +616,7 @@
+@@ -551,14 +617,20 @@
  			this.editPreviews.clear();
  		}
  		const selected = this.focused ? this.selected : undefined;
 +		this.hasExpandedTools = false;
  		let leader: ToolExecutionComponent | undefined;
- 		const commands: { tool: ToolExecutionComponent; rank: number }[] = [];
- 		const flushCommands = () => {
-@@ -574,6 +640,7 @@
++		let previousCommand = false;
+ 		for (const child of this.children) {
+ 			if (isTool(child)) child.setResultHidden(selected !== undefined && child !== this.detail?.block);
+ 			if (!(child instanceof ToolExecutionComponent)) {
+-				if (leader && child instanceof AssistantMessageComponent && !child.render(width).length) continue;
++				if ((leader || previousCommand) && child instanceof AssistantMessageComponent && !child.render(width).length) continue;
  				leader = undefined;
++				previousCommand = false;
  				continue;
  			}
 +			if (child.isExpanded) this.hasExpandedTools = true;
++			child.joinPrevious = previousCommand && child.compactCommand;
++			previousCommand = child.compactCommand;
  			const key = selected ? undefined : child.groupKey;
- 			if (typeof key === "number") {
- 				leader = undefined;
-@@ -599,13 +666,14 @@
+ 			if (!leader || !key || leader.groupKey !== key) leader = key ? child : undefined;
+ 			child.setGroupLeader(leader);
+@@ -576,13 +648,15 @@
  			// The expanded layout must set the new scroll limit before anchoring to the header.
  			queueMicrotask(() => {
  				const viewport = this.viewport();
@@ -275,9 +308,10 @@
 -				else if (this.focused) this.reveal();
 +				const item = opening && this.positionOf(opening.tool);
 +				if (opening && item && viewport && (opening.closing || opening.tool.isExpanded)) {
-+					const visible = opening.closing ? 1 : Math.min(6, item.lines.length - item.first, viewport.viewportHeight);
++					const offset = opening.tool instanceof ToolExecutionComponent ? opening.tool.commandRow : 0;
++					const visible = opening.closing ? 1 : Math.min(6, item.lines.length - item.first - offset, viewport.viewportHeight);
 +					const row = Math.min(opening.screenRow, Math.max(0, viewport.viewportHeight - visible));
-+					viewport.scrollTo(this.headerRow(item) - row, { disableFollow: !opening.follow });
++					viewport.scrollTo(this.headerRow(item) + offset - row, { disableFollow: !opening.follow });
 +					const origin = this.origins.get(opening.tool);
 +					if (origin) origin.revision = viewport.scrollRevision;
 +				} else if (this.focused) this.reveal();

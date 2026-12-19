@@ -1,7 +1,7 @@
 import { basename } from "node:path";
 import { sliceByColumn, visibleWidth } from "@earendil-works/pi-tui";
 
-export type CommandPreview = { program?: string; text: string; brief: string; scope: string; priority?: string[]; change?: boolean; target?: boolean };
+export type CommandPreview = { text: string; brief: string; scope: string; priority?: string[]; change?: boolean; target?: boolean };
 
 const programs = new Set(`
   git gh glab docker docker-compose podman nerdctl crictl ctr buildctl skopeo
@@ -173,8 +173,7 @@ export function commandPreview(words: string[], remote?: (command: string) => Co
   const prefix = [...words.slice(0, i), program];
   if (program === "ssh") {
     const opaque = prefix.join(" ") + " …";
-    const preview = remote && ssh((raw ?? words).slice(i + 1), prefix, remote);
-    return { ...(preview ?? { text: opaque, brief: opaque, scope: "" }), program };
+    return (remote && ssh((raw ?? words).slice(i + 1), prefix, remote)) ?? { text: opaque, brief: opaque, scope: "" };
   }
   const search = program === "rg" || program === "grep";
   const kube = program === "kubectl", helm = program === "helm", git = program === "git";
@@ -298,6 +297,6 @@ export function commandPreview(words: string[], remote?: (command: string) => Co
     brief.push(word);
   }
   const file = filePrograms.has(program) && fileArgs(program, brief.slice(prefix.length));
-  return { program, text: text.join(" "), brief: (file ? [...prefix, ...file] : brief).join(" "), target: Boolean(file), scope: [context, scope].filter(Boolean).join("/"),
+  return { text: text.join(" "), brief: (file ? [...prefix, ...file] : brief).join(" "), target: Boolean(file), scope: [context, scope].filter(Boolean).join("/"),
     priority, change: (docker || compose || git || kube || helm || terraform || systemd) && changes.has(action) };
 }

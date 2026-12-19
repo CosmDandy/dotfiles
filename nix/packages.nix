@@ -42,7 +42,6 @@ let
                   ../tools/pi/patches/bash-snapshot.patch
                   ../tools/pi/patches/tool-delta.patch
                   ../tools/pi/patches/command-view.patch
-                  ../tools/pi/patches/command-folding.patch
                   ../tools/pi/patches/command-reading.patch
                 ];
               }
