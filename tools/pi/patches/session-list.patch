@@ -151,3 +151,33 @@
  			onLoaded(info, index);
  			return info;
  		},
+--- a/packages/coding-agent/src/modes/interactive/components/session-selector.ts
++++ b/packages/coding-agent/src/modes/interactive/components/session-selector.ts
+@@ -278,2 +278,3 @@
+ 	private allSessions: SessionInfo[] = [];
++	private previousQuery = "";
+ 	private filteredSessions: FlatSessionNode[] = [];
+@@ -361,3 +362,4 @@
+ 		this.allSessions = sessions;
++		this.previousQuery = "";
+ 		this.showCwd = showCwd;
+ 		this.filterSessions(this.searchInput.getValue());
+@@ -381,4 +383,17 @@
+ 	private filterSessions(query: string): void {
+ 		const trimmed = query.trim();
++		const previous = this.previousQuery;
++		this.previousQuery = trimmed.startsWith("re:") || trimmed.includes('"') ? "" : trimmed;
++		let candidates = this.allSessions;
++		if (
++			previous &&
++			this.filteredSessions.length < candidates.length &&
++			this.previousQuery.length > previous.length &&
++			this.previousQuery.startsWith(previous) &&
++			trimmed.toLowerCase().startsWith(previous.toLowerCase())
++		) {
++			const matches = new Set(this.filteredSessions.map((node) => node.session));
++			candidates = candidates.filter((session) => matches.has(session));
++		}
+ 		const nameFiltered =
+-			this.nameFilter === "all" ? this.allSessions : this.allSessions.filter((session) => hasSessionName(session));
++			this.nameFilter === "all" ? candidates : candidates.filter((session) => hasSessionName(session));

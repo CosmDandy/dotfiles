@@ -45,10 +45,11 @@ index e86373a..b096c9c 100644
  /**
   * Component that renders a complete assistant message
   */
-@@ -105,17 +124,47 @@ export class AssistantMessageComponent extends Container {
+@@ -105,17 +124,56 @@ export class AssistantMessageComponent extends Container {
  		}
  	}
  
++	private commentaryFrame?: { width: number; bar: string; rows: Map<string, string> };
 +	afterTools = false;
 +
 +	get hasAnswer(): boolean {
@@ -71,6 +72,8 @@ index e86373a..b096c9c 100644
  			const zoned = [...lines];
 -			zoned[0] = OSC133_ZONE_START + zoned[0];
 -			zoned[zoned.length - 1] = OSC133_ZONE_END + OSC133_ZONE_FINAL + zoned[zoned.length - 1];
++			const previous = this.commentaryFrame;
++			this.commentaryFrame = undefined;
 +			let divided = false;
 +			for (const { kind, markdown } of this.markdownSlots) {
 +				if (kind === "thinking") continue;
@@ -79,8 +82,14 @@ index e86373a..b096c9c 100644
 +				if (start === undefined || !rows.length) continue;
 +				if (kind === "commentary") {
 +					const bar = theme.style("┃", { fg: mixColors(theme.colors.customMessageBg, theme.colors.mdCode, 0.38, "srgb") });
++					const cached = previous?.width === width && previous.bar === bar ? previous.rows : undefined;
++					if (this.isStreaming) {
++						this.commentaryFrame ??= { width, bar, rows: new Map() };
++					}
 +					for (const [i, row] of rows.entries()) {
-+						zoned[start + i] = compositeTuiLine(row, bar, 0, 1, width);
++						const decorated = cached?.get(row) ?? compositeTuiLine(row, bar, 0, 1, width);
++						this.commentaryFrame?.rows.set(row, decorated);
++						zoned[start + i] = decorated;
 +					}
 +				} else if (this.afterTools && !divided && start > 0) {
 +					const pad = " ".repeat(this.outputPad);
@@ -96,17 +105,18 @@ index e86373a..b096c9c 100644
  			transferCopyRows(lines, zoned);
  			this.zoneLines = { source: lines, lines: zoned };
  		}
-@@ -125,6 +174,9 @@ export class AssistantMessageComponent extends Container {
+@@ -125,6 +183,10 @@ export class AssistantMessageComponent extends Container {
  	updateContent(message: AssistantMessage, isStreaming = this.isStreaming): void {
  		this.lastMessage = message;
  		this.isStreaming = isStreaming;
 +		this.zoneLines = undefined;
++		if (!isStreaming) this.commentaryFrame = undefined;
 +		this.hasToolCalls = message.content.some((c) => c.type === "toolCall");
 +		const completed = !this.hasToolCalls && message.stopReason === "stop";
  
  		// Clear content container
  		this.contentContainer.clear();
-@@ -158,12 +210,16 @@ export class AssistantMessageComponent extends Container {
+@@ -158,12 +220,16 @@ export class AssistantMessageComponent extends Container {
  				// Assistant text messages with no background - trim the text
  				// Set paddingY=0 to avoid extra spacing before tool executions
  				const text = content.text.trim();
@@ -125,7 +135,7 @@ index e86373a..b096c9c 100644
  								transform: createMarkdownTransform(
  									"assistant",
  									() => this.isStreaming,
-@@ -242,14 +298,12 @@ export class AssistantMessageComponent extends Container {
+@@ -242,14 +308,12 @@ export class AssistantMessageComponent extends Container {
  		// Check if incomplete/failed - show after partial content.
  		// For aborted/error tool calls, tool execution components show the error.
  		// Length stops can happen before a tool call is complete, so surface them here too.

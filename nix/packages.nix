@@ -29,6 +29,7 @@ let
                   ../tools/pi/patches/boundary-projection.patch
                   ../tools/pi/patches/session-truncation.patch
                   ../tools/pi/patches/session-list.patch
+                  ../tools/pi/patches/session-search-cache.patch
                   ../tools/pi/patches/tool-discovery.patch
                   (pkgs.replaceVars ../tools/pi/patches/tool-binaries.patch {
                     piFdBin = "${pkgs.lib.getBin pkgs.fd}/bin";

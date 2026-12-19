@@ -1,0 +1,60 @@
+--- a/packages/coding-agent/src/core/session-manager.ts
++++ b/packages/coding-agent/src/core/session-manager.ts
+@@ -30,6 +30,7 @@
+ import { basename, dirname, join, resolve } from "path";
+ import { createInterface } from "readline";
+ import { StringDecoder } from "string_decoder";
++import { constants as zlib, zstdCompressSync, zstdDecompressSync } from "node:zlib";
+ import { APP_NAME, getAgentDir as getDefaultAgentDir, getSessionsDir } from "../config.ts";
+ import { normalizePath, pathsEqual, resolvePath } from "../utils/paths.ts";
+ import {
+@@ -803,7 +804,8 @@
+ }
+ 
+ const SESSION_INFO_CACHE_BYTES = 8 * 1024 * 1024;
+-const sessionInfoCache = new Map<string, { fingerprint: string; info: SessionInfo; bytes: number }>();
++type PackedText = { data: Uint8Array; size: number };
++const sessionInfoCache = new Map<string, { fingerprint: string; info: SessionInfo; packed?: PackedText; bytes: number }>();
+ let sessionInfoBytes = 0;
+ 
+ function sessionFingerprint(stats: BigIntStats): string | undefined {
+@@ -821,6 +823,16 @@
+ 		if (typeof value === "string") bytes += 2 * value.length;
+ 	}
+ 	if (bytes > SESSION_INFO_CACHE_BYTES) return;
++	let packed: PackedText | undefined;
++	const text = info.allMessagesText;
++	if (text.length >= 16384 && text !== info.firstMessage) {
++		const buffer = zstdCompressSync(Buffer.from(text, "utf16le"), { params: { [zlib.ZSTD_c_compressionLevel]: 1 } });
++		if (buffer.length < text.length * 2) {
++			packed = { data: Uint8Array.from(buffer), size: text.length * 2 };
++			bytes -= packed.size - packed.data.length;
++			info = { ...info, allMessagesText: "" };
++		}
++	}
+ 	const previous = sessionInfoCache.get(key);
+ 	if (previous) {
+ 		sessionInfoBytes -= previous.bytes;
+@@ -831,7 +843,7 @@
+ 		sessionInfoCache.delete(path);
+ 		sessionInfoBytes -= entry.bytes;
+ 	}
+-	sessionInfoCache.set(key, { fingerprint, info: structuredClone(info), bytes });
++	sessionInfoCache.set(key, { fingerprint, info: structuredClone(info), packed, bytes });
+ 	sessionInfoBytes += bytes;
+ }
+ 
+@@ -849,8 +861,11 @@
+ 			fingerprint === sessionFingerprint(await stat(key, { bigint: true }))) {
+ 			sessionInfoCache.delete(key);
+ 			sessionInfoCache.set(key, cached);
+-			const { info } = cached;
+-			return { ...info, path: filePath, created: new Date(info.created), modified: new Date(info.modified) };
++			const { info, packed } = cached;
++			const allMessagesText = packed
++				? zstdDecompressSync(packed.data, { chunkSize: packed.size + 1 }).toString("utf16le")
++				: info.allMessagesText;
++			return { ...info, allMessagesText, path: filePath, created: new Date(info.created), modified: new Date(info.modified) };
+ 		}
+ 		let header: SessionHeader | null = null;
+ 		let messageCount = 0;
