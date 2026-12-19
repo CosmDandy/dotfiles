@@ -824,7 +824,7 @@ new file mode 100644
 index 0000000..84528dd
 --- /dev/null
 +++ b/packages/coding-agent/src/modes/interactive/vim-transcript.ts
-@@ -0,0 +1,499 @@
+@@ -0,0 +1,508 @@
 +import { stripVTControlCharacters } from "node:util";
 +import {
 +	compositeTuiLine,
@@ -927,7 +927,7 @@ index 0000000..84528dd
 +	private detail?: Detail;
 +	private count = "";
 +	private revealPending = false;
-+	private opening?: ToolBlock;
++	private opening?: { tool: ToolBlock; screenRow: number };
 +	private followOnLeave = false;
 +	private notice = "";
 +	private copied?: symbol;
@@ -1126,7 +1126,11 @@ index 0000000..84528dd
 +		const viewport = this.viewport();
 +		if (!viewport) return;
 +		viewport.scrollTo(viewport.scrollTop, { disableFollow: true });
-+		this.opening = tool;
++		const item = this.positionOf(tool);
++		if (!item) return;
++		const groupRows = tool instanceof ToolExecutionComponent && tool.groupOpen && tool.groupSize > 1 ? 2 : 0;
++		const screenRow = item.row + item.first + groupRows - viewport.scrollTop;
++		this.opening = { tool, screenRow: Math.max(0, screenRow) };
 +	}
 +
 +	override handleMouse(event: TuiMouseEvent): ReturnType<Container["handleMouse"]> {
@@ -1272,8 +1276,13 @@ index 0000000..84528dd
 +			this.opening = undefined;
 +			// The expanded layout must set the new scroll limit before anchoring to the header.
 +			queueMicrotask(() => {
-+				const item = opening?.isExpanded ? this.positionOf(opening) : undefined;
-+				if (item) this.viewport()?.scrollTo(item.row + item.first, { disableFollow: true });
++				const viewport = this.viewport();
++				const item = opening?.tool.isExpanded ? this.positionOf(opening.tool) : undefined;
++				if (opening && item && viewport) {
++					const visible = Math.min(6, item.lines.length - item.first, viewport.viewportHeight);
++					const row = Math.min(opening.screenRow, viewport.viewportHeight - visible);
++					viewport.scrollTo(item.row + item.first - row, { disableFollow: true });
++				}
 +				else if (this.focused) this.reveal();
 +			});
 +		}

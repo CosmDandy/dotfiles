@@ -13,7 +13,7 @@ const load = path => import(pathToFileURL(join(modules, path)).href);
 const { loadExtensions } = await load("@earendil-works/pi-coding-agent/dist/core/extensions/loader.js");
 const { ToolExecutionComponent } = await load("@earendil-works/pi-coding-agent/dist/modes/interactive/components/tool-execution.js");
 const themes = await load("@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js");
-const { mixColors, rgbColor, visibleWidth, wrapTextWithAnsi } = await load("@earendil-works/pi-tui/dist/index.js");
+const { mixColors, rgbColor, ScrollView, Text, visibleWidth, wrapTextWithAnsi } = await load("@earendil-works/pi-tui/dist/index.js");
 const { generateDiffString, generateUnifiedPatch } = await load("@earendil-works/pi-coding-agent/dist/core/tools/edit-diff.js");
 const { createEditToolDefinition } = await load("@earendil-works/pi-coding-agent/dist/core/tools/edit.js");
 themes.initTheme("dark", false);
@@ -78,6 +78,61 @@ try {
   await emit("session_start");
   await emit("agent_start");
   const { VimTranscript } = await load("@earendil-works/pi-coding-agent/dist/modes/interactive/vim-transcript.js");
+  for (const [via, start, output, height, expected] of [
+    ["click", 0, 30, 16, 0], ["click", 4, 30, 16, 4], ["right", 7, 30, 16, 7], ["enter", 6, 2, 16, 6],
+    ["click", 15, 30, 16, 10], ["right", 15, 1, 16, 13], ["enter", 3, 30, 4, 0], ["group", 5, 30, 16, 5],
+  ]) {
+    let offset = 3;
+    const width = 48;
+    const chat = new VimTranscript(() => viewport, () => offset, () => {}, () => {}, assert.fail);
+    const viewport = new ScrollView(chat);
+    const grouped = via === "group";
+    const header = grouped ? "first.txt" : "status --short";
+    const card = grouped ? tool("read", { path: header }, "first")
+      : tool("bash", { command: "git --no-pager " + header }, "open-" + via);
+    finish(card, Array.from({ length: output }, (_, i) => "output-" + i).join("\n"));
+    chat.addChild(new Text("before\n".repeat(20) + "before", 0, 0));
+    chat.addChild(card);
+    if (grouped) {
+      const next = tool("read", { path: "next.txt" }, "next");
+      finish(next, "other result");
+      chat.addChild(next);
+      card.groupOpen = true;
+    }
+    chat.addChild(new Text("after\n".repeat(25) + "after", 0, 0));
+    const draw = async () => {
+      const lines = chat.render(width).map(plain);
+      viewport.updateLayout(offset + lines.length, height, () => {});
+      await Promise.resolve();
+      return lines.findIndex(line => line.includes(header)) + offset - viewport.scrollTop;
+    };
+    if (!grouped && via !== "click") {
+      await draw();
+      assert.ok(chat.enter());
+      chat.focused = true;
+    }
+    const initial = await draw();
+    viewport.scrollTo(viewport.scrollTop + initial - start, { disableFollow: true });
+    assert.equal(await draw(), start);
+    const open = async row => {
+      if (grouped || via === "click") {
+        const y = row + viewport.scrollTop - offset;
+        assert.ok(chat.handleMouse({ type: "click", button: "left", x: 2, y, screenX: 2, screenY: row,
+          width, height: chat.render(width).length })?.handled);
+      } else chat.handleInput(via === "right" ? "\x1b[C" : "\r");
+      if (via === "right" && !card.commandOnly) offset += 2;
+      return draw();
+    };
+    if (!grouped && via !== "enter") {
+      assert.equal(await open(start), start, via + " keeps the command in place");
+      assert.ok(card.commandOnly);
+    }
+    const final = await open(start);
+    assert.ok(card.isExpanded && !card.commandOnly);
+    assert.equal(final, expected, via + " only moves enough to reveal the start");
+    assert.equal(await draw(), final);
+    assert.equal(viewport.isFollowingEnd, false);
+  }
   const transcript = new VimTranscript(() => undefined, () => 0, () => {}, () => {}, assert.fail);
   const readGroup = ["one", "two", "three"].map(path => {
     const c = tool("read", { path }, path);
