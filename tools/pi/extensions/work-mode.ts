@@ -54,6 +54,8 @@ export default async function (pi: ExtensionAPI) {
   let agentSessionId: string | undefined;
   let ceiling: CeilingRegistration | undefined;
   const agentTools = new Set<string>();
+  const liveWorker = Boolean(process.env.PI_LIVE_ID);
+  let readPending: (() => Promise<unknown>) | undefined;
   const agents = await loadSubagents(join(getAgentDir(), "subagent-package", "pi-subagents"));
   const setExecuteLimit = agents?.setExecuteLimit;
   const agentLimits: number[] = agents?.executeAgentLimits?.(totalmem(), process.constrainedMemory()) ?? [0];
@@ -71,6 +73,12 @@ export default async function (pi: ExtensionAPI) {
           Reflect.apply(target.on, target, [name, name === "session_start" || name === "tool_result"
             ? (event: unknown, ctx: ExtensionContext) => handler(event, withFleetFooter(ctx)) : handler]);
         if (key === "registerTool") return ((definition) => {
+          if (liveWorker && definition.name === "subagent_supervisor") {
+            readPending = async () => {
+              const result = await Reflect.apply(definition.execute, definition, ["live-pending", { action: "pending" }]);
+              return result.details;
+            };
+          }
           agentTools.add(definition.name);
           pi.registerTool({ ...definition, defaultActive: false });
         }) as ExtensionAPI["registerTool"];
@@ -103,6 +111,14 @@ export default async function (pi: ExtensionAPI) {
         return Reflect.get(target, key, receiver);
       },
     }));
+  }
+
+  if (liveWorker) {
+    const off = pi.events.on("pi-live:supervisor", data => {
+      const query = data as { sessionId: string; result?: Promise<unknown> };
+      if (agentSessionId && query?.sessionId === agentSessionId) query.result = readPending?.();
+    });
+    pi.on("session_shutdown", off);
   }
 
   function syncTools(enabled = agentLimit > 0) {

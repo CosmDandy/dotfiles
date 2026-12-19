@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+set -eu
+
+pi=${PI_LIVE_BIN:-$(command -v pi)}
+if [[ $# != 0 || ! -t 0 || ! -t 1 || -n ${PI_LIVE_ID:-} || -n ${PI_SUBAGENT_CHILD:-} ]]; then
+  exec "$pi" "$@"
+fi
+
+PI_LIVE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+export PI_LIVE_DIR PI_LIVE_BIN="$pi"
+export PI_LIVE_OFFLINE="${PI_OFFLINE-}" PI_LIVE_SKIP_CHECK="${PI_SKIP_VERSION_CHECK-}"
+exec "$pi" --no-session --no-extensions --no-mcp --no-tools --no-context-files \
+  --no-skills --no-prompt-templates --no-approve --offline --tui-mode fullscreen \
+  -e "$PI_LIVE_DIR/client.ts"
