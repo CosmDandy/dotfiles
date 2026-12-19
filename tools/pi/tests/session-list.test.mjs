@@ -9,7 +9,9 @@ import { pathToFileURL } from "node:url";
 
 const dist = join(process.env.PI_TEST_MODULES, "@earendil-works/pi-coding-agent/dist");
 const { SessionManager } = await import(pathToFileURL(join(dist, "core/session-manager.js")));
-const { matchSession, parseSearchQuery } = await import(pathToFileURL(join(dist, "modes/interactive/components/session-selector-search.js")));
+const components = join(dist, "modes/interactive/components");
+const { matchSession, parseSearchQuery, filterAndSortSessions } = await import(pathToFileURL(join(components, "session-selector-search.js")));
+const { SessionSelectorComponent } = await import(pathToFileURL(join(components, "session-selector.js")));
 const timestamp = "2025-01-01T00:00:00.000Z";
 const line = (entry) => JSON.stringify({ timestamp, ...entry }) + "\n";
 const message = (content, time = 1000) => line({ type: "message", message: { role: "user", content, timestamp: time } });
@@ -130,6 +132,24 @@ test("malformed, incomplete, racing and interrupted reads cannot populate the ca
   assert.deepEqual(await list(), []);
 });
 
+test("large searchable histories share the cache without losing text or invalidation", async (t) => {
+  const { dir, list, reads } = fixture(t);
+  const body = "Καλημέρα Привет 你好 👋\n".repeat(24000);
+  for (let i = 0; i < 10; i++) {
+    writeFileSync(join(dir, `${i}.jsonl`), session(dir) + message(`${body}\ud800needle${i}`, 2000 + i));
+  }
+  const first = await list();
+  assert.equal(first.length, 10);
+  const initial = reads();
+  assert.deepEqual(await list(), first);
+  assert.equal(reads(), initial);
+  appendFileSync(join(dir, "0.jsonl"), message("appended", 3000));
+  const changed = await list();
+  assert.equal(changed[0].allMessagesText, `Alpha ${body}\ud800needle0 appended`);
+  assert.ok(reads() > initial);
+  assert.deepEqual(await list(), changed);
+});
+
 test("byte budget evicts least recently used sessions and bypasses oversized text", async (t) => {
   const { dir, reads } = fixture(t);
   const load = (name) => SessionManager.listAll(join(dir, name));
@@ -152,4 +172,67 @@ test("byte budget evicts least recently used sessions and bypasses oversized tex
   const before = reads();
   await load("large");
   assert.ok(reads() > before);
+});
+
+function row(id, name, allMessagesText = "") {
+  return { id, path: `/${id}.jsonl`, cwd: "/", modified: new Date(timestamp), name, allMessagesText };
+}
+
+async function selector(sessions) {
+  const load = async () => sessions;
+  const noop = () => {};
+  const { sessionList } = new SessionSelectorComponent(load, load, noop, noop, noop, noop, { keybindings: {} });
+  await new Promise(setImmediate);
+  return sessionList;
+}
+
+function compareSearch(list, sessions, ...queries) {
+  for (const query of queries) {
+    list.searchInput.setValue(query);
+    list.filterSessions(query);
+    const expected = filterAndSortSessions(sessions, query, list.sortMode, list.nameFilter);
+    assert.deepEqual(list.filteredSessions.map(({ session }) => session.id), expected.map((s) => s.id), query);
+  }
+}
+
+test("prefix search skips rejected sessions and restores source order for new score ties", async () => {
+  let reads = 0;
+  const rejected = row("3", "zz");
+  Object.defineProperty(rejected, "allMessagesText", { get() { reads++; return "zz"; } });
+  const sessions = [row("1", "z", "ab"), row("2", "a", "ab"), rejected];
+  const list = await selector(sessions);
+  compareSearch(list, sessions, "a");
+  assert.deepEqual(list.filteredSessions.map(({ session }) => session.id), ["2", "1"]);
+  assert.ok(reads > 0);
+  reads = 0;
+  list.filterSessions("ab");
+  assert.equal(reads, 0);
+  assert.deepEqual(list.filteredSessions.map(({ session }) => session.id), ["1", "2"]);
+});
+
+test("incremental results match full scans through fuzzy swaps, Unicode, parsing and mode changes", async () => {
+  const sessions = [row("a", "12ab"), row("b", "ab12"), row("c", "a-b", "one\n two"),
+    row("d", undefined, "οσα one two"), row("e", "ΟΣ"), row("f", "İzmir"), row("g", " ", "ab12")];
+  const list = await selector(sessions);
+  for (const mode of ["recent", "relevance", "threaded"]) {
+    list.setSortMode(mode);
+    for (const filter of ["named", "all"]) {
+      list.setNameFilter(filter);
+      compareSearch(list, sessions, "a", "ab", "ab1", "ab12", "ab", "ab o", "ab one", "1", "12", "12a", "12ab",
+        "Ο", "ΟΣ", "ΟΣΑ", "İ", "İz", "r", "re", "re:", "re:[", "re:[a]", "re:[a]|one",
+        '"one', '"one two', '"one two"', '"one two" a', "ab");
+    }
+  }
+});
+
+test("partial and final session replacements refresh candidates even with the same input array", async () => {
+  const sessions = [row("1", "alpha")];
+  const list = await selector(sessions);
+  compareSearch(list, sessions, "n", "ne");
+  sessions.push(row("2", "needle"));
+  list.setSessions(sessions, true, true);
+  compareSearch(list, sessions, "nee");
+  sessions[0].name = "needle";
+  list.setSessions(sessions, false);
+  compareSearch(list, sessions, "need", "needle", "n", "a");
 });

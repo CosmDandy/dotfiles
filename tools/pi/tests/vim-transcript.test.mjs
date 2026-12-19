@@ -49,6 +49,27 @@ function load(path) {
 
 const longPrompt = tag => ['```text', ...Array.from({ length: 24 }, (_, i) => `${tag}-line-${i + 1}`), '```'].join('\n');
 
+test('wrapping preserves exact rows and copy gaps across ASCII runs, ANSI and graphemes', async () => {
+  const { wrapTextWithAnsi } = await load('pi-tui/dist/utils.js');
+  const { getCopyRow } = await load('pi-tui/dist/copy-rows.js');
+  const check = (text, width, expected, joins) => {
+    const rows = wrapTextWithAnsi(text, width, true);
+    assert.deepEqual(rows, expected);
+    assert.equal(getCopyRow(rows, 0), undefined);
+    assert.deepEqual(rows.slice(1).map((_, i) => getCopyRow(rows, i + 1)),
+      joins.map(join => ({ start: 0, join, code: undefined })));
+  };
+  check('alpha beta gamma ab cd', 5, ['alpha', 'beta', 'gamma', 'ab cd'], [' ', ' ', ' ']);
+  const color = '\x1b[38;2;222;224;225m';
+  check(`${color}ab cde fg h\x1b[39m`, 6, [`${color}ab cde`, `${color}fg h\x1b[39m`], [' ']);
+  check('\x1b[38;5;64mabcdefgh\x1b[39m', 4, ['\x1b[38;5;64mabcd', '\x1b[38;5;64mefgh\x1b[39m'], ['']);
+  check('  abc  defghijk  xyz ', 4, ['', 'abc', 'defg', 'hijk', 'xyz'], ['  ', '  ', '', '  ']);
+  check('\x1b[4mabc defghijkl mn\x1b[24m', 4,
+    ['abc', 'defg', 'hijk', 'l mn'].map(line => `\x1b[4m${line}\x1b[24m`), [' ', '', '']);
+  check('ab  \x1b[31mcd ef\x1b[0m gh', 5, ['ab', '\x1b[31mcd ef\x1b[0m', 'gh'], ['  ', ' ']);
+  check('a界 e\u0301 👩‍💻  end', 4, ['a界', 'e\u0301 👩‍💻', 'end'], [' ', '  ']);
+});
+
 test('user message folds rendered rows without touching the Markdown or terminal zones', async () => {
   const { UserMessageComponent } = await load('pi-coding-agent/dist/modes/interactive/components/user-message.js');
   const { initTheme, theme } = await load('pi-coding-agent/dist/modes/interactive/theme/theme.js');

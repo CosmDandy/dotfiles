@@ -1530,3 +1530,32 @@ index 3e2a786..ca49ba5 100644
 +		}
  		const source = super.render(width);
  		const opening = this.opening;
+diff --git a/packages/tui/src/utils.ts b/packages/tui/src/utils.ts
+--- a/packages/tui/src/utils.ts
++++ b/packages/tui/src/utils.ts
+@@ -1061,1 +1061,19 @@
++function wrapAsciiProse(line: string, width: number): string[] | undefined {
++	if (!Number.isInteger(width) || width < 1) return undefined;
++	const match = /^(\x1b\[38;(?:2;\d+;\d+;\d+|5;\d+)m)?([!-~][ -~]*)(\x1b\[39m)?$/.exec(line);
++	if (!match) return undefined;
++	const [, color = "", text, reset = ""] = match;
++	if (text.endsWith(" ") || text.includes("  ")) return undefined;
++	const prose = text.includes(" ");
++	const rows: string[] = [];
++	let start = 0;
++	while (start + width < text.length) {
++		const end = prose ? text.lastIndexOf(" ", start + width) : start + width;
++		if (end <= start) return undefined;
++		rows.push(color + text.slice(start, end));
++		start = end + (prose ? 1 : 0);
++	}
++	rows.push(color + text.slice(start) + reset);
++	return rows;
++}
+ function wrapSingleLine(line: string, width: number): string[] {
+@@ -1071,3 +1089,5 @@
++	const simple = wrapAsciiProse(line, width);
++	if (simple) return simple;
+ 	const wrapped: string[] = [];
+ 	const tracker = new AnsiCodeTracker();
+ 	const tokens = splitIntoTokensWithAnsi(line);

@@ -533,7 +533,8 @@ index 8e413fe..5626fb3 100644
  		}
 +		for (const wrappedLine of wrappedLines) result.push(wrappedLine);
  		// Update tracker with codes from this line for next iteration
- 		updateTrackerFromText(inputLine, tracker);
+-		updateTrackerFromText(inputLine, tracker);
++		if (inputLines.length > 1) updateTrackerFromText(inputLine, tracker);
  	}
 --- a/packages/tui/src/copy-rows.ts
 +++ b/packages/tui/src/copy-rows.ts
