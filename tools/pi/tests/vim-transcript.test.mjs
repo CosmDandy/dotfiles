@@ -399,7 +399,7 @@ test('Vim counts and paging repaint the same frame without rendering transcript 
   }
 });
 
-test('fullscreen drag copies text across display wraps without copying margins', async () => {
+test('fullscreen drag copies text across display wraps without copying margins', async t => {
   const { AssistantMessageComponent } = await load('pi-coding-agent/dist/modes/interactive/components/assistant-message.js');
   const { CustomMessageComponent } = await load('pi-coding-agent/dist/modes/interactive/components/custom-message.js');
   const { UserMessageComponent } = await load('pi-coding-agent/dist/modes/interactive/components/user-message.js');
@@ -488,8 +488,36 @@ test('fullscreen drag copies text across display wraps without copying margins',
       assert.equal(ui.hasActiveSelection(), true);
       ui.doRender();
     }
-    ui.flash = () => {};
+    let now = 0;
+    t.mock.method(performance, 'now', () => now);
+    const flashes = [];
+    ui.flash = message => flashes.push(message);
     click('from here', code);
+    await Promise.resolve();
+    const frame = () => { ui.doRender(); return ui.getScreenLines(); };
+    const lit = frame();
+    now += 210;
+    const fading = frame();
+    now += 210;
+    const steady = frame();
+    assert.deepEqual(flashes, []);
+    assert.notDeepEqual(lit, fading);
+    assert.notDeepEqual(fading, steady);
+    assert.deepEqual(lit.map(stripVTControlCharacters), steady.map(stripVTControlCharacters));
+    assert.ok(lit.filter((line, i) => line !== steady[i]).every(line => line.includes('\x1b[7m')));
+    const copy = ui.copySelection;
+    ui.copySelection = async () => 'Clipboard unavailable';
+    assert.equal(await ui.copyActiveSelectionToClipboard(), false);
+    assert.deepEqual(flashes, ['Clipboard unavailable']);
+    assert.deepEqual(frame(), steady);
+    let complete;
+    ui.copySelection = () => new Promise(resolve => { complete = resolve; });
+    const delayed = ui.copyActiveSelectionToClipboard();
+    ui.resetTextSelection();
+    complete(true);
+    assert.equal(await delayed, true);
+    assert.equal(ui.copiedSelection, undefined);
+    ui.copySelection = copy;
     drag(point('from here'), point('last', true), code);
     const source = ['if ready:', '\tprint("' + longWord + '")', '', '    next_step()'].join('\n');
     for (const language of ['python', 'bash', 'not-a-language', '']) {
