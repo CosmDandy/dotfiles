@@ -419,9 +419,10 @@ function bashPreview(command: string, mode: BashPreviewMode = "local"): BashPrev
       break;
     }
   }
-  if ((remote || tail && steps[i].words[0] !== "ssh") && steps.slice(i).some(({ words }) => words.some(word => shellAssignment.test(word))
-    || words.some(word => /^(?:.*\/)?(?:ba|da|z|fi|k)?sh$|^(?:.*\/)?(?:python[\d.]*|node|ruby|perl|php|lua)$/.test(word))
-      && words.some(word => /^(?:-[a-zA-Z]*[ceEp]|--eval|--print|--command)/.test(word)))) return;
+  const inlineScript = (words: string[]) => words.some(word => /^(?:.*\/)?(?:ba|da|z|fi|k)?sh$|^(?:.*\/)?(?:python[\d.]*|node|ruby|perl|php|lua)$/.test(word))
+    && words.some(word => /^(?:-[a-zA-Z]*[ceEp]|--eval|--print|--command)/.test(word));
+  if ((remote || tail && steps[i].words[0] !== "ssh") && steps.slice(i).some(({ words }) =>
+    words.some(word => shellAssignment.test(word)) || inlineScript(words))) return;
   let shortened = false;
   const summarized = steps.slice(i).map<BashPreview["steps"][number]>(({ words, link, heredoc: suffix = "" }, index) => {
     let start = 0;
@@ -431,7 +432,7 @@ function bashPreview(command: string, mode: BashPreviewMode = "local"): BashPrev
       if (start > 0 && !(wrapper && words[start].startsWith("-"))) env = true;
       else start = 0;
     }
-    if (mode === "generating" && (words[start] === "export" || words[start] === "env" || shellAssignment.test(words[start]))) {
+    if (mode === "generating" && (words[start] === "export" || words[start] === "env" || shellAssignment.test(words[start]) || inlineScript(words))) {
       const text = words[start].split("=", 1)[0];
       return { link, text, head: text };
     }
@@ -451,6 +452,7 @@ function bashPreview(command: string, mode: BashPreviewMode = "local"): BashPrev
       const prefix = nested.prefix ?? "";
       return { text: prefix + first.text + tail, brief: prefix + (first.brief ?? first.text) + short, scope, priority: first.priority, change: first.change };
     }, words.slice(start));
+    if (mode === "generating" && !detail) return { link, text: display[0], head: display[0] };
     if ((remote || tail && display[0] !== "ssh") && (!detail || display.some(word => /^(?:.*\/)?(?:g?awk|mawk|sed)$/.test(word)))) {
       const text = detail ? display[0] + " …" : "…";
       return { link, text, brief: text, head: text };
@@ -1642,7 +1644,7 @@ export default function compactTools(pi: ExtensionAPI) {
         const searchScope = context.state.shellSearchScope as string | undefined;
         const padding = " ".repeat(context.outputPad);
         const complete = context.argsComplete || context.executionStarted || !context.isPartial;
-        const rawCommand = bash && typeof args?.command === "string" ? complete ? args.command : args.command.slice(0, 512) : "";
+        const rawCommand = bash && typeof args?.command === "string" ? complete ? args.command : args.command.slice(0, 512).split(/[\r\n]/, 1)[0] : "";
         let shell = context.state.bashInput as { raw: string; input: BashInput; complete: boolean } | undefined;
         if (bash && (shell?.raw !== rawCommand || shell.complete !== complete)) {
           const input = bashInput(rawCommand);

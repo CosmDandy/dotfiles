@@ -645,6 +645,7 @@ try {
     code.updateArgs({ code: "secret".repeat(10_000) });
     assert.doesNotMatch(body(code), /secret/);
     for (const command of ["export TOKEN=secret", "TOKEN=secret", "curl -H 'Authorization: secret", "curl -H 'Authorization: secret' https://example.com",
+      "set -e\nmysql -psecret -h ", "cd repo && ./runner --key secret", "python3 -c 'print(secret", "bash -c 'echo secret",
       "docker run -e TOKEN=secret app", "kubectl --token secret get pods", "cat <<EOF\n" + "secret".repeat(10_000)]) {
       shell.updateArgs({ command });
       for (const expanded of [false, true]) {

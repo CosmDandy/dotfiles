@@ -1,18 +1,14 @@
 --- a/packages/coding-agent/src/modes/interactive/interactive-mode.ts
 +++ b/packages/coding-agent/src/modes/interactive/interactive-mode.ts
-@@ -151,10 +151,10 @@
+@@ -151,7 +151,7 @@
  import { reportBug } from "./bug-report.ts";
  import { createChatViewport } from "./chat-viewport.ts";
  import { paintVimFrame } from "./vim-dock.ts";
 -import { VimTranscript } from "./vim-transcript.ts";
-+import { type StreamEdge, VimTranscript } from "./vim-transcript.ts";
++import { StreamEdge, VimTranscript } from "./vim-transcript.ts";
  import { WhichKey, type WhichKeyAction } from "./which-key.ts";
  import { ArminComponent } from "./components/armin.ts";
--import { AssistantMessageComponent } from "./components/assistant-message.ts";
-+import { AssistantMessageComponent, textPhase } from "./components/assistant-message.ts";
- import { BashExecutionComponent } from "./components/bash-execution.ts";
- import { BranchSummaryMessageComponent } from "./components/branch-summary-message.ts";
- import { CompactionSummaryMessageComponent } from "./components/compaction-summary-message.ts";
+ import { AssistantMessageComponent } from "./components/assistant-message.ts";
 @@ -646,6 +646,7 @@
  	private streamingComponent: AssistantMessageComponent | undefined = undefined;
  	private readonly entriesRenderedByBoundaryCompaction = new Set<string>();
@@ -21,38 +17,31 @@
  
  	// Tool execution tracking: toolCallId -> component
  	private pendingTools = new Map<string, ToolExecutionComponent>();
-@@ -1078,6 +1079,11 @@
+@@ -1078,6 +1079,9 @@
  					if (transcript) this.chatContainer.paintVisible(screen, layout.width, transcript);
  				}
  				const clip = tui.canPinHeader && layout.root.children.find(box => box.scrollView === layout.primaryScrollView)?.clip;
 +				if (clip && !mode && this.streamingComponent && this.streamEdge) {
-+					const now = performance.now();
-+					if (now - this.streamEdge.at >= 240) this.streamEdge = undefined;
-+					else this.chatContainer.paintStream(screen, clip.y, this.streamEdge, now);
++					this.chatContainer.paintStream(screen, clip.y, this.streamingComponent, this.streamEdge);
 +				}
  				this.chatContainer.paintPinned(screen, layout.width, clip && clip.height > 1 ? clip.y : undefined);
  			};
  		}
-@@ -3890,6 +3896,18 @@
+@@ -3890,6 +3894,13 @@
  							}
  						}
  					}
-+					this.streamEdge = undefined;
 +					const update = event.assistantMessageEvent;
-+					if (this.renderer instanceof TuiAltScreen && update && (update.type === "toolcall_delta" || update.type === "text_delta") && update.delta) {
-+						const part = event.message.content[update.contentIndex];
-+						if (update.type === "toolcall_delta" && part?.type === "toolCall" && (part.name === "bash" || part.name === "codemode")) {
-+							const block = this.pendingTools.get(part.id);
-+							if (block) this.streamEdge = { block, effect: part.name === "codemode" ? "codemode" : "matrix", at: performance.now() };
-+						} else if (update.type === "text_delta" && part?.type === "text" && part.text.trim() && part === event.message.content.at(-1)) {
-+							const effect = textPhase(part.textSignature) === "commentary" ? "matrix" : "phosphor";
-+							this.streamEdge = { block: this.streamingComponent, effect, at: performance.now() };
-+						}
-+					}
++					const part = event.message.content.at(-1);
++					if (this.renderer instanceof TuiAltScreen && update?.type === "text_delta" && update.delta &&
++						update.contentIndex === event.message.content.length - 1 && part?.type === "text" && part.text.trim()) {
++						if (this.streamEdge?.index !== update.contentIndex) this.streamEdge = new StreamEdge(update.contentIndex);
++						this.streamEdge.at = performance.now();
++					} else this.streamEdge = undefined;
  					this.ui.requestRender();
  				}
  				break;
-@@ -3907,6 +3925,7 @@
+@@ -3907,6 +3918,7 @@
  								: "Operation aborted";
  						this.streamingMessage.errorMessage = errorMessage;
  					}
@@ -62,60 +51,119 @@
  					if (this.streamingMessage.stopReason === "aborted" || this.streamingMessage.stopReason === "error") {
 --- a/packages/coding-agent/src/modes/interactive/vim-transcript.ts
 +++ b/packages/coding-agent/src/modes/interactive/vim-transcript.ts
-@@ -25,6 +25,8 @@
- import { type VimPoint, VimText } from "./vim-text.ts";
+@@ -4,6 +4,8 @@
+ 	compositeTuiLine,
+ 	Container,
+ 	extractAnsiCode,
++	foregroundAnsi,
++	getGraphemeSegmenter,
+ 	isImageLine,
+ 	matchesKey,
+ 	mixColors,
+@@ -26,6 +28,38 @@
  
  const PROMPT_FOLD_DELAY_MS = 20_000;
-+
-+export type StreamEdge = { block: Component; effect: "matrix" | "phosphor" | "codemode"; at: number };
  
++type StreamRow = { row: number; text: string; spans: { at: number; start: number }[] };
++
++export class StreamEdge {
++	readonly index: number;
++	at = 0;
++	private readonly rows: StreamRow[] = [];
++
++	constructor(index: number) {
++		this.index = index;
++	}
++
++	track(row: number, text: string) {
++		let line = this.rows[row % 2];
++		if (!line || line.row !== row) {
++			line = { row, text: "", spans: [] };
++			this.rows[row % 2] = line;
++		}
++		const { spans } = line;
++		if (text === line.text) return spans;
++		if (text.startsWith(line.text)) {
++			if (!spans.length || this.at - spans[0].at >= 40) {
++				spans.unshift({ at: this.at, start: line.text.length });
++				if (spans.length > 12) spans.pop();
++			}
++		} else if (line.text.startsWith(text)) {
++			while (spans.length && spans[0].start >= text.length) spans.shift();
++		} else spans.splice(0, spans.length, { at: this.at, start: 0 });
++		line.text = text;
++		return spans;
++	}
++}
++
  type ToolBlock = ToolExecutionComponent | BashExecutionComponent;
  type Block = ToolBlock | AssistantMessageComponent;
-@@ -658,7 +660,47 @@
- 					if (origin) origin.revision = viewport.scrollRevision;
- 				} else if (this.focused) this.reveal();
- 			});
+ interface Position {
+@@ -661,6 +695,67 @@
+ 		}
+ 	}
+ 
++	paintStream(screen: string[], top: number, block: AssistantMessageComponent, edge: StreamEdge): void {
++		const now = performance.now();
++		if (now - edge.at >= 440) return;
++		const layout = this.childLines;
++		const viewport = this.viewport();
++		if (!viewport?.isFollowingEnd || !layout || layout.children.at(-1) !== block || layout.width < 4) return;
++		const rows = layout.parts.at(-1);
++		const offset = this.chatRow();
++		const prose = block.streamProse;
++		if (!rows?.length || offset === undefined || !prose) return;
++		const last = top + offset + layout.lines.length - 1 - viewport.scrollTop;
++		if (last < top || last >= top + viewport.viewportHeight) return;
++		const first = Math.max(top, last - 1, last + 1 - rows.length + prose.start);
++		const mode = theme.getColorMode();
++		const normal = foregroundAnsi(prose.color, mode);
++		const ink = theme.appearance === "dark" ? rgbColor(135, 231, 195) : rgbColor(0, 110, 97);
++
++		for (let row = last; row >= first; row--) {
++			const line = screen[row];
++			if (!line || isImageLine(line) || /\x1b\]8;[^;]*;[^\x07\x1b]/.test(line)) return;
++			const start = line.lastIndexOf(normal);
++			if (start < 0) return;
++			const left = start + normal.length;
++			const stop = line.indexOf("\x1b", left);
++			const run = line.slice(left, stop < 0 ? undefined : stop).trimEnd();
++			if (!run || (stop >= 0 && stripVTControlCharacters(line.slice(stop)).replace(/[┃│█]$/, "").trim())) return;
++			const spans = edge.track(rows.length - 1 + row - last, run);
++			if (!spans.length || now - spans[0].at >= 440) continue;
++			const clusters = /^[ -~А-Яа-яЁё]+$/.test(run) ? undefined : getGraphemeSegmenter().segment(run);
++			let end = run.length;
++			let tail = "";
++			let tint = "", previousFade = -1;
++			for (const [index, span] of spans.entries()) {
++				if (now - span.at >= 440) break;
++				const older = spans[index + 1];
++				const sweep = older ? Math.min(120, span.at - older.at) : 120;
++				const size = end - span.start;
++				const step = Math.ceil(size / Math.ceil(sweep / 55));
++				const right = end;
++				while (end > span.start) {
++					const cut = Math.max(span.start, end - step);
++					const begin = clusters?.containing(cut)?.index ?? cut;
++					const age = now - span.at + sweep * (right - end) / size;
++					const fade = Math.floor(age / 55);
++					if (fade >= 8) break;
++					if (fade !== previousFade) {
++						tail = tint + tail;
++						const color = fade ? mixColors(ink, prose.color, fade / 8, "srgb") : ink;
++						tint = foregroundAnsi(color, mode);
++						previousFade = fade;
++					}
++					tail = run.slice(begin, end) + tail;
++					end = begin;
++				}
++				if (end > span.start) break;
++			}
++			if (!tail) continue;
++			screen[row] = line.slice(0, end ? left + end : start) + tint + tail + line.slice(left + run.length);
 +		}
 +	}
 +
-+	paintStream(screen: string[], top: number, { block, effect, at }: StreamEdge, now: number): void {
-+		const layout = this.childLines;
-+		const viewport = this.viewport();
-+		if (!viewport?.isFollowingEnd || !layout || layout.children.at(-1) !== block || !layout.parts.at(-1)?.length) return;
-+		if (block instanceof ToolExecutionComponent && !block.compactCommand) return;
-+		const offset = this.chatRow();
-+		if (offset === undefined) return;
-+		const row = top + offset + layout.lines.length - 1 - viewport.scrollTop;
-+		if (row < top || row >= top + viewport.viewportHeight) return;
-+		const line = screen[row];
-+		if (!line || isImageLine(line) || /\x1b\]8;[^;]*;[^\x07\x1b]/.test(line)) return;
-+		const ink = theme.appearance === "dark" ? rgbColor(135, 231, 195) : rgbColor(0, 110, 97);
-+		const width = layout.width - (viewport.isScrollbarVisible && viewport.scrollbar === "auto" ? 1 : 0);
-+		if (width < 4) return;
-+		const body = (viewport.isScrollbarVisible ? sliceByColumn(line, 0, width, true) : line).trimEnd();
-+		if (!body || !line.startsWith(body)) return;
-+		if (effect !== "phosphor") {
-+			const gap = effect === "codemode" ? line.indexOf("     ", line.search(/\S/)) : body.length;
-+			if (gap < 0 || (effect !== "codemode" && visibleWidth(body) + 4 >= width)) return;
-+			const glyphs = "01{}<>%#:/";
-+			const tick = Math.floor(now / 80);
-+			const char = (n: number) => glyphs[n % glyphs.length]!;
-+			const tail = char(tick) + char(tick * 3 + 1) + char(tick * 7 + 4);
-+			screen[row] = line.slice(0, gap) + " " + theme.style(tail, { fg: ink }) + line.slice(gap + 4);
-+			return;
- 		}
-+		const plain = stripVTControlCharacters(body).trimEnd();
-+		if (!plain || plain.endsWith("──")) return;
-+		const suffix = plain.slice(-6);
-+		const tail = (/^[ -~А-Яа-яЁё]+$/.test(suffix)
-+			? suffix : sliceByColumn(plain, Math.max(0, visibleWidth(plain) - 6), 6, true)).trimStart();
-+		const content = body.replace(/(?:\x1b\[[\d;]*m)+$/, "");
-+		if (!tail || !content.endsWith(tail)) return;
-+		const fade = Math.floor((now - at) / 40) / 6;
-+		const glow = fade ? mixColors(ink, theme.colors.text, fade, "srgb") : ink;
-+		const cursor = line[body.length] === " " ? "▏" : "";
-+		screen[row] = content.slice(0, -tail.length) + theme.style(tail + cursor, { fg: glow })
-+			+ body.slice(content.length) + line.slice(body.length + cursor.length);
- 	}
- 
  	paintVisible(screen: string[], width: number, { top, bottom, offset }: TranscriptPaintRegion): void {
+ 		this.scheduleReveal();
+ 		const positions = this.positions();
