@@ -10,6 +10,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { mock } from "node:test";
 
+process.env.COLORTERM = "truecolor";
 const installedAgentDir = join(homedir(), ".pi", "agent");
 const modules = process.env.PI_TEST_MODULES ?? join(installedAgentDir, "install", "releases",
   readFileSync(join(installedAgentDir, "install", "current-version"), "utf8").trim(), "node_modules");

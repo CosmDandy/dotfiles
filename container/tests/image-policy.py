@@ -68,14 +68,14 @@ with tempfile.TemporaryDirectory() as directory:
     assert re.findall(r'^  (\w+):', triggers, re.M) == ['push', 'workflow_dispatch']
     paths = re.findall(r"^      - '([^']+)'$", triggers, re.M)
     assert paths == [*manifest, '.github/workflows/devcontainer-image.yml']
-    file_pattern = r'tools/pi/subagents/[\w.-]+'
+    file_pattern = r'tools/pi/(?:subagents/[\w.-]+|[\w.-]+\.ts)'
     packages = (ROOT/'nix/packages.nix').read_text()
     dockerfile = (repo/CONTAINER/'Dockerfile').read_text()
     required = set(re.findall(r'\.\./(' + file_pattern + r')', packages))
     assert 'tools/pi/subagents/package.json' in required
     copied = set(re.findall(file_pattern, '\n'.join(re.findall(r'^COPY .+$', dockerfile, re.M))))
-    assert required <= copied, f'Subagent files missing from Docker COPY: {sorted(required - copied)}'
-    assert required <= set(manifest), f'Subagent files missing from image inputs: {sorted(required - set(manifest))}'
+    assert required <= copied, f'Pi files missing from Docker COPY: {sorted(required - copied)}'
+    assert required <= set(manifest), f'Pi files missing from image inputs: {sorted(required - set(manifest))}'
     key = run(repo/CONTAINER/'image-key', cwd=repo)
     for path in ('tools/pi/AGENTS.md', 'tools/pi/extensions/work-mode.ts', 'tools/pi/themes/theme.json',
                  'tools/pi/README.md', 'tools/pi/statusline/statusline_test.go', 'tools/zsh/.zshrc',
@@ -108,7 +108,7 @@ with tempfile.TemporaryDirectory() as directory:
                  'tools/pi/patches/subagents-fingerprints.patch', 'tools/pi/knowledge/analytics.patch',
                  'tools/pi/subagents/batch-fingerprints.mjs', 'tools/pi/subagents/fleet-roster.mjs',
                  'tools/pi/subagents/execute-capacity.mjs',
-                 'tools/pi/mcp.json',
+                 'tools/pi/motion.ts', 'tools/pi/mcp.json',
                  'tools/pi/install-subagents-settings.sh', 'tools/pi/subagents/package.json',
                  'tools/pi/subagents/package-lock.json', 'tools/nvim/lua/plugins/editor/blink-cmp.lua',
                  'tools/zsh/plugins.zsh'):
