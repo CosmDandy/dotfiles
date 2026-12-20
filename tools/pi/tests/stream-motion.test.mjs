@@ -83,7 +83,7 @@ async function harness(modules, extensionPath) {
     draw();
     const emit = async type => {
       for (const handle of extensions[0].handlers.get(type) ?? []) {
-        await handle({ type }, { mode: 'tui', ui: { setWidget: noop }, sessionManager: {
+        await handle({ type }, { mode: 'tui', ui: { setWidget: (_, factory) => factory(ui) }, sessionManager: {
           getEntries: () => [], getBranch: () => [], getSessionId: () => 'stream-test', getSessionFile: noop,
         } });
       }
@@ -110,6 +110,7 @@ for (const appearance of ['dark', 'light']) test(`${appearance}: stream effects 
   t.mock.method(performance, 'now', () => now);
   const answer = 'Вывод 👩‍💻 界 é готов';
   const first = await update(text(answer));
+  assert.ok(ui.motionClock.timer, 'the visible tail fades even when the stream stalls');
   assert.ok(changed(first).endsWith(answer));
   assert.doesNotMatch(chat.render(80).join(''), /▏/);
   assert.equal(ui.renderRequested, false);
@@ -346,7 +347,7 @@ for (const appearance of ['dark', 'light']) {
 
   test(appearance + ': copy tints combined foreground codes without changing other attributes', async t => {
     const { ui } = await fixture(appearance);
-    t.after(() => { ui.stop(); assert.equal(ui.motionTimer, undefined); });
+    t.after(() => { ui.stop(); assert.equal(ui.motionClock.timer, undefined); });
     t.mock.method(performance, 'now', () => 0);
     for (const fg of ['38;2;133;153;0', '38;5;64']) {
       const styled = '\x1b[1;4;' + fg + ';48;2;38;5;64mtext\x1b[0m';
@@ -358,7 +359,7 @@ for (const appearance of ['dark', 'light']) {
     }
     const bg = '\x1b[48;2;38;5;64mtext\x1b[0m';
     assert.equal(ui.paintCopied(bg, 0), bg);
-    assert.ok(ui.motionTimer);
+    assert.ok(ui.motionClock.timer);
   });
 
   test(appearance + ': the divider sweeps once and report labels settle without dimming prose', async t => {
@@ -464,13 +465,8 @@ for (const name of ['bash', 'codemode']) test(`${name}: only the tool renderer p
   const { ui, emit, draw, update, finish, stats, transcript, term, visibleWidth } = await fixture();
   let now = 0;
   t.mock.method(Date, 'now', () => now);
-  const timers = new Set();
-  t.mock.method(globalThis, 'setInterval', tick => {
-    const timer = { tick, unref() {} };
-    timers.add(timer);
-    return timer;
-  });
-  t.mock.method(globalThis, 'clearInterval', timer => timers.delete(timer));
+  t.mock.method(performance, 'now', () => now);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   t.after(async () => { await emit('session_shutdown'); ui.stop(); });
   await emit('session_start');
   await emit('agent_start');
@@ -484,8 +480,8 @@ for (const name of ['bash', 'codemode']) test(`${name}: only the tool renderer p
   if (name === 'bash') assert.match(line, /git status -sb$/);
   else assert.match(line, /codemode +Preparing$/);
   assert.doesNotMatch(line, /privateScript|▏|[01{}<>%#:/]{3}/);
-  now += 120;
-  for (const timer of timers) timer.tick();
+  now += 34;
+  t.mock.timers.tick(34);
   assert.equal(ui.renderRequested, true);
   const ticked = draw();
   clean(ticked);
@@ -504,6 +500,66 @@ for (const name of ['bash', 'codemode']) test(`${name}: only the tool renderer p
   }
   clean(await update(part, 'toolcall_end'));
   clean(await finish());
+});
+
+test('Vim keeps elapsed time live on visible collapsed tool headers', async t => {
+  const { ui, mode, chat, emit, draw, update } = await fixture();
+  t.after(async () => { await emit('session_shutdown'); ui.stop(); });
+  let now = 0;
+  t.mock.method(Date, 'now', () => now);
+  t.mock.method(performance, 'now', () => now);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  await emit('session_start');
+  await emit('agent_start');
+  await update(tool('bash', 'sleep 60'));
+  mode.pendingTools.get('tool').markExecutionStarted();
+  draw();
+  assert.ok(chat.enter());
+  ui.setFocus(chat);
+  const before = draw().screen.map(strip).find(row => row.includes('sleep 60'));
+  assert.ok(before && !before.includes('12.0 s'));
+  now = 12_000;
+  t.mock.timers.tick(now);
+  ui.doRender();
+  assert.ok(ui.getScreenLines().some(row => /sleep 60.*12\.0 s/.test(strip(row))), 'elapsed time updates without leaving Vim');
+});
+
+test('motion skips history, follows scrolling and yields to content changes', async t => {
+  const { ui, emit, draw, chat, transcript, update, term } = await fixture();
+  t.after(async () => { await emit('session_shutdown'); ui.stop(); });
+  let now = 0, renders = 0, content = 'Before';
+  t.mock.method(Date, 'now', () => now);
+  t.mock.method(performance, 'now', () => now);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  await emit('session_start');
+  await emit('agent_start');
+  chat.children.unshift({ render() { renders++; return Array(40).fill(content); }, invalidate() {} });
+  const first = await update(tool('bash', 'git status -sb'));
+  assert.ok(first.screen.some(row => strip(row).includes('git status')));
+  const tick = () => { now += 34; t.mock.timers.tick(34); };
+  renders = 0;
+  tick();
+  ui.doRender();
+  assert.equal(renders, 0);
+  assert.ok(ui.getScreenLines().some(row => strip(row).includes('git status')));
+  tick();
+  content = 'After';
+  ui.requestRender();
+  ui.doRender();
+  assert.ok(renders > 0);
+  assert.ok(ui.getScreenLines().some(row => strip(row).includes('After')));
+  transcript.scrollTo(0, { disableFollow: true });
+  draw();
+  assert.equal(ui.motionClock.timer, undefined, 'offscreen calls stop requesting frames');
+  tick();
+  transcript.scrollToEnd();
+  draw();
+  assert.ok(ui.motionClock.timer, 'visible calls resume');
+  renders = 0;
+  tick();
+  term.columns = 46;
+  ui.doRender();
+  assert.ok(renders > 0, 'a resize forces a new layout');
 });
 
 test('aborting drops the glow even without text_end', async t => {

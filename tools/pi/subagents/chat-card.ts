@@ -3,9 +3,9 @@ import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import type { ExtensionAPI, Theme, ToolRenderers } from "@earendil-works/pi-coding-agent";
 import { type Color, mixColors, rgbColor, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { motionFor, type MotionClock } from "../motion.ts";
 import { stripToolControls, toolStatusStyle } from "../tool-status.ts";
 
-const tickMs = 40;
 const pulseMs = 5600;
 const flashMs = 600;
 const highlights = { dark: rgbColor(255, 255, 255), light: rgbColor(0, 0, 0) };
@@ -281,12 +281,13 @@ async function transcriptArgs(file: string, root: string, tool: string, started:
   } catch { /* A child does not have a persisted transcript until it writes its first entry. */ }
 }
 
-export function registerSubagentChat(pi: ExtensionAPI, preview: PreviewTool, timedLine: TimedLine, quietMetadata: QuietMetadata) {
+export function registerSubagentChat(pi: ExtensionAPI, preview: PreviewTool, timedLine: TimedLine, quietMetadata: QuietMetadata, updateMotion: () => void) {
   let owners: ReadonlySet<string> = new Set(), transcriptRoot = "", asyncRoot = "";
   let redraw: (() => void) | undefined, hidden = false;
-  let spin: ReturnType<typeof setInterval> | undefined, refresh: ReturnType<typeof setTimeout> | undefined;
+  let clock: MotionClock | undefined, refresh: ReturnType<typeof setTimeout> | undefined;
   let reading = false, dirty = false, generation = 0;
-  let phase = 0, fadeUntil = 0;
+  let phase = 0;
+  const fading = new Set<Card>();
   let listeners: (() => void)[] = [];
   const active = new Set<Card>(), asyncCards = new Map<string, Card>(), slashCards = new Map<string, Card>();
   const endings = new Map<string, Completion>();
@@ -295,8 +296,18 @@ export function registerSubagentChat(pi: ExtensionAPI, preview: PreviewTool, tim
   const deferredUsage = new Map<string, Card>();
 
   function repaint() { if (!hidden) redraw?.(); }
-  function stopIdle() {
-    if (!active.size && spin && Date.now() >= fadeUntil) { clearInterval(spin); spin = undefined; }
+  function dropHidden(inView: (key: object) => boolean) {
+    const before = fading.size;
+    for (const card of fading) if (!inView(card)) {
+      card.flashUntil = undefined;
+      fading.delete(card);
+    }
+    return fading.size !== before;
+  }
+  function moving(inView: (key: object) => boolean) {
+    const now = Date.now();
+    for (const card of fading) if (now >= card.flashUntil!) fading.delete(card);
+    return { active: active.size + fading.size > 0, visible: [...active, ...fading].some(inView) };
   }
   function track(card: Card) {
     const hadActive = active.size > 0;
@@ -305,13 +316,11 @@ export function registerSubagentChat(pi: ExtensionAPI, preview: PreviewTool, tim
       card.phase ??= phase++ * 0.2718;
       active.add(card);
     } else if (active.delete(card) && !hidden && !card.historical && redraw && (card.state === "completed" || card.state === "failed")) {
-      card.flashUntil = fadeUntil = Date.now() + flashMs;
+      card.flashUntil = Date.now() + flashMs;
+      fading.add(card);
     }
     if (hadActive !== (active.size > 0)) pi.events.emit("dotfiles:active-chat-cards", !hadActive);
-    if (active.size && redraw && !spin) {
-      spin = setInterval(() => { repaint(); stopIdle(); }, tickMs);
-      spin.unref();
-    } else stopIdle();
+    updateMotion();
   }
   function fillCommands(card: Card) {
     if (hidden || !transcriptRoot || !card.active) return;
@@ -475,10 +484,11 @@ export function registerSubagentChat(pi: ExtensionAPI, preview: PreviewTool, tim
     listeners = [];
     if (active.size) pi.events.emit("dotfiles:active-chat-cards", false);
     active.clear(); asyncCards.clear(); slashCards.clear(); endings.clear(); historyCalls.clear(); deferredUsage.clear();
-    if (spin) clearInterval(spin);
+    fading.clear();
+    updateMotion();
     if (refresh) clearTimeout(refresh);
-    spin = refresh = undefined;
-    phase = fadeUntil = 0;
+    refresh = clock = undefined;
+    phase = 0;
     reading = dirty = hidden = false;
     redraw = undefined;
   }
@@ -494,6 +504,7 @@ export function registerSubagentChat(pi: ExtensionAPI, preview: PreviewTool, tim
     asyncRoot = process.getuid ? join(resolve(process.env.PI_SUBAGENTS_TEMP_ROOT?.trim() || join(tmpdir(), `pi-subagents-uid-${process.getuid()}`)), "async-subagent-runs") : "";
     // Acquire the TUI without coupling card redraws to the footer's refresh cadence.
     ctx.ui.setWidget("dotfiles:subagent-chat-redraw", tui => {
+      clock = motionFor(tui);
       redraw = () => tui.requestRender();
       return { render: () => [], invalidate() {} };
     }, { placement: "belowEditor" });
@@ -531,6 +542,10 @@ export function registerSubagentChat(pi: ExtensionAPI, preview: PreviewTool, tim
       pi.events.on("dotfiles:pane-hidden", value => {
         const wasHidden = hidden;
         hidden = value === true;
+        if (hidden) {
+          dropHidden(() => false);
+          updateMotion();
+        }
         if (hidden && active.size) {
           dirty = true;
           for (const card of active) for (const row of card.rows) row.flashUntil = undefined;
@@ -582,7 +597,7 @@ export function registerSubagentChat(pi: ExtensionAPI, preview: PreviewTool, tim
 
   const component = (card: Card, theme: Theme, outputPad: number) => {
     const padding = " ".repeat(outputPad);
-    return { render: (width: number) => cardLines(card, theme, width, padding, preview, timedLine, quietMetadata), invalidate() {} };
+    return { motionKey: card, render: (width: number) => cardLines(card, theme, width, padding, preview, timedLine, quietMetadata), invalidate() {} };
   };
   pi.registerMessageRenderer("subagent-slash-result", (message, options, theme) => {
     const details = message.details as { requestId?: string; result?: Result };
@@ -624,5 +639,5 @@ export function registerSubagentChat(pi: ExtensionAPI, preview: PreviewTool, tim
       },
     };
   }
-  return { wrap, repaint };
+  return { wrap, repaint, moving, dropHidden, get clock() { return clock; } };
 }

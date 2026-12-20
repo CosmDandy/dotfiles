@@ -45,6 +45,9 @@ let
                   ../tools/pi/patches/command-reading.patch
                   ../tools/pi/patches/stream-motion.patch
                 ];
+                postPatch = (args.postPatch or "") + ''
+                  cp ${../tools/pi/motion.ts} packages/tui/src/motion.ts
+                '';
               }
             );
         };

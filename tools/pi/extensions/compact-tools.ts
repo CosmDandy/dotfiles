@@ -15,7 +15,6 @@ import { stripToolControls, toolStatusStyle } from "../tool-status.ts";
 import { commandPreview, type CommandPreview } from "../command-preview.ts";
 
 const pulseInterval = 120;
-const expandedPulseInterval = 40;
 const coastMs = 360;
 const flashMs = 420;
 const glowMs = 1500;
@@ -1321,7 +1320,7 @@ function codemodeCallLines(call: CodemodeCall, theme: Theme, prefix: string, wid
           : bold ? stripVTControlCharacters(bold).length : 0;
         rows[i] = runningPulse(rows[i], theme, step, theme.appearance === "light", length, columns, call.name);
       }
-    } else rows[0] = runningPulse(rows[0], theme, Math.floor(step), theme.appearance === "light", title.length, undefined, call.name);
+    } else rows[0] = runningPulse(rows[0], theme, step, theme.appearance === "light", title.length, undefined, call.name);
   }
   const lines = rows.map((row, i) => {
     const left = (i === 0 ? prefix : " ".repeat(prefixWidth)) + row;
@@ -1480,11 +1479,10 @@ function revealRows(rows: string[], theme: Theme, age: number, offset: number, s
 }
 
 export default function compactTools(pi: ExtensionAPI) {
-  const pending = new Map<string, { invalidate: () => void; smooth: boolean; state: object; step: number }>();
+  const pending = new Map<string, { invalidate: () => void; state: object; step: number }>();
   const finishes = new Map<object, { at: number; step: number; duration: number }>();
   const openings = new Map<object, { at: number; rows: number }>();
-  let timer: ReturnType<typeof setInterval> | undefined;
-  let timerInterval: number | undefined;
+  let visible: ReadonlySet<object> | undefined;
   let interactive = false;
   let active = false;
   let session = 0;
@@ -1573,36 +1571,49 @@ export default function compactTools(pi: ExtensionAPI) {
 
   let paneHidden = false;
   let unsubscribe: (() => void)[] = [];
-  function invalidatePending(smoothOnly = false) {
-    for (const { invalidate, smooth } of pending.values()) {
-      if (!smoothOnly || smooth) invalidate();
+  const inView = (key: object) => !visible || visible.has(key);
+  function viewportChanged(keys: ReadonlySet<object> | undefined) {
+    const previous = visible;
+    visible = keys;
+    if (!paneHidden && previous) for (const { state, invalidate } of pending.values()) {
+      if (inView(state) && !previous.has(state)) invalidate();
     }
+    const count = openings.size + finishes.size;
+    for (const effects of [openings, finishes]) {
+      for (const key of effects.keys()) if (!inView(key)) effects.delete(key);
+    }
+    if (subagentChat.dropHidden(inView) || count !== openings.size + finishes.size) subagentChat.repaint();
+    updateMotion();
   }
-  function updateTimer() {
-    const interval = openings.size || finishes.size || [...pending.values()].some(entry => entry.smooth) ? expandedPulseInterval
-      : pending.size ? pulseInterval : undefined;
-    if (interval === timerInterval) return;
-    if (timer) clearInterval(timer);
-    timerInterval = interval;
-    let frame = 0;
-    timer = interval === undefined ? undefined : setInterval(() => {
-      if (paneHidden) return;
-      invalidatePending(interval === expandedPulseInterval && ++frame % (pulseInterval / expandedPulseInterval) !== 0);
-      if (openings.size || finishes.size) {
-        const now = Date.now();
-        for (const [state, opening] of openings) if (now - opening.at >= revealMs) openings.delete(state);
-        for (const [state, finish] of finishes) if (now - finish.at >= finish.duration) finishes.delete(state);
-        subagentChat.repaint();
-        updateTimer();
-      }
-    }, interval);
-    timer?.unref();
+  function frame() {
+    const now = Date.now();
+    for (const [state, opening] of openings) if (now - opening.at >= revealMs) openings.delete(state);
+    for (const [state, finish] of finishes) if (now - finish.at >= finish.duration) finishes.delete(state);
+    let invalidated = false;
+    for (const { state, invalidate } of pending.values()) {
+      if (!inView(state)) continue;
+      invalidate();
+      invalidated = true;
+    }
+    if (!invalidated) subagentChat.repaint();
+    updateMotion();
+  }
+  function updateMotion() {
+    const clock = subagentChat.clock;
+    if (!clock) return;
+    const cards = subagentChat.moving(inView);
+    const watching = pending.size || openings.size || finishes.size || cards.active;
+    clock.onViewport = watching ? viewportChanged : undefined;
+    if (!watching) visible = undefined;
+    if (!paneHidden && (openings.size || finishes.size || cards.visible || [...pending.values()].some(entry => inView(entry.state)))) {
+      clock.request(frame);
+    } else clock.cancel(frame);
   }
 
   function clearEffects() {
     finishes.clear();
     openings.clear();
-    updateTimer();
+    updateMotion();
   }
 
   function decorate(state: { commandRow?: number; trace?: CodemodeTrace }, theme: Theme, component: ReturnType<typeof cacheLines>,
@@ -1630,17 +1641,23 @@ export default function compactTools(pi: ExtensionAPI) {
 
   function stop() {
     pending.clear();
-    updateTimer();
+    updateMotion();
   }
   pi.on("session_start", (_event, ctx) => {
     for (const off of unsubscribe) off();
     paneHidden = false;
+    subagentChat.clock?.setHidden(false);
+    visible = undefined;
     unsubscribe = [
       pi.events.on("dotfiles:pane-hidden", value => {
         paneHidden = value === true;
+        subagentChat.clock?.setHidden(paneHidden);
         if (paneHidden) clearEffects();
+        else {
+          for (const { state, invalidate } of pending.values()) if (inView(state)) invalidate();
+          updateMotion();
+        }
       }),
-      pi.events.on("dotfiles:animation-tick", () => invalidatePending()),
     ];
     stop();
     clearEffects();
@@ -1703,6 +1720,8 @@ export default function compactTools(pi: ExtensionAPI) {
     active = false;
     stop();
     clearEffects();
+    visible = undefined;
+    subagentChat.clock?.setHidden(false);
   });
   pi.on("tool_execution_start", event => {
     if (!interactive) return;
@@ -1721,10 +1740,10 @@ export default function compactTools(pi: ExtensionAPI) {
     if (!entry) return;
     pending.delete(event.toolCallId);
     if (!paneHidden) finishes.set(entry.state, { at: Date.now(), step: entry.step, duration: event.isError ? flashMs : glowMs });
-    updateTimer();
+    updateMotion();
   });
 
-  const subagentChat = registerSubagentChat(pi, subagentToolPreview, subagentTimedLine, quietMetadata);
+  const subagentChat = registerSubagentChat(pi, subagentToolPreview, subagentTimedLine, quietMetadata, updateMotion);
   // Only rendering changes; tool definitions, execution and model-facing results stay intact.
   pi.registerToolRenderer((toolName) => {
     const management = toolName === "subagent" || toolName === "subagent_supervisor";
@@ -1754,25 +1773,23 @@ export default function compactTools(pi: ExtensionAPI) {
         const live = context.isPartial && interactive && active;
         const running = live && context.executionStarted;
         const pulsing = live && (context.executionStarted || bash || codemode);
-        const smooth = expanded && codemode;
         const now = pulsing ? Date.now() : 0;
         if (running) context.state.executionStartedAt ??= now;
         if (pulsing) context.state.pulseStartedAt ??= now;
         const liveMs = running ? Math.max(0, now - (context.state.executionStartedAt as number)) : 0;
-        const phase = pulsing ? Math.max(0, now - (context.state.pulseStartedAt as number)) / pulseInterval : 0;
-        const pulseStep = smooth ? phase : Math.floor(phase);
+        const pulseStep = pulsing ? Math.max(0, now - (context.state.pulseStartedAt as number)) / pulseInterval : 0;
         if (pulsing) {
-          const changed = pending.get(context.toolCallId)?.smooth !== smooth;
-          pending.set(context.toolCallId, { invalidate: context.invalidate, smooth, state: context.state, step: pulseStep });
-          if (changed) updateTimer();
-        } else if (pending.delete(context.toolCallId)) updateTimer();
+          const changed = pending.get(context.toolCallId)?.state !== context.state;
+          pending.set(context.toolCallId, { invalidate: context.invalidate, state: context.state, step: pulseStep });
+          if (changed) updateMotion();
+        } else if (pending.delete(context.toolCallId)) updateMotion();
 
         if (context.state.commandView && interactive) {
           const depth = expanded ? context.state.commandOnly ? 1 : 2 : context.state.codemodeFolded ? -1 : 0;
           if (!paneHidden && depth > context.state.depth && context.state.commandHeader) {
             openings.set(context.state, { at: Date.now(), rows: 0 });
-            updateTimer();
-          } else if (depth < context.state.depth && openings.delete(context.state)) updateTimer();
+            updateMotion();
+          } else if (depth < context.state.depth && openings.delete(context.state)) updateMotion();
           context.state.depth = depth;
         }
         const scope = fileScope(toolName, args, context.cwd, context.state);
@@ -2053,7 +2070,7 @@ export default function compactTools(pi: ExtensionAPI) {
           const tail = last?.type === "text" ? last.text.slice(last.text.lastIndexOf("\n") + 1) : "";
           const expected = `Command timed out after ${context.args?.timeout} seconds`;
           context.state.bashCancelled = outcome?.kind === "cancelled";
-          if ((context.state.bashCancelled || context.state.diffFound) && finishes.delete(context.state)) updateTimer();
+          if ((context.state.bashCancelled || context.state.diffFound) && finishes.delete(context.state)) updateMotion();
           context.state.bashTimedOut = outcome?.kind === "timeout" || tail === expected || tail.startsWith(expected + ". The shell exited with code ");
         }
         if (bash && context.state.commandOnly) return new Text("", 0, 0);

@@ -5,6 +5,7 @@ import { mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
+import { motionFor } from "../motion.ts";
 import { fleetFooterEvent, type FleetFooterUpdate } from "../subagents/fleet-footer.ts";
 
 const agentColors: Record<string, ReturnType<typeof rgbColor>[]> = {
@@ -382,10 +383,9 @@ export default function (pi: ExtensionAPI) {
       let awaitingEffort = false;
       let effortStart: number | undefined;
       let agentSwitch: { start: number; fading?: string } | undefined;
-      let frames: ReturnType<typeof setInterval> | undefined;
+      const clock = motionFor(tui);
       function stop() {
-        clearInterval(frames);
-        frames = undefined;
+        clock.cancel(tick);
         settledAt = undefined;
         agentSwitch = undefined;
         effortStart = undefined;
@@ -394,17 +394,20 @@ export default function (pi: ExtensionAPI) {
       stopFeedback = stop;
       animateFeedback = animate;
       function animate() {
-        if (!frames) frames = setInterval(() => {
-          const now = performance.now();
-          if (effortStart !== undefined && now - effortStart >= switchDuration) effortStart = undefined;
-          if (agentSwitch && now - agentSwitch.start >= (agentSwitch.fading ? fadeDuration : switchDuration)) agentSwitch = undefined;
-          if (settledAt !== undefined && now - settledAt >= settleDuration) settledAt = undefined;
-          if (!agentSwitch && effortStart === undefined && settledAt === undefined) {
-            clearInterval(frames);
-            frames = undefined;
-          }
-          tui.requestRender();
-        }, 16);
+        if (disposed || hidden || !motion) return;
+        const wave = wait && !activeTools.size && (wait.end === undefined || performance.now() - wait.end < waveFade);
+        if (agentSwitch || effortStart !== undefined || settledAt !== undefined || (working() && wave)) clock.request(tick);
+        else if (working()) clock.request(tick, "slow");
+        else clock.cancel(tick);
+      }
+      function tick() {
+        const now = performance.now();
+        if (effortStart !== undefined && now - effortStart >= switchDuration) effortStart = undefined;
+        if (agentSwitch && now - agentSwitch.start >= (agentSwitch.fading ? fadeDuration : switchDuration)) agentSwitch = undefined;
+        if (settledAt !== undefined && now - settledAt >= settleDuration) settledAt = undefined;
+        if (tui.requestDockRender) tui.requestDockRender(false);
+        else tui.requestRender();
+        animate();
       }
       selectEffort = () => {
         const level = pi.getThinkingLevel();
@@ -477,24 +480,9 @@ export default function (pi: ExtensionAPI) {
         });
       }
       refresh = update;
-      const requestRender = () => tui.requestRender();
+      const requestRender = () => { animate(); tui.requestRender(); };
       redraw = requestRender;
-      // Queue state can change without a model or tool event.
-      let queued = ctx.hasPendingMessages();
-      let nextFrame = 0;
-      const clock = setInterval(() => {
-        const nextQueued = ctx.hasPendingMessages();
-        const animating = working() && (motion || hidden);
-        const now = Date.now();
-        if (queued !== nextQueued || (animating && (!hidden || now >= nextFrame))) {
-          if (hidden) {
-            nextFrame = now + 1000;
-            pi.events.emit("dotfiles:animation-tick", undefined);
-          }
-          requestRender();
-        }
-        queued = nextQueued;
-      }, 100);
+      animate();
       let disposeEditor: () => void;
       ctx.ui.setEditorComponent((editorTui, editorTheme, keybindings) => {
         const viewport = editorTui as typeof editorTui & {
@@ -716,7 +704,6 @@ export default function (pi: ExtensionAPI) {
           unsubscribeLimit();
           stop();
           if (stopFeedback === stop) stopFeedback = animateFeedback = selectEffort = disposeFooter = undefined;
-          clearInterval(clock);
           child?.kill();
           if (refresh === update) refresh = undefined;
           if (redraw === requestRender) redraw = undefined;
@@ -726,6 +713,11 @@ export default function (pi: ExtensionAPI) {
       return component;
     });
   }
+  pi.events.on("dotfiles:pane-hidden", value => {
+    hidden = value === true;
+    if (hidden) stopFeedback?.();
+    else redraw?.();
+  });
   pi.on("session_start", async (_event, ctx) => {
     busy = false;
     generatingSince = undefined;
@@ -754,10 +746,7 @@ export default function (pi: ExtensionAPI) {
           const nextHidden = !error && /^@\d+$/.test(target) && clients.every(client => client &&
             (client[1] !== target || (client[2] === "1" && client[3] !== pane)));
           if (hidden === nextHidden) return;
-          hidden = nextHidden;
-          if (hidden) stopFeedback?.();
-          pi.events.emit("dotfiles:pane-hidden", hidden);
-          if (!hidden) redraw?.();
+          pi.events.emit("dotfiles:pane-hidden", nextHidden);
         });
       };
       paneTimer = setInterval(checkPane, 2000);

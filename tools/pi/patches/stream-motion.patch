@@ -17,10 +17,19 @@
  
  	// Tool execution tracking: toolCallId -> component
  	private pendingTools = new Map<string, ToolExecutionComponent>();
-@@ -1071,13 +1072,20 @@
+@@ -1061,6 +1062,7 @@
+ 			}
+ 			return this.handleWhichKey(tui, data);
+ 		});
++		this.chatContainer.motionScreen = tui instanceof TuiAltScreen ? tui : undefined;
+ 		if (tui instanceof TuiAltScreen) {
+ 			tui.dockedScrollToEndIndicator = (layout) => {
+ 				const widgets = layout.root.children.flatMap((box) => box.children)
+@@ -1071,13 +1073,21 @@
  				return { row: widgets.clip.y, text: theme.fg("muted", text), hovered: theme.fg("accent", text) };
  			};
  			tui.decorateFrame = (screen, layout) => {
++				if (tui.motionClock.onViewport) this.chatContainer.updateMotionViewport(tui.motionClock.onViewport);
 +				tui.copyPulseLight = theme.appearance === "light";
  				this.chatContainer.updatePromptFolds();
  				const mode = this.chatContainer.mode;
@@ -32,14 +41,23 @@
  				const clip = tui.canPinHeader && layout.root.children.find(box => box.scrollView === layout.primaryScrollView)?.clip;
 +				if (clip && !mode) {
 +					if (this.streamingComponent && this.streamEdge) {
-+						this.chatContainer.paintStream(screen, clip.y, this.streamingComponent, this.streamEdge);
++						this.chatContainer.paintStream(screen, clip.y, this.streamingComponent, this.streamEdge, tui);
 +					}
 +					this.chatContainer.paintReply(screen, clip.y, tui);
 +				}
  				this.chatContainer.paintPinned(screen, layout.width, clip && clip.height > 1 ? clip.y : undefined);
  			};
  		}
-@@ -3890,6 +3898,17 @@
+@@ -1129,6 +1139,8 @@
+ 			fullscreenCopyOnSelect: this.settingsManager.getFullscreenCopyOnSelect(),
+ 			fullscreenWheelScrollLines: this.settingsManager.getFullscreenWheelScrollLines(),
+ 		});
++		nextUi.motionClock = previousUi.motionClock;
++		nextUi.motionClock.onViewport?.(undefined);
+ 		nextUi.setClearOnShrink(clearOnShrink);
+ 		nextUi.onDebug = onDebug;
+ 		nextUi.setSuspendSignalHandler(() => this.handleCtrlZ());
+@@ -3890,6 +3902,17 @@
  							}
  						}
  					}
@@ -57,7 +75,7 @@
  					this.ui.requestRender();
  				}
  				break;
-@@ -3907,7 +3926,12 @@
+@@ -3907,7 +3930,12 @@
  								: "Operation aborted";
  						this.streamingMessage.errorMessage = errorMessage;
  					}
@@ -70,7 +88,7 @@
  
  					if (this.streamingMessage.stopReason === "aborted" || this.streamingMessage.stopReason === "error") {
  						if (!errorMessage) {
-@@ -7193,6 +7217,7 @@
+@@ -7193,6 +7221,7 @@
  
  		try {
  			await copyToClipboard(text);
@@ -90,7 +108,7 @@
  	isImageLine,
  	matchesKey,
  	mixColors,
-@@ -12,6 +15,7 @@
+@@ -12,12 +15,14 @@
  	type ScrollView,
  	sliceByColumn,
  	truncateToWidth,
@@ -98,12 +116,19 @@
  	type TuiMouseEvent,
  	visibleWidth,
  } from "@earendil-works/pi-tui";
-@@ -25,7 +29,40 @@
+ import { copyToClipboard } from "../../utils/clipboard.ts";
+ import { AssistantMessageComponent } from "./components/assistant-message.ts";
+ import { BashExecutionComponent } from "./components/bash-execution.ts";
++import { CustomMessageComponent } from "./components/custom-message.ts";
+ import { ToolExecutionComponent } from "./components/tool-execution.ts";
+ import type { UserMessageComponent } from "./components/user-message.ts";
+ import { theme } from "./theme/theme.ts";
+@@ -25,6 +30,39 @@
  import { type VimPoint, VimText } from "./vim-text.ts";
  
  const PROMPT_FOLD_DELAY_MS = 20_000;
 +const reportColors = { "✔": "success", "✘": "error", "!": "accent", "?": "warning", "»": "mdLink" } as const;
- 
++
 +type StreamRow = { row: number; text: string; spans: { at: number; start: number }[] };
 +
 +export class StreamEdge {
@@ -135,11 +160,10 @@
 +		return spans;
 +	}
 +}
-+
+ 
  type ToolBlock = ToolExecutionComponent | BashExecutionComponent;
  type Block = ToolBlock | AssistantMessageComponent;
- interface Position {
-@@ -105,7 +142,8 @@
+@@ -105,7 +143,8 @@
  	private pinned?: { tool: ToolExecutionComponent; row: number };
  	private followOnLeave = false;
  	private notice = "";
@@ -149,7 +173,7 @@
  	private readonly editPreviews = new Map<ToolExecutionComponent, () => void>();
  	private readonly promptFolds = new Map<UserMessageComponent, number | undefined>();
  	private promptFoldWake?: { deadline: number; timer: NodeJS.Timeout };
-@@ -142,6 +180,7 @@
+@@ -142,6 +181,7 @@
  
  	startTurn(): void {
  		this.turnBlock = undefined;
@@ -157,7 +181,47 @@
  	}
  
  	override addChild(component: Component): void {
-@@ -468,15 +507,26 @@
+@@ -205,7 +245,7 @@
+ 		});
+ 	}
+ 
+-	private *visibleTools(): Iterable<ToolExecutionComponent> {
++	private *visibleBlocks(): Iterable<ToolExecutionComponent | CustomMessageComponent> {
+ 		const viewport = this.viewport();
+ 		const layout = this.childLines;
+ 		const offset = this.chatRow();
+@@ -218,6 +258,12 @@
+ 			end -= height;
+ 			if (!height || end >= bottom) continue;
+ 			const child = layout.children[i];
++			if (child instanceof ToolExecutionComponent || child instanceof CustomMessageComponent) yield child;
++		}
++	}
++
++	private *visibleTools(): Iterable<ToolExecutionComponent> {
++		for (const child of this.visibleBlocks()) {
+ 			if (this.focused && this.selected && child !== this.detail?.block) continue;
+ 			if (child instanceof ToolExecutionComponent) yield child;
+ 		}
+@@ -342,6 +388,17 @@
+ 		return positions;
+ 	}
+ 
++	updateMotionViewport(report: (visible: ReadonlySet<object>) => void): void {
++		const visible = new Set<object>();
++		for (const block of this.visibleBlocks()) {
++			if (block instanceof ToolExecutionComponent) visible.add(block.motionKey);
++			else for (const child of block.children) {
++				if ("motionKey" in child && child.motionKey instanceof Object) visible.add(child.motionKey);
++			}
++		}
++		report(visible);
++	}
++
+ 	private positionIndex(block: Block | undefined): number {
+ 		return block ? this.positionCache?.indices.get(block) ?? -1 : -1;
+ 	}
+@@ -468,15 +525,26 @@
  		return result;
  	}
  
@@ -187,7 +251,7 @@
  			this.notice = "✓";
  			this.requestRender();
  		}, (error) => {
-@@ -605,7 +655,7 @@
+@@ -605,13 +673,18 @@
  		} else if (key("y")) {
  			const anchor = this.anchor ? positions.findIndex(({ block }) => block === this.anchor) : index;
  			const start = anchor === -1 ? index : anchor;
@@ -196,7 +260,18 @@
  			this.anchor = undefined;
  		}
  		return true;
-@@ -661,12 +711,186 @@
+ 	}
+ 
++	motionScreen?: TuiAltScreen;
++
+ 	override render(width: number): readonly string[] {
++		if (this.motionScreen?.motionOnly && this.childLines?.width === width) {
++			return super.render(width, new Set(this.visibleBlocks()));
++		}
+ 		if (this.editPreviews.size && !this.viewport()) {
+ 			for (const start of this.editPreviews.values()) start();
+ 			this.editPreviews.clear();
+@@ -661,12 +734,187 @@
  		}
  	}
  
@@ -312,7 +387,7 @@
 +		}
 +	}
 +
-+	paintStream(screen: string[], top: number, block: AssistantMessageComponent, edge: StreamEdge): void {
++	paintStream(screen: string[], top: number, block: AssistantMessageComponent, edge: StreamEdge, tui: TuiAltScreen): void {
 +		const now = performance.now();
 +		if (now - edge.at >= 440) return;
 +		const layout = this.childLines;
@@ -355,11 +430,11 @@
 +					const cut = Math.max(span.start, end - step);
 +					const begin = clusters?.containing(cut)?.index ?? cut;
 +					const age = now - span.at + sweep * (right - end) / size;
-+					const fade = Math.floor(age / 55);
-+					if (fade >= 8) break;
++					const fade = age / 440;
++					if (fade >= 1) break;
 +					if (fade !== previousFade) {
 +						tail = tint + tail;
-+						const color = fade ? mixColors(ink, prose.color, fade / 8, "srgb") : ink;
++						const color = fade ? mixColors(ink, prose.color, fade, "srgb") : ink;
 +						tint = foregroundAnsi(color, mode);
 +						previousFade = fade;
 +					}
@@ -369,6 +444,7 @@
 +				if (end > span.start) break;
 +			}
 +			if (!tail) continue;
++			tui.requestMotionFrame();
 +			screen[row] = line.slice(0, end ? left + end : start) + tint + tail + line.slice(left + run.length);
 +		}
 +	}
@@ -384,7 +460,7 @@
  		const detail = this.detail;
  		const textView = detail ? this.prepareText(detail, positions[index]!) : undefined;
  		const detailAnchor = detail?.anchor;
-@@ -699,6 +923,17 @@
+@@ -699,6 +947,17 @@
  				});
  				let painted = current ? tintLine(line, width, highlight) : line;
  				if (span) painted = detail?.linewise ? tintLine(painted, width, highlightSelection) : tintSpan(painted, span, width, highlightSelection);
@@ -501,13 +577,20 @@
  	row: number;
  	col: number;
  	scrollView?: ScrollView;
-@@ -234,6 +243,11 @@
+@@ -222,6 +231,7 @@
+ 	private layoutRoot: Component | undefined;
+ 	private currentLayout: LayoutFrame | undefined;
+ 	decorateFrame?: (screen: string[], layout: LayoutFrame) => void;
++	motionOnly = false;
+ 
+ 	get canPinHeader(): boolean {
+ 		return !this.activeSearch && !this.hasOverlay() && !this.selectionPressActive && !this.getSelectionBounds();
+@@ -234,6 +244,10 @@
  	private imageProtocol: ImageProtocol = null;
  	private savedCapabilities?: TerminalCapabilities;
  	private readonly uploadedKittyImages = new Map<number, CachedKittyImage>();
 +	copyPulseLight = false;
-+	private motionTimer?: NodeJS.Timeout;
-+	private motionDue = 0;
++	private readonly motionFrame = () => this.requestViewRender();
 +	private codeWave?: CodeCopy & { at: number };
 +	private copiedSelection?: { anchor: SelectionPoint; at: number };
  	private selectionAnchor?: SelectionPoint;
@@ -517,8 +600,8 @@
  	}
  
  	protected override beforeTerminalStop(_options: TuiStopOptions): void {
-+		clearTimeout(this.motionTimer);
-+		this.motionTimer = this.copiedSelection = this.codeWave = undefined;
++		this.motionClock.cancel(this.motionFrame);
++		this.copiedSelection = this.codeWave = undefined;
  		this.closeSearch();
  		this.stopSelectionAutoScroll();
  		this.selectionPressActive = false;
@@ -595,20 +678,14 @@
  		return true;
  	}
  
-@@ -1650,7 +1670,94 @@
+@@ -1648,9 +1668,88 @@
+ 			result[row] = line;
+ 		}
  		return result;
- 	}
- 
-+	requestMotionFrame(delay = 40): void {
-+		const due = performance.now() + delay;
-+		if (!this.altScreenActive || (this.motionTimer && this.motionDue <= due)) return;
-+		clearTimeout(this.motionTimer);
-+		this.motionDue = due;
-+		this.motionTimer = setTimeout(() => {
-+			this.motionTimer = undefined;
-+			this.requestViewRender();
-+		}, delay);
-+		this.motionTimer.unref();
++	}
++
++	requestMotionFrame(delay?: number): void {
++		if (this.altScreenActive) this.motionClock.request(this.motionFrame, delay);
 +	}
 +
 +	paintCopied(text: string, at: number): string {
@@ -680,17 +757,17 @@
 +			}
 +		}
 +		if (active && top <= bottom && (age < 1220 || active.last + offset === bottom)) {
-+			this.requestMotionFrame(age >= 1220 && age < 2000 ? 2000 - age : 40);
++			this.requestMotionFrame(age >= 1220 && age < 2000 ? 2000 - age : undefined);
 +		}
-+	}
-+
+ 	}
+ 
  	private applySelectionHighlight(text: string): string {
 +		const copy = this.copiedSelection;
 +		if (copy && copy.anchor === this.selectionAnchor) text = this.paintCopied(text, copy.at);
  		let result = "\x1b[7m";
  		let index = 0;
  		while (index < text.length) {
-@@ -1668,6 +1775,9 @@
+@@ -1668,6 +1767,9 @@
  	}
  
  	private applySelection(screen: string[], layout = this.currentLayout): string[] {
@@ -700,7 +777,26 @@
  		const selection = this.getSelectionBounds();
  		if (!selection) return screen;
  		let screenSelection = selection;
-@@ -1803,6 +1913,7 @@
+@@ -1780,7 +1882,9 @@
+ 		const root = this.layoutRoot ?? this.implicitScrollView;
+ 		const requestViewRender = () => this.requestViewRender();
+ 		const layout = this.currentLayout;
+-		let reusableOutput = this.contentChanged ? undefined : layout?.renderCache;
++		this.motionOnly = this.motionChanged && !this.contentChanged && layout?.width === width && layout.height === height;
++		let reusableOutput = this.contentChanged || this.motionChanged ? undefined : layout?.renderCache;
++		this.motionChanged = false;
+ 		const viewport = layout?.primaryScrollView;
+ 		const dockChanged = this.dockChanged;
+ 		this.contentChanged = false;
+@@ -1796,6 +1900,7 @@
+ 			this.getFocusedComponent()?.prepareViewRender?.(viewport);
+ 		}
+ 		let nextLayout = renderLayoutFrame(root, width, height, requestViewRender, reusableOutput, this.scrollbarCache);
++		this.motionOnly = false;
+ 		if (this.refreshSearch(nextLayout)) {
+ 			nextLayout = renderLayoutFrame(root, width, height, requestViewRender, nextLayout.renderCache, this.scrollbarCache);
+ 		}
+@@ -1803,6 +1908,7 @@
  		let screen = this.resolveFakeCursors(nextLayout.lines.map((line) => line.replace(OSC133_ZONE_PREFIX, "")));
  		screen = this.applySearchHighlights(screen, nextLayout);
  		this.decorateFrame?.(screen, nextLayout);
@@ -828,3 +924,113 @@
 +		return lines.join("\n") + (linewise && lines.length ? "\n" : "");
  	}
  }
+--- a/packages/tui/src/tui.ts
++++ b/packages/tui/src/tui.ts
+@@ -5,6 +5,7 @@
+ import { performance } from "node:perf_hooks";
+ import type { ScrollView } from "./components/scroll-view.ts";
+ import { sameCopyRows, transferCopyRows } from "./copy-rows.ts";
++import { MotionClock } from "./motion.ts";
+ import { isKeyRelease, matchesKey } from "./keys.ts";
+ import type { Terminal } from "./terminal.ts";
+ import {
+@@ -399,8 +400,10 @@
+ 	children: readonly Component[],
+ 	width: number,
+ 	previous: ChildLines | undefined,
++	repaint?: ReadonlySet<Component>,
+ ): ChildLines {
+-	const parts = children.map((child) => child.render(width));
++	const parts = children.map((child, i) => repaint && !repaint.has(child) && previous?.width === width && previous.children[i] === child
++		? previous.parts[i]! : child.render(width));
+ 	if (
+ 		previous?.width === width &&
+ 		previous.children.length === children.length &&
+@@ -484,8 +487,8 @@
+ 		return result;
+ 	}
+ 
+-	render(width: number): readonly string[] {
+-		this.childLines = renderChildLines(this.children, width, this.childLines);
++	render(width: number, repaint?: ReadonlySet<Component>): readonly string[] {
++		this.childLines = renderChildLines(this.children, width, this.childLines, repaint);
+ 		return this.childLines.lines;
+ 	}
+ }
+@@ -580,7 +583,7 @@
+ 	stop(options?: TuiStopOptions): void;
+ 	renderNow(force?: boolean): void;
+ 	requestRender(force?: boolean): void;
+-	requestDockRender?(): void;
++	requestDockRender?(immediate?: boolean): void;
+ 	addInputListener(listener: TuiInputListener): () => void;
+ 	removeInputListener(listener: TuiInputListener): void;
+ 	onTerminalColorSchemeChange(listener: (scheme: TerminalColorScheme) => void): () => void;
+@@ -610,6 +613,7 @@
+ 
+ export abstract class TuiBase extends Container implements TUI {
+ 	abstract readonly mode: TuiMode;
++	motionClock = new MotionClock();
+ 	public terminal: Terminal;
+ 	private focusedComponent: Component | null = null;
+ 	private inputListeners = new Set<TuiInputListener>();
+@@ -627,6 +631,7 @@
+ 	 * `requestViewRender()` leaves it false, so a renderer may reuse the previous frame's output.
+ 	 */
+ 	protected contentChanged = true;
++	protected motionChanged = false;
+ 	protected dockChanged = false;
+ 	private immediateRenderScheduled = false;
+ 	private renderTimer: NodeJS.Timeout | undefined;
+@@ -1067,6 +1072,7 @@
+ 
+ 	start(): void {
+ 		this.stopped = false;
++		this.motionClock.pause(false);
+ 		process.off("exit", this.exitRestoreHandler);
+ 		process.on("exit", this.exitRestoreHandler);
+ 		this.ownsTerminal = true;
+@@ -1142,6 +1148,7 @@
+ 
+ 	stop(options: TuiStopOptions = {}): void {
+ 		this.stopped = true;
++		this.motionClock.pause(true);
+ 		process.off("exit", this.exitRestoreHandler);
+ 		this.cancelRenderTimer();
+ 		if (this.terminalColorSchemeNotificationsEnabled) {
+@@ -1172,7 +1179,8 @@
+ 			this.requestImmediateRender();
+ 			return;
+ 		}
+-		this.contentChanged = true;
++		if (this.motionClock.ticking) this.motionChanged = true;
++		else this.contentChanged = true;
+ 		this.requestViewRender();
+ 	}
+ 
+@@ -1183,9 +1191,10 @@
+ 		process.nextTick(() => this.scheduleRender());
+ 	}
+ 
+-	requestDockRender(): void {
++	requestDockRender(immediate = true): void {
+ 		this.dockChanged = true;
+-		this.requestImmediateRender(false);
++		if (immediate) this.requestImmediateRender(false);
++		else this.requestViewRender();
+ 	}
+ 
+ 	private requestImmediateRender(contentChanged = true): void {
+--- a/packages/coding-agent/src/modes/interactive/components/tool-execution.ts
++++ b/packages/coding-agent/src/modes/interactive/components/tool-execution.ts
+@@ -280,6 +280,10 @@
+ 	}
+ 
+ 	joinPrevious = false;
++
++	get motionKey(): object {
++		return this.rendererState.subagentChat ?? this.rendererState;
++	}
+ 
+ 	get compactCommand(): boolean {
+ 		return !!this.rendererState.commandView && !this.rendererState.commandGroup && !this.expanded && !this.hideComponent;
