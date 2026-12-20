@@ -554,9 +554,9 @@ test('fullscreen drag copies text across display wraps without copying margins',
     drag(point('from here'), point('last', true), code);
     await Promise.resolve();
     const lit = frame();
-    now += 210;
+    now += 105;
     const fading = frame();
-    now += 210;
+    now += 315;
     const steady = frame();
     assert.deepEqual(flashes, []);
     assert.notDeepEqual(lit, fading);
