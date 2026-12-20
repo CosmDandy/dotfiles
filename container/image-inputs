@@ -11,6 +11,7 @@ nix/home/**/*.nix
 tools/pi/skills/ops-*/SKILL.md
 tools/pi/statusline/*.go
 tools/pi/statusline/go.*
+tools/pi/motion.ts
 tools/pi/patches/*.patch
 tools/pi/knowledge/analytics.patch
 tools/pi/subagents/batch-fingerprints.mjs
