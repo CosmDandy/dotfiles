@@ -43,18 +43,19 @@ try {
   events.on("dotfiles:active-chat-cards", value => activity.push(value));
   const branch = [];
   const ctx = { mode: "tui", ui: {
-    setWidget(_key, factory) { factory({ requestRender() { redraws++; } }); },
+    setWidget(_key, factory) { factory({ motionClock, requestRender() { redraws++; } }); },
   }, sessionManager: {
     getSessionId: () => "owner", getSessionFile: () => parent, getBranch: () => branch, getEntries: () => [],
   } };
   let tick;
-  mock.method(globalThis, "setInterval", (callback, ms) => {
-    assert.equal(tick, undefined, "one shared animation interval");
-    assert.equal(ms, 40);
-    tick = callback;
-    return { unref() {} };
-  });
-  mock.method(globalThis, "clearInterval", () => { tick = undefined; });
+  const motionClock = {
+    request(cb) {
+      if (tick) assert.equal(tick, cb, "one shared frame callback");
+      tick = cb;
+    },
+    cancel(cb) { if (cb === tick) tick = undefined; },
+    setHidden(hidden) { if (hidden) tick = undefined; },
+  };
   const lifecycle = async name => { for (const h of ext.handlers.get(name) ?? []) await h({}, ctx); };
   const timers = new Map();
   mock.method(globalThis, "setTimeout", cb => {
@@ -84,7 +85,7 @@ try {
   assert.equal(redraws, before + 1, "a visible card redraws the pulse");
   paths.length = 0; burst(); visible(false); await drain();
   before = redraws;
-  tick();
+  assert.equal(tick, undefined, "a hidden card releases the clock");
   assert.equal(redraws, before, "a hidden card does not redraw the pulse");
   for (let i = 0; i < 3; i++) { burst(); await drain(); }
   assert.deepEqual(paths, [], "a burst, including an already scheduled refresh, does not open hidden files");

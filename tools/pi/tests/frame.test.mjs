@@ -1141,6 +1141,11 @@ try {
     assert.equal(file, "tmux");
     done(null, visible ? "@1\n@1 0 %1" : "@1\n@2 0 %2");
   });
+  let frame;
+  tui.motionClock = {
+    request(tick) { if (frame) assert.equal(frame, tick); frame = tick; },
+    cancel(tick) { if (frame === tick) frame = undefined; },
+  };
   syncBuiltinESMExports();
   await emit("session_start");
   await emit("agent_start");
@@ -1149,33 +1154,32 @@ try {
   intervals.get(2000).tick();
   assert.equal(dividerLight(false).peak, 0);
   await emit("agent_settled", { aborted: false });
-  assert.equal(intervals.has(16), false);
+  assert.equal(frame, undefined);
   visible = true;
   intervals.get(2000).tick();
   await emit("agent_start");
   await emit("agent_settled", { aborted: true });
-  assert.equal(intervals.has(16), false);
+  assert.equal(frame, undefined);
   await emit("agent_start");
   await emit("agent_settled", { aborted: false });
   now += 719;
-  intervals.get(16).tick();
-  assert.ok(intervals.has(16));
+  frame();
+  assert.ok(frame);
   now += 1;
-  intervals.get(16).tick();
-  assert.equal(intervals.has(16), false);
-  const renders = mock.method(tui, "requestRender");
-  intervals.get(100).tick();
-  assert.equal(renders.mock.callCount(), 0, "no idle animation");
+  frame();
+  assert.equal(frame, undefined);
+  assert.deepEqual([...intervals.keys()], [2000, 15000], "only pane checks and status refresh remain");
   await emit("agent_start");
   await emit("agent_settled", { aborted: false });
-  assert.ok(intervals.has(16));
+  assert.ok(frame);
   await toggleFeedback();
-  assert.equal(intervals.has(16), false);
+  assert.equal(frame, undefined);
   await toggleFeedback();
   await emit("agent_start");
   await emit("agent_settled", { aborted: false });
-  assert.ok(intervals.has(16));
+  assert.ok(frame);
   await emit("session_shutdown");
+  assert.equal(frame, undefined);
   assert.equal(intervals.size, 0);
   ctx.mode = "rpc";
   await emit("session_start");

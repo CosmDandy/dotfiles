@@ -26,7 +26,7 @@ const ctx = { mode: "tui", cwd: "/tmp", ui, sessionManager: {
 let now = 0;
 const timers = new Set();
 mock.method(Date, "now", () => now);
-mock.method(globalThis, "setInterval", callback => { timers.add(callback); return { unref() {} }; });
+ui.motionClock = { request: tick => timers.add(tick), cancel: tick => timers.delete(tick) };
 const emit = async type => {
   for (const handler of extension.handlers.get(type) ?? []) await handler({ type }, ctx);
 };

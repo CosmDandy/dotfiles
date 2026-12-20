@@ -31,22 +31,21 @@ const ctx = { mode: "tui", cwd: "/tmp", ui: {
   setWidget(key, factory, options) {
     assert.equal(key, "dotfiles:subagent-chat-redraw");
     assert.equal(options.placement, "belowEditor");
-    assert.deepEqual(factory({ requestRender() { redraws++; } }).render(100), []);
+    assert.deepEqual(factory({ motionClock, requestRender() { redraws++; } }).render(100), []);
   },
 }, sessionManager: {
   getEntries: () => sessionEntries, getBranch: () => sessionEntries,
   getSessionId: () => "test-session", getSessionFile: () => undefined,
 } };
-const timers = new Map();
+const timers = new Set();
 let now = 0, redraws = 0;
 let onRedraw;
 mock.method(Date, "now", () => now);
-mock.method(globalThis, "setInterval", callback => {
-  const handle = { unref() {} };
-  timers.set(handle, callback);
-  return handle;
-});
-mock.method(globalThis, "clearInterval", handle => timers.delete(handle));
+const motionClock = {
+  request: tick => timers.add(tick),
+  cancel: tick => timers.delete(tick),
+  setHidden(hidden) { if (hidden) timers.clear(); },
+};
 function advance(ms) {
   now += ms;
   for (const tick of [...timers.values()]) tick();
@@ -465,7 +464,7 @@ try {
   assert.equal(body(agents), compactAgentRows);
   assert.equal(visibleWidth("◌"), 1);
   assert.equal(visibleWidth("●"), 1);
-  assert.equal(globalThis.setInterval.mock.calls.at(-1).arguments[1], 40, "the dot requests up to 25 frames a second");
+  assert.equal(timers.size, 1, "the dot uses the shared clock");
   const beforeDotTick = redraws;
   for (const tick of timers.values()) tick();
   assert.equal(redraws, beforeDotTick + 1, "the dot requests a TUI redraw without a tool or footer event");
@@ -639,8 +638,9 @@ try {
   const old = read.render(100).join("\n");
   assert.match(old, /\x1b\[38;/, "running pulse colors the title text");
   assert.doesNotMatch(old, /\x1b\[48;/, "running pulse does not paint a background strip");
-  now += 240;
-  for (const tick of timers.values()) tick();
+  advance(34);
+  assert.notEqual(read.render(100).join("\n"), old, "a compact sweep advances before the old 120 ms boundary");
+  advance(206);
   const animated = read.render(100).join("\n");
   assert.notEqual(animated, old, "pulse must animate without new tool output");
   assert.equal(plain(animated), plain(old), "animation does not add characters or cells");
@@ -653,9 +653,9 @@ try {
   const beforeHidden = redraws;
   for (let i = 0; i < 8; i++) for (const tick of timers.values()) tick();
   assert.equal(redraws, beforeHidden);
-  events.emit("dotfiles:animation-tick", undefined);
-  assert.ok(redraws > beforeHidden);
+  assert.equal(timers.size, 0, "hiding a pane cancels motion completely");
   events.emit("dotfiles:pane-hidden", false);
+  assert.ok(redraws > beforeHidden, "reveal refreshes the current phase");
   const shortPulse = tool("bash", { command: "pause 1" }, "pulse-short");
   const longPulse = tool("bash", { command: "printx 'a much longer command header for comparison'" }, "pulse-long");
   shortPulse.markExecutionStarted();
@@ -2320,7 +2320,7 @@ try {
     assert.ok(Math.abs(a.center - crest(first[firstCall + 1]).center) <= 2, "the crest is aligned on wrapped rows");
     assert.ok(a.width >= 32 && a.width <= 60, "the wide view has a broad but distinct crest");
     assert.ok(b.center > a.center && b.center - a.center <= 4, "the crest advances a few columns per 40 ms frame");
-    assert.equal(globalThis.setInterval.mock.calls.at(-1).arguments[1], 40, "the expanded view requests intermediate frames");
+    assert.equal(timers.size, 1, "the expanded view uses the shared clock");
     assert.deepEqual(next.map(plain), first.map(plain), "animation does not reflow the command");
     assert.deepEqual(next.slice(script), first.slice(script), "syntax highlighting and the script background stay still");
     assert.ok(next.every(line => visibleWidth(line) <= width));
@@ -2329,7 +2329,7 @@ try {
     }
     wide.setExpanded(false);
     assert.ok(at(1680).every(line => visibleWidth(line) <= width), "collapsing a running script keeps the status on screen");
-    assert.equal(globalThis.setInterval.mock.calls.at(-1).arguments[1], 120, "the compact view returns to its usual cadence");
+    assert.equal(timers.size, 1, "collapsing keeps the same clock");
     wide.setExpanded(true);
     finish(wide, "done", false, { calls: [{ ...child, status: "ok" }] });
     const settled = at(1890);
