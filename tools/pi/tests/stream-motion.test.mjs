@@ -435,6 +435,145 @@ for (const appearance of ['dark', 'light']) {
   });
 }
 
+function compaction(mode, summary = 'First **line**\n\nSecond 🌍 [link](https://example.invalid)\n\nLast') {
+  const entry = { type: 'compaction', id: 'compact', tokensBefore: 144000, summary, timestamp: new Date().toISOString() };
+  Object.assign(mode.runtimeHost.session.settingsManager, { getShowTerminalProgress: () => false, getNotices: () => ({}) });
+  Object.assign(mode.runtimeHost.session.sessionManager, { buildContextEntries: () => [entry], getBranch: () => [entry], getEntries: () => [] });
+  Object.assign(mode, { entriesRenderedByBoundaryCompaction: new Set(), clearStatusIndicator() {}, flushCompactionQueue() {},
+    loadedResourcesContainer: { children: [] }, pendingMessagesContainer: { children: [] }, showStatus() {} });
+  return entry;
+}
+
+for (const appearance of ['dark', 'light']) {
+  test(appearance + ': compaction waves meet once on the new summary, never on replay', async t => {
+    const { ui, mode, chat, draw, finish, term, visibleWidth } = await fixture(appearance, 40);
+    t.after(() => ui.stop());
+    let now = 0;
+    t.mock.method(performance, 'now', () => now);
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const advance = ms => { now += ms; t.mock.timers.tick(ms); };
+    await finish();
+    const entry = compaction(mode);
+    const title = 'compaction ›‹ ' + entry.tokensBefore.toLocaleString() + ' tokens';
+    const tint = (frame, text) => frame.screen.find(line => line.includes('›')).split(text)[0].match(/\x1b\[38;2;[\d;]+m/g)?.at(-1);
+    for (const event of [{ type: 'compaction_end', reason: 'threshold', result: entry }, { type: 'entry_appended', entry }]) {
+      await mode.handleEvent(event);
+      advance(60);
+      const first = draw();
+      assert.ok(ui.motionClock.timer);
+      assert.equal(changed(first).trim(), title);
+      const base = { screen: first.source };
+      assert.notEqual(tint(first, 'c'), tint(base, 'c'));
+      assert.notEqual(tint(first, 's'), tint(base, 's'));
+      assert.equal(tint(first, '›'), tint(base, '›'));
+      advance(430);
+      const center = draw();
+      assert.equal(changed(center).trim(), title);
+      assert.equal(tint(center, 'c'), tint(base, 'c'));
+      assert.equal(tint(center, 's'), tint(base, 's'));
+      assert.notEqual(tint(center, '›'), tint(base, '›'));
+      assert.equal(tint(center, '‹'), tint(center, '›'));
+      ui.selectionPressActive = true;
+      clean(draw());
+      ui.selectionPressActive = false;
+      for (const width of [12, 24, 40, 100]) {
+        term.columns = width;
+        const { screen, source } = draw();
+        assert.deepEqual(screen.map(strip), source.map(strip));
+        assert.ok(screen.every(row => visibleWidth(row) <= width));
+      }
+      term.columns = 40;
+      advance(210);
+      clean(draw());
+      assert.equal(ui.motionClock.timer, undefined);
+      assert.deepEqual(draw().screen, first.source);
+    }
+    for (const expanded of [false, true]) {
+      chat.clear();
+      mode.toolOutputExpanded = expanded;
+      mode.renderSessionEntries([entry]);
+      clean(draw());
+    }
+    chat.clear();
+    await mode.handleEvent({ type: 'compaction_end', aborted: true, reason: 'threshold' });
+    clean(draw());
+    assert.ok(!draw().screen.some(line => line.includes('compaction')));
+  });
+
+  test(appearance + ': opening a compaction summary reveals colors downwards without delaying Markdown', async t => {
+    const { ui, mode, chat, draw, finish } = await fixture(appearance);
+    t.after(() => ui.stop());
+    let now = 0;
+    t.mock.method(performance, 'now', () => now);
+    await finish();
+    const entry = compaction(mode);
+    chat.clear();
+    mode.renderSessionEntries([entry]);
+    const idle = draw().screen;
+    mode.setToolsExpanded(true);
+    now += 65;
+    const { source, screen } = draw();
+    const row = value => screen.findIndex(s => strip(s).includes(value));
+    assert.deepEqual(screen.map(strip), source.map(strip));
+    assert.ok(row('First line') > row('compaction') && row('Last') > row('First line'));
+    assert.match(screen[row('Second')], /\x1b\]8;;https:\/\/example\.invalid/);
+    assert.equal(screen[row('compaction')], source[row('compaction')]);
+    const tone = word => screen[row(word)].match(/\x1b\[38;2;[\d;]+m/)?.[0];
+    assert.notEqual(tone('First'), tone('Last'));
+    assert.notEqual(screen[row('Last')], source[row('Last')]);
+    now += 145;
+    clean(draw());
+    assert.deepEqual(draw().screen, source);
+    mode.setToolsExpanded(false);
+    assert.deepEqual(draw().screen, idle);
+  });
+}
+
+test('clicking a long compaction summary reveals its beginning and restores the original position', async t => {
+  const { ui, mode, chat, draw, finish, transcript } = await fixture('dark', 40);
+  t.after(() => ui.stop());
+  await finish();
+  transcript.setScrollbar('always');
+  transcript.scrollbarTrackStyle = transcript.scrollbarThumbStyle = glyph => '\x1b[38;2;70;90;100m' + glyph + '\x1b[39m';
+  const entry = compaction(mode, Array.from({ length: 300 }, (_, i) => 'Row ' + i).join('\n'));
+  chat.clear();
+  mode.renderSessionEntries([entry]);
+  let time = Date.now();
+  t.mock.method(Date, 'now', () => time);
+  const click = async y => {
+    time += 600;
+    for (const release of [false, true]) ui.handleSelectionMouseEvent({ button: 0, x: 4, y, release });
+    draw();
+    await Promise.resolve();
+    return draw();
+  };
+  const idle = draw().screen;
+  const y = idle.findIndex(line => line.includes('compaction'));
+  const first = await click(y);
+  assert.ok(first.screen.some(line => line.includes('Row 0')));
+  assert.equal(first.screen.findIndex(line => line.includes('compaction')), y);
+  assert.deepEqual(first.screen.map(strip), first.source.map(strip));
+  assert.notDeepEqual(first.screen, first.source);
+  for (const line of first.screen.filter(s => s.includes('Row '))) assert.match(line, /\x1b\[38;2;70;90;100m[│┃]/);
+  const closed = await click(y);
+  clean(closed);
+  assert.deepEqual(closed.screen, idle);
+  assert.equal(transcript.isFollowingEnd, true);
+
+  chat.addChild({ render: () => Array(40).fill('Later'), invalidate() {} });
+  draw();
+  transcript.scrollToStart();
+  draw();
+  await click(y);
+  transcript.scrollBy(1);
+  const moved = draw().screen.findIndex(line => line.includes('compaction'));
+  assert.equal(moved, y - 1);
+  const collapsed = await click(moved);
+  assert.ok(!collapsed.screen.some(line => line.includes('Row 0')));
+  assert.equal(collapsed.screen.findIndex(line => line.includes('compaction')), moved);
+  assert.equal(transcript.scrollTop, 1);
+});
+
 test('copying a reply never lights thinking or an off-screen answer', async t => {
   const { ui, chat, draw, update, finish, transcript, term } = await fixture();
   t.after(() => ui.stop());
