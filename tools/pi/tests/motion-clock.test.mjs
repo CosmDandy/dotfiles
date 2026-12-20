@@ -58,7 +58,7 @@ test('staggered waves share 30 Hz slots and every third slot includes the 10 Hz 
   assert.equal(sim.due, undefined);
 });
 
-test('a held copy check sleeps until its fade; earlier work preempts it without an extra timer', t => {
+test('earlier work preempts a delayed frame without an extra timer', t => {
   const sim = fixture(t);
   const { clock } = sim;
   const seen = [];
