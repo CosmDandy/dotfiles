@@ -707,11 +707,11 @@
 +		const box = getScrollViewBox(layout, view);
 +		const lines = box?.scrollContentLines;
 +		if (!box || !lines) return;
-+		const sweep = 420;
-+		const turn = 60;
-+		const trail = 160;
++		const sweep = 180;
++		const turn = 30;
++		const trail = 80;
 +		const peak = sweep + turn;
-+		const duration = 900;
++		const duration = 420;
 +		const wave = this.codeWave;
 +		const age = wave ? performance.now() - wave.at : Infinity;
 +		if (wave && (age >= duration || wave.view !== view || getCopyRow(lines, wave.first)?.code !== wave.header)) {
@@ -741,8 +741,8 @@
 +			if (rail < box.clip.x || x >= box.clip.x + box.clip.width || isImageLine(line)) continue;
 +			const background = getActiveBackgroundAnsi(sliceByColumn(line, rail, 1, true));
 +			if (edge === "bottom" && gutter >= 2) {
-+				const phase = (age - peak) / (age < peak ? trail : duration - peak);
-+				const pulse = moving && phase > -1 ? (1 + Math.cos(Math.PI * phase)) / 2 : 0;
++				const phase = (age - peak) / (age < peak ? 2 * peak : duration - peak);
++				const pulse = moving ? (1 + Math.cos(Math.PI * phase)) / 2 : 0;
 +				screen[y] = compositeTuiLine(line, background + tint(pulse) + "⧉", x, 1, layout.width);
 +			}
 +			if (!moving || age >= sweep + trail) continue;
@@ -757,7 +757,7 @@
 +				}
 +			} else if (gutter && age > 0) {
 +				const glow = light(turn + (sweep - 2 * turn) * (y - top) / Math.max(1, bottom - top));
-+				const opacity = Math.min(1, age / 70, (sweep + trail - age) / trail);
++				const opacity = Math.min(1, age / turn, (sweep + trail - age) / trail);
 +				const color = mixColors(base, ink, (0.25 + 0.75 * glow) * opacity, "srgb");
 +				screen[y] = compositeTuiLine(line, background + foregroundAnsi(color, mode) + "│", rail, 1, layout.width);
 +			}

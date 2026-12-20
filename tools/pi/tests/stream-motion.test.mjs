@@ -191,13 +191,19 @@ for (const appearance of ['dark', 'light']) {
     assert.notEqual(peak, tint(idle[head], '─'), 'the upper dash lights first');
     assert.notEqual(peak, tint(first[head], '╭'));
     assert.equal(tint(first[head], 'js'), tint(idle[head], 'js'));
-    now = 60;
+    const icon = lines => {
+      assert.equal(strip(lines[foot]), rows[foot]);
+      return tint(lines[foot], '⧉');
+    };
+    assert.notEqual(icon(first), icon(idle), 'the icon responds on the first frame');
+    assert.notEqual(icon(first), peak);
+    now = 30;
     const turn = frame();
     assert.equal(tint(turn[head], '╭'), peak);
     assert.notEqual(tint(turn[head], '─'), peak);
-    now = 160;
+    now = 70;
     const upper = frame();
-    now = 260;
+    now = 110;
     const lower = frame();
     assert.equal(lower[head], idle[head]);
     for (const wave of [upper, lower]) {
@@ -211,24 +217,20 @@ for (const appearance of ['dark', 'light']) {
     assert.notEqual(tint(upper[head + 1]), tint(upper[head + 2]));
     assert.equal(tint(upper[head + 1]), tint(lower[head + 2]));
     assert.equal(tint(upper[head + 2]), tint(lower[head + 1]));
-    now = 360;
+    now = 150;
     const bend = frame();
     assert.equal(tint(bend[foot], '╰'), peak);
     assert.notEqual(tint(bend[foot], '─'), peak);
-    now = 420;
+    now = 180;
     const end = frame();
     assert.equal(tint(end[foot], '─'), peak, 'the lower dash lights last');
     assert.notEqual(tint(end[foot], '╰'), peak);
-    const icon = lines => {
-      assert.equal(strip(lines[foot]), rows[foot]);
-      return tint(lines[foot], '⧉');
-    };
-    assert.equal(icon(lower), icon(idle));
+    assert.notEqual(icon(lower), icon(first));
     assert.notEqual(icon(end), peak);
-    now = 480;
+    now = 210;
     assert.equal(icon(frame()), peak, 'the same wave lights the copy icon');
     let previous = peak;
-    for (now of [600, 680, 800]) {
+    for (now of [270, 320, 380]) {
       const fading = frame();
       assert.deepEqual(fading.slice(0, foot), idle.slice(0, foot));
       const color = icon(fading);
@@ -236,7 +238,7 @@ for (const appearance of ['dark', 'light']) {
       assert.notEqual(color, icon(idle));
       previous = color;
     }
-    now = 900;
+    now = 420;
     assert.deepEqual(frame(), idle);
     assert.equal(ui.codeWave, undefined);
     assert.deepEqual(flashes, []);
@@ -245,7 +247,7 @@ for (const appearance of ['dark', 'light']) {
     assert.deepEqual(flashes, ['Unavailable']);
     let resolve;
     ui.copySelection = () => new Promise(done => { resolve = done; });
-    await click(head);
+    assert.deepEqual(await click(head), idle, 'no feedback before the clipboard confirms success');
     ui.resetTextSelection();
     resolve(true);
     await Promise.resolve();
@@ -253,7 +255,7 @@ for (const appearance of ['dark', 'light']) {
     ui.copySelection = async () => true;
     await click(head + 2);
     term.columns = 14;
-    now += 500;
+    now += 210;
     const narrow = frame();
     assert.ok(narrow.every(line => visibleWidth(line) <= term.columns));
     for (const line of narrow.filter(line => line.includes('⧉'))) assert.equal(tint(line, '⧉'), icon(idle));
@@ -309,13 +311,13 @@ for (const appearance of ['dark', 'light']) {
     for (const release of [false, true]) ui.handleSelectionMouseEvent({ button: 0, x: 5, y: 5, release });
     await Promise.resolve();
     const at = ms => { now = ms; draw(); return ui.getScreenLines(); };
-    const first = at(130);
-    const middle = at(210);
-    const last = at(290);
+    const first = at(60);
+    const middle = at(90);
+    const last = at(120);
     assert.notEqual(first[5], middle[5]);
     assert.notEqual(middle[16], last[16]);
     assert.deepEqual(first.map(strip), last.map(strip));
-    assert.deepEqual(at(600), idle);
+    assert.deepEqual(at(260), idle);
   });
 
   test(appearance + ': commentary light stays on the last four margin cells', async t => {
