@@ -56,7 +56,10 @@ export default function liveClient(pi: ExtensionAPI) {
       const picker = createPicker({ tui, theme, send, close });
       const render = picker.render;
       picker.render = width => first ? Array(tui.terminal.rows).fill(" ".repeat(width)) : render(width);
-      const input = (data: string) => send({ type: "input", id: active, generation, data: Buffer.from(data).toString("base64") });
+      const input = (data: Buffer) => {
+        if (data.includes("\x1b[I")) stdout.write("\x1b[?996n");
+        send({ type: "input", id: active, generation, data: Buffer.from(data).toString("base64") });
+      };
       const resize = () => send({ type: "resize", ...size() });
       const stopForwarding = () => {
         active = undefined;
@@ -76,6 +79,7 @@ export default function liveClient(pi: ExtensionAPI) {
         if (active) {
           restore();
           tui.start();
+          stdout.write("\x1b[?996n");
         }
         ctx.ui.setTitle("π - Live sessions");
         picker.select(origin, latest);
@@ -134,6 +138,7 @@ export default function liveClient(pi: ExtensionAPI) {
             first = false;
             pending = false;
             if (message.reason === "exit") return close();
+            if (message.reason === "closed") latest.rows = latest.rows.filter(row => row.id !== message.id);
             showPicker(message.reason === "picker" ? message.id : undefined);
             if (message.reason === "taken") picker.error("Control transferred to another terminal");
             break;

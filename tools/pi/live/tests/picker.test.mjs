@@ -112,6 +112,13 @@ test("only explicit approval takes over the prompted id; errors and disposal pre
   assert.deepEqual(sent, [{ type: "attach", id: "busy", force: true }]);
 });
 
+test("Ctrl+C leaves a takeover prompt without attaching", () => {
+  const { picker, keys, sent } = fixture([row("busy", { attached: true })]);
+  picker.confirm("busy");
+  keys("\x03");
+  assert.deepEqual(sent, ["close"]);
+});
+
 test("short screens keep previews and explicit takeover controls; closed targets cannot be approved", () => {
   const { picker, tui, keys, screen, update, sent } = fixture([row("local"), row("remote", { project: "/other" })]);
   tui.terminal.rows = 7;

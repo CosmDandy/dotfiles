@@ -7,7 +7,7 @@ import { getKeybindings, matchesKey, type TUI } from "@earendil-works/pi-tui";
 import { watchAgents } from "./agents.mjs";
 
 type Counts = { agents: number; waiting: number };
-type Action = { type: "picker" | "exit" } | { type: "new"; sessionFile?: string; draft?: string };
+type Action = { type: "picker" | "exit" | "picker_on_quit" } | { type: "new"; sessionFile?: string; draft?: string };
 type LiveTui = TUI & {
   getFocusedComponent(): (Partial<CustomEditor> & {
     mode?: string; renameTargetPath?: string;
@@ -52,7 +52,7 @@ function redraw(tui: LiveTui, ctx: ExtensionContext) {
     modes += "\x1b[?1049h\x1b[?7l\x1b[?1000h\x1b[?1002h\x1b[?1004h\x1b[?1006h";
     if (!process.env.TMUX && !process.env.STY && !process.env.ZELLIJ) modes += "\x1b[?1003h";
   }
-  if (tui.terminalColorSchemeNotificationsEnabled) modes += "\x1b[?2031h";
+  if (tui.terminalColorSchemeNotificationsEnabled) modes += "\x1b[?2031h\x1b[?996n";
   modes += terminal.modifyOtherKeysActive ? "\x1b[>4;2m" : "\x1b[=7u";
   terminal.write(`${modes}\x1b[?2004h\x1b[?25l\x1b[2J\x1b[H`);
   terminal.writeProgramStatus?.();
@@ -106,6 +106,7 @@ function bindEditor(ctx: ExtensionContext, tui: LiveTui, send: (action: Action) 
         const ok = await ctx.ui.confirm("Quit live session?", "Work is still active. Stop this session and its agents?");
         if (!ok || closed) return;
       }
+      if (command === "/quit") send({ type: "picker_on_quit" });
       if (!command.startsWith("!")) return submit.call(editor, text);
       shell(1);
       try {

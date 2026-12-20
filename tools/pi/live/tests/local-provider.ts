@@ -7,6 +7,9 @@ export default function localProvider(pi) {
   const root = process.env.PI_TEST_LIVE;
   if (!root) return;
   const record = value => appendFileSync(join(root, "events"), `${process.pid} ${value}\n`);
+  pi.registerCommand("live-theme", { description: "Record current theme", handler: async (_, ctx) => {
+    record("theme:" + ctx.ui.theme.name);
+  } });
   const wait = async (file, signal?) => {
     for (let i = 0; i < 600 && !existsSync(join(root, file)); i++) {
       if (signal?.aborted) break;

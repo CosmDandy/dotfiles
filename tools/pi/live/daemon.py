@@ -96,6 +96,7 @@ class Session:
         self.draft = draft
         self.pending = bytearray()
         self.owner = self.worker = self.stopping = None
+        self.picker_on_quit = False
         command = [os.environ['PI_LIVE_BIN'], '-e', os.environ['PI_LIVE_WORKER']]
         if file:
             command.extend(['--session', file])
@@ -219,7 +220,8 @@ class Session:
     def reap(self):
         self.kill(signal.SIGKILL)
         if self.owner:
-            self.owner.detach('closed')
+            show_picker = self.picker_on_quit and len(self.server.sessions) > 1
+            self.owner.detach('closed' if show_picker or self.proc.returncode else 'exit')
         if self.worker:
             self.worker.close()
         self.loop.remove_reader(self.fd)
@@ -332,6 +334,8 @@ class Peer:
                 return
             if kind == 'status':
                 s.status(msg)
+            elif kind == 'picker_on_quit':
+                s.picker_on_quit = True
             elif s.owner and kind in ('picker', 'exit'):
                 s.owner.detach(kind)
                 self.server.broadcast()
