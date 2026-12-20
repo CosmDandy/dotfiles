@@ -25,7 +25,7 @@
  		if (tui instanceof TuiAltScreen) {
  			tui.dockedScrollToEndIndicator = (layout) => {
  				const widgets = layout.root.children.flatMap((box) => box.children)
-@@ -1071,13 +1073,21 @@
+@@ -1071,13 +1073,22 @@
  				return { row: widgets.clip.y, text: theme.fg("muted", text), hovered: theme.fg("accent", text) };
  			};
  			tui.decorateFrame = (screen, layout) => {
@@ -44,11 +44,12 @@
 +						this.chatContainer.paintStream(screen, clip.y, this.streamingComponent, this.streamEdge, tui);
 +					}
 +					this.chatContainer.paintReply(screen, clip.y, tui);
++					this.chatContainer.paintCompaction(screen, clip.y, tui);
 +				}
  				this.chatContainer.paintPinned(screen, layout.width, clip && clip.height > 1 ? clip.y : undefined);
  			};
  		}
-@@ -1129,6 +1139,8 @@
+@@ -1129,6 +1140,8 @@
  			fullscreenCopyOnSelect: this.settingsManager.getFullscreenCopyOnSelect(),
  			fullscreenWheelScrollLines: this.settingsManager.getFullscreenWheelScrollLines(),
  		});
@@ -57,7 +58,15 @@
  		nextUi.setClearOnShrink(clearOnShrink);
  		nextUi.onDebug = onDebug;
  		nextUi.setSuspendSignalHandler(() => this.handleCtrlZ());
-@@ -3890,6 +3902,17 @@
+@@ -3807,6 +3820,7 @@
+ 					this.renderSessionEntries(retainedEntries.filter((entry) => !entriesAfterCompaction.has(entry.id)));
+ 					this.addMessageToChat(
+ 						createCompactionSummaryMessage(event.entry.summary, event.entry.tokensBefore, event.entry.timestamp),
++						{ animateCompaction: true },
+ 					);
+ 					if (event.entry.usage) {
+ 						this.addCompactionCostNotice({
+@@ -3890,6 +3904,17 @@
  							}
  						}
  					}
@@ -75,7 +84,7 @@
  					this.ui.requestRender();
  				}
  				break;
-@@ -3907,7 +3930,12 @@
+@@ -3907,7 +3932,12 @@
  								: "Operation aborted";
  						this.streamingMessage.errorMessage = errorMessage;
  					}
@@ -88,7 +97,33 @@
  
  					if (this.streamingMessage.stopReason === "aborted" || this.streamingMessage.stopReason === "error") {
  						if (!errorMessage) {
-@@ -7193,6 +7221,7 @@
+@@ -4063,6 +4093,7 @@
+ 							event.result.tokensBefore,
+ 							new Date().toISOString(),
+ 						),
++						{ animateCompaction: true },
+ 					);
+ 					if (event.result.usage) {
+ 						this.addCompactionCostNotice({
+@@ -4224,7 +4255,7 @@
+ 
+ 	private addMessageToChat(
+ 		message: AgentMessage,
+-		options?: { populateHistory?: boolean; messageId?: string; timestamp?: string },
++		options?: { populateHistory?: boolean; messageId?: string; timestamp?: string; animateCompaction?: boolean },
+ 	): void {
+ 		switch (message.role) {
+ 			case "bashExecution": {
+@@ -4276,7 +4307,7 @@
+ 					options?.timestamp,
+ 				);
+ 				component.setExpanded(this.toolOutputExpanded);
+-				this.chatContainer.addChild(component);
++				this.chatContainer.addCompaction(component, options?.animateCompaction);
+ 				break;
+ 			}
+ 			case "branchSummary": {
+@@ -7193,6 +7224,7 @@
  
  		try {
  			await copyToClipboard(text);
@@ -108,7 +143,7 @@
  	isImageLine,
  	matchesKey,
  	mixColors,
-@@ -12,12 +15,14 @@
+@@ -12,12 +15,15 @@
  	type ScrollView,
  	sliceByColumn,
  	truncateToWidth,
@@ -119,11 +154,12 @@
  import { copyToClipboard } from "../../utils/clipboard.ts";
  import { AssistantMessageComponent } from "./components/assistant-message.ts";
  import { BashExecutionComponent } from "./components/bash-execution.ts";
++import { CompactionSummaryMessageComponent } from "./components/compaction-summary-message.ts";
 +import { CustomMessageComponent } from "./components/custom-message.ts";
  import { ToolExecutionComponent } from "./components/tool-execution.ts";
  import type { UserMessageComponent } from "./components/user-message.ts";
  import { theme } from "./theme/theme.ts";
-@@ -25,6 +30,39 @@
+@@ -25,8 +31,42 @@
  import { type VimPoint, VimText } from "./vim-text.ts";
  
  const PROMPT_FOLD_DELAY_MS = 20_000;
@@ -162,8 +198,20 @@
 +}
  
  type ToolBlock = ToolExecutionComponent | BashExecutionComponent;
++type AnchoredBlock = ToolBlock | CompactionSummaryMessageComponent;
  type Block = ToolBlock | AssistantMessageComponent;
-@@ -105,7 +143,8 @@
+ interface Position {
+ 	block: Block;
+@@ -99,13 +139,15 @@
+ 	private detail?: Detail;
+ 	private count = "";
+ 	private revealPending = false;
+-	private opening?: { tool: ToolBlock; screenRow: number; closing?: boolean; follow?: boolean };
+-	private readonly origins = new WeakMap<ToolBlock, { row: number; revision: number; follow: boolean }>();
++	private compaction?: { block: CompactionSummaryMessageComponent; at: number; opening: boolean };
++	private opening?: { tool: AnchoredBlock; screenRow: number; closing?: boolean; follow?: boolean };
++	private readonly origins = new WeakMap<AnchoredBlock, { row: number; revision: number; follow: boolean }>();
+ 	private hasExpandedTools = false;
  	private pinned?: { tool: ToolExecutionComponent; row: number };
  	private followOnLeave = false;
  	private notice = "";
@@ -173,7 +221,7 @@
  	private readonly editPreviews = new Map<ToolExecutionComponent, () => void>();
  	private readonly promptFolds = new Map<UserMessageComponent, number | undefined>();
  	private promptFoldWake?: { deadline: number; timer: NodeJS.Timeout };
-@@ -142,6 +181,7 @@
+@@ -142,6 +184,7 @@
  
  	startTurn(): void {
  		this.turnBlock = undefined;
@@ -181,7 +229,32 @@
  	}
  
  	override addChild(component: Component): void {
-@@ -205,7 +245,7 @@
+@@ -155,6 +198,16 @@
+ 		super.addChild(component);
+ 	}
+ 
++	addCompaction(block: CompactionSummaryMessageComponent, fresh = false): void {
++		this.addChild(block);
++		if (fresh) this.compaction = { block, at: performance.now(), opening: false };
++		block.onToggle = (expanded, clicked) => {
++			this.compaction = expanded ? { block, at: performance.now(), opening: true } : undefined;
++			if (!expanded) this.anchorClosing(block);
++			else if (clicked) this.anchorOpening(block);
++		};
++	}
++
+ 	override removeChild(component: Component): void {
+ 		if (component instanceof ToolExecutionComponent) this.editPreviews.delete(component);
+ 		super.removeChild(component);
+@@ -162,6 +215,7 @@
+ 
+ 	override clear(): void {
+ 		this.startTurn();
++		this.compaction = undefined;
+ 		this.pausePromptFolds();
+ 		this.promptFolds.clear();
+ 		this.editPreviews.clear();
+@@ -205,7 +259,7 @@
  		});
  	}
  
@@ -190,7 +263,7 @@
  		const viewport = this.viewport();
  		const layout = this.childLines;
  		const offset = this.chatRow();
-@@ -218,6 +258,12 @@
+@@ -218,6 +272,12 @@
  			end -= height;
  			if (!height || end >= bottom) continue;
  			const child = layout.children[i];
@@ -203,7 +276,7 @@
  			if (this.focused && this.selected && child !== this.detail?.block) continue;
  			if (child instanceof ToolExecutionComponent) yield child;
  		}
-@@ -342,6 +388,17 @@
+@@ -342,6 +402,17 @@
  		return positions;
  	}
  
@@ -221,7 +294,51 @@
  	private positionIndex(block: Block | undefined): number {
  		return block ? this.positionCache?.indices.get(block) ?? -1 : -1;
  	}
-@@ -468,15 +525,26 @@
+@@ -389,16 +460,28 @@
+ 		}
+ 	}
+ 
+-	private headerRow(item: Position): number {
+-		const tool = item.block;
+-		return item.row + item.first + (tool instanceof ToolExecutionComponent && tool.groupOpen && tool.groupSize > 1 ? 2 : 0);
++	private anchorPosition(tool: AnchoredBlock) {
++		if (tool instanceof CompactionSummaryMessageComponent) {
++			const layout = this.childLines;
++			const offset = this.chatRow();
++			if (!layout || offset === undefined) return;
++			const index = layout.children.lastIndexOf(tool);
++			if (index < 0) return;
++			let row = offset + layout.lines.length;
++			for (let i = layout.parts.length - 1; i >= index; i--) row -= layout.parts[i]!.length;
++			return { row, height: layout.parts[index]!.length };
++		}
++		const item = this.positionOf(tool);
++		if (!item) return;
++		const group = tool instanceof ToolExecutionComponent && tool.groupOpen && tool.groupSize > 1 ? 2 : 0;
++		return { row: item.row + item.first + group, height: item.lines.length - item.first };
+ 	}
+ 
+-	private anchorOpening(tool: ToolBlock, first = true): void {
++	private anchorOpening(tool: AnchoredBlock, first = true): void {
+ 		const viewport = this.viewport();
+-		const item = this.positionOf(tool);
++		const item = this.anchorPosition(tool);
+ 		if (!viewport || !item) return;
+-		const row = this.headerRow(item) - viewport.scrollTop;
++		const row = item.row - viewport.scrollTop;
+ 		const screenRow = Math.max(0, row + (tool instanceof ToolExecutionComponent ? tool.commandRow : 0));
+ 		if (first) this.origins.set(tool, { row, revision: viewport.scrollRevision, follow: viewport.isFollowingEnd });
+ 		else if (this.origins.get(tool)?.revision !== viewport.scrollRevision) this.origins.delete(tool);
+@@ -406,7 +489,7 @@
+ 		this.opening = { tool, screenRow };
+ 	}
+ 
+-	private anchorClosing(tool: ToolBlock): void {
++	private anchorClosing(tool: AnchoredBlock): void {
+ 		const origin = this.origins.get(tool);
+ 		this.origins.delete(tool);
+ 		const viewport = this.viewport();
+@@ -468,15 +551,26 @@
  		return result;
  	}
  
@@ -251,7 +368,7 @@
  			this.notice = "✓";
  			this.requestRender();
  		}, (error) => {
-@@ -605,13 +673,18 @@
+@@ -605,13 +699,18 @@
  		} else if (key("y")) {
  			const anchor = this.anchor ? positions.findIndex(({ block }) => block === this.anchor) : index;
  			const start = anchor === -1 ? index : anchor;
@@ -271,7 +388,23 @@
  		if (this.editPreviews.size && !this.viewport()) {
  			for (const start of this.editPreviews.values()) start();
  			this.editPreviews.clear();
-@@ -661,12 +734,187 @@
+@@ -648,12 +747,12 @@
+ 			// The expanded layout must set the new scroll limit before anchoring to the header.
+ 			queueMicrotask(() => {
+ 				const viewport = this.viewport();
+-				const item = opening && this.positionOf(opening.tool);
++				const item = opening && this.anchorPosition(opening.tool);
+ 				if (opening && item && viewport && (opening.closing || opening.tool.isExpanded)) {
+ 					const offset = opening.tool instanceof ToolExecutionComponent ? opening.tool.commandRow : 0;
+-					const visible = opening.closing ? 1 : Math.min(6, item.lines.length - item.first - offset, viewport.viewportHeight);
++					const visible = opening.closing ? 1 : Math.min(6, item.height - offset, viewport.viewportHeight);
+ 					const row = Math.min(opening.screenRow, Math.max(0, viewport.viewportHeight - visible));
+-					viewport.scrollTo(this.headerRow(item) + offset - row, { disableFollow: !opening.follow });
++					viewport.scrollTo(item.row + offset - row, { disableFollow: !opening.follow });
+ 					const origin = this.origins.get(opening.tool);
+ 					if (origin) origin.revision = viewport.scrollRevision;
+ 				} else if (this.focused) this.reveal();
+@@ -661,12 +760,222 @@
  		}
  	}
  
@@ -301,6 +434,41 @@
 +		this.reply.copiedAt = performance.now();
 +		this.requestRender();
 +		return true;
++	}
++
++	paintCompaction(screen: string[], top: number, tui: TuiAltScreen): void {
++		if (!this.compaction) return;
++		const { block, at, opening } = this.compaction;
++		const age = performance.now() - at;
++		if (age >= (opening ? 210 : 700)) {
++			this.compaction = undefined;
++			return;
++		}
++		const viewport = this.viewport();
++		const item = this.anchorPosition(block);
++		if (!viewport || !item) return;
++		const y = top + item.row - viewport.scrollTop;
++		const bottom = top + viewport.viewportHeight;
++		if (!opening) {
++			if (y < top || y >= bottom) return;
++			const line = block.paintHeading(screen[y]!, age);
++			if (line === screen[y]) return;
++			screen[y] = line;
++		} else {
++			const start = Math.max(y + 2, top);
++			const end = Math.min(y + item.height, bottom, start + 64);
++			if (start >= end) return;
++			const width = tui.terminal.columns;
++			for (let i = start; i < end; i++) {
++				const line = screen[i]!;
++				if (isImageLine(line)) continue;
++				const delay = Math.min(120, (i - start) * 12);
++				const fade = Math.max(0, (age - delay) / (210 - delay));
++				const tint = tui.tintForeground(line, theme.colors.customMessageBg, 0.8 * (1 - fade) ** 2);
++				screen[i] = viewport.isScrollbarVisible ? compositeTuiLine(line, tint, 0, width - 1, width) : tint;
++			}
++		}
++		tui.requestMotionFrame();
 +	}
 +
 +	paintReply(screen: string[], top: number, tui: TuiAltScreen): void {
@@ -460,7 +628,7 @@
  		const detail = this.detail;
  		const textView = detail ? this.prepareText(detail, positions[index]!) : undefined;
  		const detailAnchor = detail?.anchor;
-@@ -699,6 +947,17 @@
+@@ -699,6 +1008,17 @@
  				});
  				let painted = current ? tintLine(line, width, highlight) : line;
  				if (span) painted = detail?.linewise ? tintLine(painted, width, highlightSelection) : tintSpan(painted, span, width, highlightSelection);
@@ -478,6 +646,87 @@
  				if (caret) painted = tintSpan(painted, caret, width, (text) => theme.inverse(text));
  				// Anchor annotations to the same edge even over tables and unpadded wrapped lines.
  				screen[y] = compositeTuiLine(painted, caret && caret[0] < badgeWidth ? theme.inverse(badge) : badge, 0, badgeWidth, width);
+--- a/packages/coding-agent/src/modes/interactive/components/compaction-summary-message.ts
++++ b/packages/coding-agent/src/modes/interactive/components/compaction-summary-message.ts
+@@ -1,4 +1,4 @@
+-import { Box, Container, Markdown, type MarkdownTheme, MouseRegion, Spacer, Text } from "@earendil-works/pi-tui";
++import { Box, Container, foregroundAnsi, Markdown, type MarkdownTheme, mixColors, MouseRegion, rgbColor, Spacer, Text } from "@earendil-works/pi-tui";
+ import type { MarkdownTransformer } from "../../../core/extensions/types.ts";
+ import type { CompactionSummaryMessage } from "../../../core/messages.ts";
+ import { getMarkdownTheme, theme } from "../theme/theme.ts";
+@@ -8,6 +8,8 @@
+  * Component that renders a compaction message with collapsed/expanded state.
+  */
+ export class CompactionSummaryMessageComponent extends Box {
++	onToggle?: (expanded: boolean, clicked: boolean) => void;
++	private caption = "";
+ 	private expanded = false;
+ 	private message: CompactionSummaryMessage;
+ 	private markdownTheme: MarkdownTheme;
+@@ -32,9 +34,33 @@
+ 		this.updateDisplay();
+ 	}
+ 
+-	setExpanded(expanded: boolean): void {
++	get isExpanded(): boolean {
++		return this.expanded;
++	}
++
++	setExpanded(expanded: boolean, clicked = false): void {
++		if (this.expanded === expanded) return;
+ 		this.expanded = expanded;
+ 		this.updateDisplay();
++		this.onToggle?.(expanded, clicked);
++	}
++
++	paintHeading(line: string, age: number): string {
++		if (!line.includes("compaction ›‹") || !line.includes(this.caption)) return line;
++		const ink = theme.appearance === "dark" ? rgbColor(135, 231, 195) : rgbColor(0, 110, 97);
++		const mode = theme.getColorMode();
++		const tint = (distance: number, left: boolean) => {
++			const peak = 490 - 430 * distance;
++			const glow = (1 + Math.cos(Math.PI * Math.min(1, Math.abs(age - peak) / 210))) / 2;
++			const base = left ? theme.colors.customMessageLabel : theme.colors.muted;
++			return foregroundAnsi(mixColors(base, ink, glow, "srgb"), mode);
++		};
++		const wave = (text: string, left: boolean) => Array.from(text, (ch, i) => {
++			const distance = left ? text.length - i : i + 1;
++			return tint(distance / text.length, left) + ch;
++		}).join("");
++		return line.replace("compaction ›‹", wave("compaction", true) + " " + tint(0, true) + "›‹")
++			.replace(this.caption, wave(this.caption, false));
+ 	}
+ 
+ 	setOutputPad(outputPad: number): void {
+@@ -51,9 +77,10 @@
+ 		const content = new Container();
+ 
+ 		const tokenStr = this.message.tokensBefore.toLocaleString();
+-		const label = theme.fg("customMessageLabel", "◇ compaction");
++		this.caption = this.expanded ? "summary" : `${tokenStr} tokens`;
++		const label = theme.fg("customMessageLabel", "compaction ›‹") + theme.fg("muted", " " + this.caption);
++		content.addChild(new Text(label, 0, 0));
+ 		if (this.expanded) {
+-			content.addChild(new Text(label, 0, 0));
+ 			content.addChild(new Spacer(1));
+ 			const header = `**Compacted from ${tokenStr} tokens**\n\n`;
+ 			const transform = createMarkdownTransform(
+@@ -74,14 +101,12 @@
+ 					{ transform: (markdown, width) => header + transform(markdown, width) },
+ 				),
+ 			);
+-		} else {
+-			content.addChild(new Text(label + theme.fg("muted", ` · ${tokenStr} tokens`), 0, 0));
+ 		}
+ 
+ 		this.addChild(
+ 			new MouseRegion(content, (event) => {
+ 				if (event.type !== "click" || event.button !== "left") return undefined;
+-				this.setExpanded(!this.expanded);
++				this.setExpanded(!this.expanded, true);
+ 				return { handled: true };
+ 			}),
+ 		);
 --- a/packages/coding-agent/src/modes/interactive/components/assistant-message.ts
 +++ b/packages/coding-agent/src/modes/interactive/components/assistant-message.ts
 @@ -126,7 +126,13 @@
@@ -539,7 +788,7 @@
  	type AltScreenSearchMatch,
  	getAltScreenSearchMatchKey,
  } from "./alt-screen-search.ts";
-+import { foregroundAnsi, mixColors, parseColor, rgbColor } from "./colors.ts";
++import { type Color, foregroundAnsi, mixColors, parseColor, rgbColor } from "./colors.ts";
  import { AltScreenFlashContainer } from "./components/alt-screen-flash.ts";
  import { ScrollView } from "./components/scroll-view.ts";
  import { getCopyRow } from "./copy-rows.ts";
@@ -678,7 +927,7 @@
  		return true;
  	}
  
-@@ -1648,9 +1668,94 @@
+@@ -1648,9 +1668,98 @@
  			result[row] = line;
  		}
  		return result;
@@ -694,6 +943,10 @@
 +		this.requestMotionFrame();
 +		const strength = 0.38 * (1 - age / 420) ** 2;
 +		const ink = this.copyPulseLight ? rgbColor(0, 0, 0) : rgbColor(255, 255, 255);
++		return this.tintForeground(text, ink, strength);
++	}
++
++	tintForeground(text: string, ink: Color, strength: number): string {
 +		return text.replace(/\x1b\[((?:\d;)*)38;(?:2;(\d+);(\d+);(\d+)|5;(\d+))(?=[;m])/g, (code, attrs, r, g, b, index) => {
 +			if (r > 255 || g > 255 || b > 255 || index > 255) return code;
 +			const color = index === undefined ? rgbColor(+r, +g, +b) : parseColor(+index);
@@ -773,7 +1026,7 @@
  		let result = "\x1b[7m";
  		let index = 0;
  		while (index < text.length) {
-@@ -1668,6 +1773,9 @@
+@@ -1668,6 +1777,9 @@
  	}
  
  	private applySelection(screen: string[], layout = this.currentLayout): string[] {
@@ -783,7 +1036,7 @@
  		const selection = this.getSelectionBounds();
  		if (!selection) return screen;
  		let screenSelection = selection;
-@@ -1780,7 +1888,9 @@
+@@ -1780,7 +1892,9 @@
  		const root = this.layoutRoot ?? this.implicitScrollView;
  		const requestViewRender = () => this.requestViewRender();
  		const layout = this.currentLayout;
@@ -794,7 +1047,7 @@
  		const viewport = layout?.primaryScrollView;
  		const dockChanged = this.dockChanged;
  		this.contentChanged = false;
-@@ -1796,6 +1906,7 @@
+@@ -1796,6 +1910,7 @@
  			this.getFocusedComponent()?.prepareViewRender?.(viewport);
  		}
  		let nextLayout = renderLayoutFrame(root, width, height, requestViewRender, reusableOutput, this.scrollbarCache);
@@ -802,7 +1055,7 @@
  		if (this.refreshSearch(nextLayout)) {
  			nextLayout = renderLayoutFrame(root, width, height, requestViewRender, nextLayout.renderCache, this.scrollbarCache);
  		}
-@@ -1803,6 +1914,7 @@
+@@ -1803,6 +1918,7 @@
  		let screen = this.resolveFakeCursors(nextLayout.lines.map((line) => line.replace(OSC133_ZONE_PREFIX, "")));
  		screen = this.applySearchHighlights(screen, nextLayout);
  		this.decorateFrame?.(screen, nextLayout);

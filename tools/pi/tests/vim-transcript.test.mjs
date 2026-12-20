@@ -302,7 +302,7 @@ test('only tool turns get a divider; notices are not prompts', async () => {
       new BranchSummaryMessageComponent({ summary: 'Details' }), new SkillInvocationMessageComponent({ name: 'probe', content: 'Details' })]) {
       const rows = item.render(60);
       assert.doesNotMatch(rows.join(''), /\x1b\[48;2;/);
-      assert.match(stripVTControlCharacters(rows.join('')), /◇ /);
+      assert.match(stripVTControlCharacters(rows.join('')), item instanceof CompactionSummaryMessageComponent ? /compaction ›‹ / : /◇ /);
       if (item !== notice) assert.equal(rows.length, 1);
       item.setExpanded(true);
       assert.match(stripVTControlCharacters(item.render(60).join('')), /Details/);
