@@ -219,13 +219,23 @@ for (const appearance of ['dark', 'light']) {
     const end = frame();
     assert.equal(tint(end[foot], '─'), peak, 'the lower dash lights last');
     assert.notEqual(tint(end[foot], '╰'), peak);
-    assert.equal(strip(end[foot]), rows[foot]);
+    const icon = lines => {
+      assert.equal(strip(lines[foot]), rows[foot]);
+      return tint(lines[foot], '⧉');
+    };
+    assert.equal(icon(lower), icon(idle));
+    assert.notEqual(icon(end), peak);
     now = 480;
-    assert.ok(frame()[foot].includes('✓'));
-    now = 700;
-    const check = frame();
-    assert.equal(strip(check[foot]), rows[foot].replace('⧉', '✓'));
-    assert.deepEqual(check.slice(0, foot), idle.slice(0, foot));
+    assert.equal(icon(frame()), peak, 'the same wave lights the copy icon');
+    let previous = peak;
+    for (now of [600, 680, 800]) {
+      const fading = frame();
+      assert.deepEqual(fading.slice(0, foot), idle.slice(0, foot));
+      const color = icon(fading);
+      assert.notEqual(color, previous);
+      assert.notEqual(color, icon(idle));
+      previous = color;
+    }
     now = 900;
     assert.deepEqual(frame(), idle);
     assert.equal(ui.codeWave, undefined);
@@ -245,7 +255,8 @@ for (const appearance of ['dark', 'light']) {
     term.columns = 14;
     now += 500;
     const narrow = frame();
-    assert.ok(narrow.every(line => !line.includes('✓') && visibleWidth(line) <= term.columns));
+    assert.ok(narrow.every(line => visibleWidth(line) <= term.columns));
+    for (const line of narrow.filter(line => line.includes('⧉'))) assert.equal(tint(line, '⧉'), icon(idle));
     assert.equal(ui.codeWave, undefined);
   });
 
