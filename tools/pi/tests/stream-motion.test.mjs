@@ -445,7 +445,7 @@ function compaction(mode, summary = 'First **line**\n\nSecond 🌍 [link](https:
 }
 
 for (const appearance of ['dark', 'light']) {
-  test(appearance + ': compaction waves meet once on the new summary, never on replay', async t => {
+  test(appearance + ': compaction waves meet on completion and collapse, never on history load', async t => {
     const { ui, mode, chat, draw, finish, term, visibleWidth } = await fixture(appearance, 40);
     t.after(() => ui.stop());
     let now = 0;
@@ -456,8 +456,7 @@ for (const appearance of ['dark', 'light']) {
     const entry = compaction(mode);
     const title = 'compaction ›‹ ' + entry.tokensBefore.toLocaleString() + ' tokens';
     const tint = (frame, text) => frame.screen.find(line => line.includes('›')).split(text)[0].match(/\x1b\[38;2;[\d;]+m/g)?.at(-1);
-    for (const event of [{ type: 'compaction_end', reason: 'threshold', result: entry }, { type: 'entry_appended', entry }]) {
-      await mode.handleEvent(event);
+    const checkWave = () => {
       advance(60);
       const first = draw();
       assert.ok(ui.motionClock.timer);
@@ -487,6 +486,10 @@ for (const appearance of ['dark', 'light']) {
       clean(draw());
       assert.equal(ui.motionClock.timer, undefined);
       assert.deepEqual(draw().screen, first.source);
+    };
+    for (const event of [{ type: 'compaction_end', reason: 'threshold', result: entry }, { type: 'entry_appended', entry }]) {
+      await mode.handleEvent(event);
+      checkWave();
     }
     for (const expanded of [false, true]) {
       chat.clear();
@@ -494,6 +497,8 @@ for (const appearance of ['dark', 'light']) {
       mode.renderSessionEntries([entry]);
       clean(draw());
     }
+    mode.setToolsExpanded(false);
+    checkWave();
     chat.clear();
     await mode.handleEvent({ type: 'compaction_end', aborted: true, reason: 'threshold' });
     clean(draw());
@@ -525,6 +530,8 @@ for (const appearance of ['dark', 'light']) {
     clean(draw());
     assert.deepEqual(draw().screen, source);
     mode.setToolsExpanded(false);
+    assert.deepEqual(draw().source, idle);
+    now += 700;
     assert.deepEqual(draw().screen, idle);
   });
 }
@@ -556,8 +563,8 @@ test('clicking a long compaction summary reveals its beginning and restores the 
   assert.notDeepEqual(first.screen, first.source);
   for (const line of first.screen.filter(s => s.includes('Row '))) assert.match(line, /\x1b\[38;2;70;90;100m[│┃]/);
   const closed = await click(y);
-  clean(closed);
-  assert.deepEqual(closed.screen, idle);
+  assert.match(changed(closed), /compaction ›‹/);
+  assert.deepEqual(closed.source, idle);
   assert.equal(transcript.isFollowingEnd, true);
 
   chat.addChild({ render: () => Array(40).fill('Later'), invalidate() {} });
@@ -570,7 +577,8 @@ test('clicking a long compaction summary reveals its beginning and restores the 
   assert.equal(moved, y - 1);
   const collapsed = await click(moved);
   assert.ok(!collapsed.screen.some(line => line.includes('Row 0')));
-  assert.equal(collapsed.screen.findIndex(line => line.includes('compaction')), moved);
+  assert.match(changed(collapsed), /compaction ›‹/);
+  assert.equal(collapsed.screen.findIndex(line => strip(line).includes('compaction')), moved);
   assert.equal(transcript.scrollTop, 1);
 });
 

@@ -237,7 +237,7 @@
 +		this.addChild(block);
 +		if (fresh) this.compaction = { block, at: performance.now(), opening: false };
 +		block.onToggle = (expanded, clicked) => {
-+			this.compaction = expanded ? { block, at: performance.now(), opening: true } : undefined;
++			this.compaction = { block, at: performance.now(), opening: expanded };
 +			if (!expanded) this.anchorClosing(block);
 +			else if (clicked) this.anchorOpening(block);
 +		};
