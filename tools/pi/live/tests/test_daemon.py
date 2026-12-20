@@ -201,7 +201,7 @@ class DaemonTest(unittest.TestCase):
         a.send('attach', id=sid)
         a.receive('attached')
         a.input(b'quit')
-        self.assertEqual(a.receive('detached')['reason'], 'closed')
+        self.assertEqual(a.receive('detached')['reason'], 'exit')
         a.receive('list', lambda m: not m['rows'])
 
     def test_history_and_worker_actions(self):

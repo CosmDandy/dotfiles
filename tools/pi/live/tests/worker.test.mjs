@@ -144,7 +144,7 @@ check("worker authentication, redraw after hello and repeated attach, fork and r
   assert.deepEqual(f.titles, ["π - Named - project", "π - Named - project"]);
   for (const modes of f.writes) {
     assert.ok(modes.includes("\x1b[?1049h") && modes.includes("\x1b[?2004h"));
-    assert.ok(modes.includes("\x1b[?2031h") && modes.includes("\x1b[=7u"));
+    assert.ok(modes.includes("\x1b[?2031h\x1b[?996n") && modes.includes("\x1b[=7u"));
     assert.ok(!modes.includes("\x1b[>7u"));
   }
   for (const reason of ["fork", "reload"]) {
@@ -247,15 +247,21 @@ check("quit uses native submission only after confirmation for shell, agent and 
   command.resolve();
   assert.equal((await f.next()).status, "idle");
   await f.emit("agent_start");
+  assert.equal((await f.next()).status, "working");
   await f.key("\r", "/quit");
   await f.emit("agent_settled", { aborted: true });
+  assert.equal((await f.next()).status, "idle");
   f.ctx.counts({ agents: 1, waiting: 1 });
+  assert.equal((await f.next()).status, "blocked");
   await f.key("\r", "/quit");
   assert.deepEqual(f.submitted, ["!sleep 5"]);
   f.ctx.accept = true;
   await f.key("\r", "/quit");
+  assert.deepEqual(await f.next(), { type: "picker_on_quit" });
   f.ctx.counts({ agents: 0, waiting: 0 });
+  assert.equal((await f.next()).status, "idle");
   await f.key("\r", "/quit");
+  assert.deepEqual(await f.next(), { type: "picker_on_quit" });
   assert.equal(f.confirms(), 4);
   assert.deepEqual(f.submitted, ["!sleep 5", "/quit", "/quit"]);
   await f.emit("session_shutdown", { reason: "quit" });

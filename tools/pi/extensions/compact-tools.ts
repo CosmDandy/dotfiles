@@ -7,6 +7,7 @@ import { stripVTControlCharacters } from "node:util";
 import { formatReadLineRange, getLanguageFromPath, getMarkdownTheme, highlightCode, isEditToolResult, isToolCallEventType } from "@earendil-works/pi-coding-agent";
 import type { CodemodeToolDetails, ExtensionAPI, Theme, ToolRenderers } from "@earendil-works/pi-coding-agent";
 import { type Color, colorToRgb, foregroundAnsi, mixColors, parseColor, rgbColor, Markdown, Text, sliceByColumn, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import type { BatchCall } from "./bash-batch.ts";
 import type { ProgressReport } from "../agents/progress.ts";
 import { registerSubagentChat } from "../subagents/chat-card.ts";
 import { editScopeLanguage, readEditSnapshot, resolveEditScopes } from "./edit-scopes.ts";
@@ -187,6 +188,27 @@ function resolveToolPath(path: string, cwd: string): string | undefined {
 }
 
 const listTools = new Set(["grep", "find", "ls"]);
+
+function listTarget(name: string, args: Record<string, unknown>, expanded: boolean, project: ProjectPaths): string {
+  const path = typeof args.path === "string" ? args.path : ".";
+  const scope = !expanded && isAbsolute(path) ? projectPath(path, project) : path;
+  const pattern = typeof args.pattern === "string" ? args.pattern : "";
+  const options = [args.literal && "literal", args.ignoreCase && "ignore case", args.context && `context ${args.context}`, args.limit && `limit ${args.limit}`];
+  return [name !== "ls" && pattern, scope, args.glob, ...options].filter(value => typeof value === "string" && value)
+    .map(value => clean(String(value)).replace(/\s+/g, " ")).join(" · ");
+}
+
+function listOutput(name: string, output: string, theme: Theme): string {
+  return output.split("\n").map(line => {
+    if (name === "grep") {
+      const hit = /^(.+?:\d+: )(.*)$/.exec(line);
+      return hit ? quietMetadata(theme, hit[1], true) + theme.fg("toolOutput", hit[2]) : quietMetadata(theme, line, true);
+    }
+    if (line.endsWith("/")) return theme.fg("accent", line);
+    const split = line.lastIndexOf("/") + 1;
+    return quietMetadata(theme, line.slice(0, split), true) + theme.fg("toolOutput", line.slice(split));
+  }).join("\n");
+}
 
 function listSummary(name: string, output: string, details?: Record<string, unknown>): string {
   const limited = Boolean(details?.truncation || details?.matchLimitReached || details?.resultLimitReached || details?.entryLimitReached);
@@ -1056,6 +1078,7 @@ function codemodeTarget(call: Pick<CodemodeCall, "name" | "args">, expanded: boo
     const first = /^\{"([^"\\]+)":("(?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*)(")?/.exec(head);
     args = first ? { [first[1]]: JSON.parse(first[2] + '"') + (first[3] ? "" : "...") } : {};
   }
+  if (project && listTools.has(call.name)) return listTarget(call.name, args, expanded, project);
   const target = codemodeTargetKeys.map(key => args[key]).find(value => typeof value === "string")
     ?? (Array.isArray(args.urls) ? args.urls[0] : undefined);
   if (typeof target !== "string") return "";
@@ -1253,7 +1276,26 @@ function readBatchLine(batch: ReadBatch, project: ProjectPaths, prefix: string, 
     + quietMetadata(theme, shown + count), width);
 }
 
+function batchTrace(id: string, commands: unknown, details: BatchCall[], output: string) {
+  const logs = new Map<CodemodeCall, string>();
+  const calls = details.map((item, index): CodemodeCall => {
+    const call: CodemodeCall = {
+      id: id + "/" + (index + 1), name: "bash", args: JSON.stringify(Array.isArray(commands) ? commands[index] ?? {} : {}),
+      status: item.isError === undefined ? "running" : item.isError ? "error" : "ok",
+      shellOutcome: item.shellOutcome, durationMs: item.durationMs,
+    };
+    if (item.outputRange) {
+      const log = output.slice(...item.outputRange);
+      logs.set(call, log);
+      if (item.isError) call.error = log;
+    }
+    return call;
+  });
+  return { calls, logs };
+}
+
 type CodemodeTrace = {
+  logs?: Map<CodemodeCall, string>;
   rows: (CodemodeCall | ReadBatch)[];
   project: ProjectPaths;
   calls: CodemodeCall[];
@@ -1327,18 +1369,19 @@ function codemodeCallLines(call: CodemodeCall, theme: Theme, prefix: string, wid
     return truncateToWidth(i === 0 && meta && !separate ? withRightMetadata(truncateToWidth(left, Math.max(0, available)), meta, width) : left, width);
   });
   if (separate) lines.push(truncateToWidth(withRightMetadata("", meta, width), width));
-  if (expanded && !commandOnly && call.error) {
-    const error = clean(call.error);
-    const log = difference ? theme.fg("toolOutput", error) : theme.style(error, toolStatusStyle(theme, "error"));
+  const output = trace.logs?.get(call) ?? call.error;
+  if (expanded && !commandOnly && output) {
+    const text = clean(output);
+    const log = failed ? theme.style(text, toolStatusStyle(theme, "error")) : theme.fg("toolOutput", text);
     for (const line of indentedLines(log, " ".repeat(prefixWidth), width)) lines.push(line);
   }
   return lines;
 }
 
-function codemodeRows(trace: CodemodeTrace | undefined, width: number, padding: string, theme: Theme, timing: string,
+function codemodeRows(trace: CodemodeTrace | undefined, batch: boolean, width: number, padding: string, theme: Theme, timing: string,
   running: boolean, partial: boolean, expanded: boolean, folded: boolean, selected: number | undefined, step: number | undefined, finish?: Finish) {
   const calls = trace?.calls ?? [];
-  const column = commandColumn(width, true, calls.length);
+  const column = commandColumn(width, !batch, calls.length);
   const failed = trace?.failure !== undefined;
   const coasting = finish && !failed && finish.age < coastMs;
   const prefix = padding + (coasting ? runningPulse(column.trimEnd(), theme, finish.step, theme.appearance === "light", column.trimEnd().length,
@@ -1356,10 +1399,11 @@ function codemodeRows(trace: CodemodeTrace | undefined, width: number, padding: 
       const name = clean(codemodeLabel(call.name));
       counts.set(name, (counts.get(name) ?? 0) + 1);
     }
-    const activity = [...counts].map(([label, count]) => count + " " + label).join(", ");
+    const activity = batch ? (partial && calls.length ? `${calls.filter(call => call.status === "running").length} running` : "")
+      : [...counts].map(([label, count]) => count + " " + label).join(", ");
     const problem = trace?.failure !== undefined ? "Failed" : failures ? failures + " failed" : "";
     const status = [problem, cancelled ? cancelled + " cancelled" : ""].filter(Boolean).join(" · ");
-    const right = commandMeta(theme, width, status || (partial ? running ? "Running" : "Preparing" : ""), !!problem, timing, expanded, finish);
+    const right = commandMeta(theme, width, status || (partial && !(batch && calls.length) ? running ? "Running" : "Preparing" : ""), !!problem, timing, expanded, finish);
     const room = right ? width - timingInset - visibleWidth(right) - 1 : width;
     const description = !details && trace?.failure !== undefined ? trace.failure : !partial && !calls.length ? "No tool calls" : activity;
     const label = step !== undefined ? padding + runningPulse(column.trimEnd(), theme, step, theme.appearance === "light", 0, expanded ? column.length : undefined)
@@ -1752,7 +1796,8 @@ export default function compactTools(pi: ExtensionAPI) {
     const mcp = toolName.startsWith("mcp__");
     const [server, action] = mcp ? toolName.slice(5).split(/__(.*)/, 2) : [];
     const list = listTools.has(toolName);
-    const codemode = toolName === "codemode";
+    const batch = toolName === "bash_batch";
+    const codemode = toolName === "codemode" || batch;
     const bash = toolName === "bash";
     const fileCall = toolName === "read" || toolName === "edit" || toolName === "write";
     const knowledge = server === "knowledge" && (action === "search" || action === "read");
@@ -1818,9 +1863,8 @@ export default function compactTools(pi: ExtensionAPI) {
             : knowledge && typeof target === "string"
               ? clean(basename(target, ".md") + (typeof args?.heading === "string" ? ` › ${args.heading}` : "")).replace(/\s+/g, " ")
               : typeof urls[0] === "string" ? clean(urls[0]) + (urls.length > 1 ? ` +${urls.length - 1}` : "") : ""
-          : bash || codemode || mcp ? "" : toolName === "ls"
-          ? preview({ path: args?.path ?? "." }) : list
-            ? [args?.pattern, args?.path ?? "."].filter(value => typeof value === "string").map(value => preview({ path: value })).join(" · ")
+          : bash || codemode || mcp ? "" : list
+            ? listTarget(toolName, args ?? {}, expanded, projectRoot(context.cwd))
             : !expanded && scope === "project" && typeof args?.path === "string"
               ? preview({ path: projectPath(args.path, projectRoot(context.cwd)) }) : preview(args ?? {});
         const readRange = toolName === "read" && typeof args?.path === "string" && argsPreview
@@ -1848,7 +1892,7 @@ export default function compactTools(pi: ExtensionAPI) {
         const shellSummary = shell ? storedBashPreview(shell.input) : undefined;
         const semantic = shellSummary?.steps[0].brief;
         const elapsedMs = context.isPartial ? liveMs : context.durationMs;
-        const failed = bash && context.isError && !context.isPartial;
+        const failed = (bash || list) && context.isError && !context.isPartial;
         const previewText = (text: string) => theme.style(text, { fg: argumentColor(theme) });
         const limit = bash && typeof args?.timeout === "number" && Number.isFinite(args.timeout) && args.timeout > 0 ? args.timeout : undefined;
         const showLimit = limit !== undefined && elapsedMs !== undefined &&
@@ -1864,14 +1908,14 @@ export default function compactTools(pi: ExtensionAPI) {
             : failed ? timedOut ? "Timed out" : cancelled ? "Cancelled" : "Failed" : friendlyMcp ? outcome : undefined;
           const error = context.isError && !difference && !cancelled;
           const timing = elapsedLabel(elapsedMs, !expanded && (timedOut || showLimit) ? limit : undefined);
-          if (codemode) return codemodeRows(context.state.trace, width, padding, theme, timing, running, context.isPartial, expanded,
+          if (codemode) return codemodeRows(context.state.trace, batch, width, padding, theme, timing, running, context.isPartial, expanded,
             !expanded && !!context.state.codemodeFolded, expanded ? context.state.commandRow : undefined, pulsing ? pulseStep : undefined, finish);
           const column = bash && (!expanded || !complete) ? commandColumn(width, false) : "";
           const origin = padding + (column && finishLabel(theme, column, false, error, finish));
           const metadata = [status, timing].filter(Boolean).join(" · ");
           const available = width - timingInset;
           const metaWidth = Math.floor(available * 0.5);
-          const meta = bash ? commandMeta(theme, width, status ?? "", error, timing, expanded, finish)
+          const meta = bash || list ? commandMeta(theme, width, status ?? "", error, timing, expanded, finish)
             : !metadata || available < 16 ? "" : finishTiming(theme, truncateToWidth(metadata, metaWidth), expanded, timing ? finish : undefined);
           if (finish && bash && expanded) {
             const rows = finish.rows.slice();
@@ -1884,7 +1928,7 @@ export default function compactTools(pi: ExtensionAPI) {
             return rows;
           }
           const detail = !expanded && shellSummary?.steps.some(step => step.change || step.scope || step.target || step.priority?.length || step.brief && step.brief !== step.text);
-          const titleLimit = detail || bash && width < 64 ? width : compactToolWidth(width);
+          const titleLimit = list || detail || bash && width < 64 ? width : compactToolWidth(width);
           const titleWidth = meta ? Math.min(titleLimit, available - visibleWidth(meta) - 1) : expanded ? width : titleLimit;
           if (bash && !expanded && meta && titleWidth <= padding.length + column.length) {
             return [truncateToWidth(withRightMetadata(truncateToWidth(origin, Math.max(0, titleWidth)), meta, width), width)];
@@ -1962,8 +2006,8 @@ export default function compactTools(pi: ExtensionAPI) {
           const displayArgs = compactPath && argsRoom > 0
             ? shortenPath(argsPreview, pathMarker, minPathWidth, argsRoom - range.length) : pathMarker + argsPreview;
           const line = title + (argsPreview ? " " + (expanded ? theme.fg(pathColor, displayArgs) : previewText(displayArgs)) : "");
-          const paintedCount = expanded && fileCall && suffix ? quietMetadata(theme, suffix, expanded) : "";
-          const header = expanded && fileCall
+          const paintedCount = expanded && (fileCall || list) && suffix ? quietMetadata(theme, suffix, expanded) : "";
+          const header = expanded && (fileCall || list)
             ? withLastMeta(wrapTextWithAnsi(animate(line + badge, label.length) + rangeLabel + (meta ? "" : paintedCount), Math.max(1, width)),
                 meta && meta + paintedCount)
             : [truncateToWidth(withCount(animate(truncateToWidth(line, room - range.length - suffix.length) + shownBadge, label.length) + rangeLabel, suffix), width)];
@@ -1974,7 +2018,7 @@ export default function compactTools(pi: ExtensionAPI) {
           handleMouse(event) {
             const trace = context.state.trace as CodemodeTrace | undefined;
             if (event.type !== "click" || event.button !== "left" || !trace || trace.calls.length < 2) return;
-            const column = commandColumn(event.width, true, trace.calls.length);
+            const column = commandColumn(event.width, !batch, trace.calls.length);
             if (context.state.codemodeFolded || event.y === 0 && event.x < padding.length + column.length) {
               context.state.codemodeFolded = !context.state.codemodeFolded;
               context.invalidate();
@@ -2001,13 +2045,16 @@ export default function compactTools(pi: ExtensionAPI) {
           if (reports) return cacheLines(width => progressRows(reports, theme, expanded, " ".repeat(context.outputPad), width));
         }
         if (codemode) {
-          const calls = (result.details as CodemodeToolDetails | undefined)?.calls ?? [];
+          const batchDetails = batch ? (result.details as { calls?: BatchCall[] } | undefined)?.calls : undefined;
+          const batchData = batchDetails && batchTrace(context.toolCallId, context.args?.commands, batchDetails,
+            result.content[0]?.type === "text" ? result.content[0].text : "");
+          const calls = batchData?.calls ?? (result.details as CodemodeToolDetails | undefined)?.calls ?? [];
           const inputs = nestedBashInputs(calls, context.toolCallId, codemodeBash.get(context.toolCallId));
           const differences = new Set(calls.filter(call => call.status === "error" &&
             diffFound(inputs.get(call)?.command, call.shellOutcome, call.error)));
           const commands = new Map(calls.map(call => [call, codemodeCommand(call, inputs.get(call))]));
           const rows = isPartial ? calls : batchReads(calls);
-          const trace: CodemodeTrace = { calls, rows, project: projectRoot(context.cwd), inputs, differences, commands };
+          const trace: CodemodeTrace = { logs: batchData?.logs, calls, rows, project: projectRoot(context.cwd), inputs, differences, commands };
           context.state.trace = trace;
           context.state.commandSource = calls.length === 1 ? inputs.get(calls[0])?.command : undefined;
           const header = expanded ? context.state.commandHeader : undefined;
@@ -2020,14 +2067,14 @@ export default function compactTools(pi: ExtensionAPI) {
           const first = result.content[0];
           const content = first?.type === "text" && /^Script (?:completed|failed)\nWall time [\d.]+ seconds\nOutput:\n$/.test(first.text)
             ? result.content.slice(1) : result.content;
-          if (context.isError) {
+          if (context.isError && !batchData) {
             const error = content.findLast(block => block.type === "text" && block.text.includes("Script error:\n")) ?? content.at(-1);
             const message = error?.type === "text" ? clean(error.text) : "";
             trace.failure = message.split("Script error:\n").at(-1)!.trim().split("\n", 1)[0].replace(/\s+/g, " ");
           }
           context.state.commandGroup = calls.length > 1 || calls.length > 0 && trace.failure !== undefined;
           if (!expanded && !isPartial || commandOnly && context.state.commandRow !== undefined) return new Text("", 0, 0);
-          const output = !isPartial && !commandOnly && expanded ? content.map(block =>
+          const output = !isPartial && !commandOnly && expanded && !batchData?.logs.size ? content.map(block =>
             block.type === "text" ? shellLog(block.text)
               : block.type === "image" ? `[image: ${clean(block.mimeType)}]` : `[${clean(block.type)}]`).join("\n") : "";
           const render = (width: number) => {
@@ -2035,7 +2082,7 @@ export default function compactTools(pi: ExtensionAPI) {
             const live = elapsed !== undefined && elapsed >= codemodePreviewDelayMs;
             const eligible = shellCalls ?? (expanded ? calls : live ? calls.filter(call => call.status === "running") : []);
             const shown = expanded ? eligible : eligible.slice(0, codemodePreviewRows);
-            const indent = padding + (expanded ? " " : " ".repeat(commandColumn(width, true, calls.length).length));
+            const indent = padding + (expanded ? " " : " ".repeat(commandColumn(width, !batch, calls.length).length));
             const lines = shown.flatMap(call => {
               const preview = expanded && calls.length > 1 && inputs.has(call)
                 ? codemodeCallLines(call, theme, indent, width, false, undefined, trace)[0] : header;
@@ -2288,6 +2335,7 @@ export default function compactTools(pi: ExtensionAPI) {
             }
             return rows;
           }
+          if (list && !context.isError) return paint(indentedLines(listOutput(toolName, output, theme), padding, width));
           const plain = (text: string) => context.isError && !context.state.diffFound ? theme.style(text, toolStatusStyle(theme, "error")) : theme.fg("toolOutput", text);
           const outputLanguage = toolName === "read" && !isPartial && !context.isError ? language : undefined;
           return paint(indentedLines(highlighted(output, outputLanguage, plain), padding, width));

@@ -77,6 +77,10 @@ export function createPicker({ tui, theme, send, close }) {
     const repeat = isKeyRepeat(data);
     const row = matches[index];
     message = undefined;
+    if (key("ctrl+c")) {
+      if (!repeat) close();
+      return;
+    }
     if (takeover) {
       if (repeat) return;
       if (key("y")) {
@@ -84,7 +88,7 @@ export function createPicker({ tui, theme, send, close }) {
         takeover = undefined;
         send({ type: "attach", id, force: true });
         return;
-      } else if (key("n") || key("escape") || key("ctrl+c")) {
+      } else if (key("n") || key("escape")) {
         takeover = undefined;
       }
     } else if (key("up") || key("pageUp")) {
@@ -95,7 +99,7 @@ export function createPicker({ tui, theme, send, close }) {
       if (repeat) return;
       if (origin) send({ type: "attach", id: origin });
       else close();
-    } else if (key("ctrl+c") || (key("ctrl+d") && !input.getValue())) {
+    } else if (key("ctrl+d") && !input.getValue()) {
       if (!repeat) close();
     } else if (key("enter") || key("right")) {
       if (!repeat && row) send({ type: "attach", id: row.id });
@@ -263,7 +267,7 @@ export function createPicker({ tui, theme, send, close }) {
       input.setValue("");
       scroll = 0;
       if (list) load(list, true);
-      all = rows.some(row => row.id === id && row.project !== project);
+      all = rows.length > 0 && !rows.some(row => row.project === project && (!id || row.id === id));
       filter(id);
       refresh();
     },

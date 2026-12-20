@@ -1,5 +1,13 @@
-import { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, truncateTail, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, truncateTail, type CodemodeToolDetails, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+
+export type BatchCall = {
+  isError?: boolean;
+  shellOutcome?: CodemodeToolDetails["calls"][number]["shellOutcome"];
+  durationMs?: number;
+  outputRange?: [number, number];
+  previewTruncated?: boolean;
+};
 
 export default function (pi: ExtensionAPI) {
   if (process.env.PI_SUBAGENT_CHILD === "1") return;
@@ -16,26 +24,34 @@ export default function (pi: ExtensionAPI) {
         timeout: Type.Optional(Type.Number({ description: "Timeout in seconds" })),
       }), { minItems: 1 }),
     }),
-    async execute(_id, { commands }, _signal, _update, ctx) {
-      const results = await Promise.all(commands.map(args => ctx.executeTool("bash", args)));
+    async execute(_id, { commands }, _signal, onUpdate, ctx) {
+      const progress: BatchCall[] = commands.map(() => ({}));
+      const publish = () => onUpdate?.({ content: [], details: { calls: progress.slice() } });
+      publish();
+      const results = await Promise.all(commands.map(async (args, index) => {
+        const outcome = await ctx.executeTool("bash", args);
+        progress[index] = { isError: outcome.isError, shellOutcome: outcome.result.details?.shellOutcome, durationMs: outcome.durationMs };
+        publish();
+        return outcome;
+      }));
       const budget = {
         maxBytes: Math.max(1, Math.floor(DEFAULT_MAX_BYTES / results.length)),
         maxLines: Math.max(1, Math.floor(DEFAULT_MAX_LINES / results.length)),
       };
-      const calls = results.map(({ result, isError }, index) => {
-        const details = result.details as { shellOutcome?: { kind: string; exitCode?: number } } | undefined;
+      let text = "";
+      const calls = results.map(({ result, isError }, index): BatchCall => {
         const output = result.content.map(block => block.type === "text" ? block.text : "").join("\n");
         const preview = truncateTail(output, budget);
-        const outcome = details?.shellOutcome;
+        const outcome = progress[index].shellOutcome;
         const status = outcome?.kind === "exit" ? `exit ${outcome.exitCode}` : outcome?.kind ?? (isError ? "error" : "ok");
-        return {
-          text: `[${index + 1}] ${status}\n${preview.truncated ? "[preview truncated]\n" : ""}${preview.content}`,
-          details: { isError, shellOutcome: outcome, previewTruncated: preview.truncated },
-        };
+        text += `${index ? "\n\n" : ""}[${index + 1}] ${status}\n`;
+        const start = text.length;
+        text += (preview.truncated ? "[preview truncated]\n" : "") + preview.content;
+        return { ...progress[index], outputRange: [start, text.length], previewTruncated: preview.truncated };
       });
       return {
-        content: [{ type: "text", text: calls.map(call => call.text).join("\n\n") }],
-        details: { calls: calls.map(call => call.details) },
+        content: [{ type: "text", text }],
+        details: { calls },
         isError: results.some(result => result.isError),
       };
     },

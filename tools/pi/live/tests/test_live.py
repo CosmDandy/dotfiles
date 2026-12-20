@@ -34,7 +34,7 @@ def profile(root):
     (agent / 'settings.json').write_text(json.dumps({
         'defaultProvider': 'fixture', 'defaultModel': 'local', 'defaultTools': ['+codemode'],
         'subagents': {'defaultModel': 'fixture/local'}, 'retry': {'enabled': False},
-        'fullscreenExitOutput': 'resume-hint', 'quietStartup': True,
+        'fullscreenExitOutput': 'resume-hint', 'quietStartup': True, 'theme': 'light/dark',
     }))
     if FLEET:
         (agent / 'subagent-package').symlink_to(Path(FLEET).resolve())
@@ -101,6 +101,11 @@ class ClientCase(unittest.TestCase):
     def profile_path(self):
         return self.env['PI_CODING_AGENT_DIR']
 
+    def socket_key(self):
+        parts = [self.profile_path().encode(), os.fsencode(os.path.realpath(self.env['PI_LIVE_BIN'])),
+                 (LIVE / 'daemon.py').read_bytes()]
+        return hashlib.sha256(b'\0'.join(parts)).hexdigest()[:16]
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory(dir='/tmp')
         self.addCleanup(temp.cleanup)
@@ -108,7 +113,7 @@ class ClientCase(unittest.TestCase):
         self.env = profile(self.root)
         self.cwd = self.root / 'project'
         self.cwd.mkdir()
-        key = hashlib.sha256(self.profile_path().encode()).hexdigest()[:16]
+        key = self.socket_key()
         self.path = Path(f'/tmp/pi-live-{os.getuid()}-{key}/pi.sock')
         self.addCleanup(self.stop)
         self.client = self.launch()
@@ -179,6 +184,48 @@ class ToolsTest(ClientCase):
 
 
 class LiveTest(ClientCase):
+    def test_build_change(self):
+        first = self.a['pid']
+        (self.root / 'daemon').rename(self.root / 'old-daemon')
+        next_bin = self.root / 'next-pi'
+        next_bin.write_text('#!/bin/sh\necho $$ >> "$HOME/launches"\nexec "' + BIN + '" "$@"\n')
+        next_bin.chmod(0o700)
+        self.env['PI_LIVE_BIN'] = str(next_bin)
+        previous = self.path
+        self.path = Path(f'/tmp/pi-live-{os.getuid()}-{self.socket_key()}/pi.sock')
+        try:
+            c = self.launch()
+            self.until(lambda: self.active(), c)
+            self.assertNotEqual(first, self.active()['pid'])
+            self.assertIn(str(self.active()['pid']), (self.root / 'launches').read_text().splitlines())
+            self.client.send('old session')
+            self.until('Reply from ' + str(first))
+        finally:
+            try:
+                self.stop()
+            finally:
+                self.path = previous
+                (self.root / 'old-daemon').replace(self.root / 'daemon')
+
+    def test_theme(self):
+        c = self.client
+        c.send(b'\x1b[I')
+        self.until(lambda: b'\x1b[?996n' in c.buffer)
+        c.send(b'\x1b[?997;2n')
+        self.until(lambda: b'\x1b]11;?' in c.buffer)
+        c.send('/live-theme')
+        self.until(lambda: 'theme:light' in self.events())
+        c.send(LEFT)
+        self.until('Ctrl+N')
+        self.assertIn(b'\x1b[?996n', c.buffer)
+        c.send(b'\r')
+        self.until(lambda: b'\x1b[?996n' in c.buffer)
+        c.send(b'\x1b[?997;1n')
+        self.until(lambda: b'\x1b]11;?' in c.buffer)
+        c.send('/live-theme')
+        self.until(lambda: 'theme:dark' in self.events())
+        self.assertEqual(self.active()['pid'], self.a['pid'])
+
     def test_switch(self):
         c = self.client
         c.send('alpha')
@@ -342,6 +389,7 @@ class LiveTest(ClientCase):
         self.until('Ctrl+N')
         output = c.buffer
         c.send(b'\r')
+        self.until(lambda: self.active() and b'\x1b[?1049h' in c.buffer)
         self.until('Reply from')
         output += c.buffer
         c.send(b'\x1b[100;5u')
@@ -460,6 +508,62 @@ class LiveTest(ClientCase):
         self.until(lambda: 'request:user:still here' in self.events())
         self.assertEqual(self.prompts(child), ['independent', 'still here'])
 
+    def assert_terminal_exit(self):
+        c = self.client
+        self.until(lambda: c.process.poll() is not None, timeout=5)
+        self.assertEqual(c.process.returncode, 0)
+        self.assertNotIn('Live sessions', clean(c.buffer))
+        self.assertNotIn('No live sessions', clean(c.buffer))
+
+    def test_interrupt_and_double_ctrl_c(self):
+        c = self.client
+        c.send('hold')
+        self.until(lambda: 'request:user:hold' in self.events())
+        c.send(b'\x03')
+        self.until(lambda: self.active() and self.active()['status'] == 'idle')
+        self.assertEqual(self.active()['pid'], self.a['pid'])
+        c.send('after interrupt')
+        self.until('Reply from')
+        c.send(b'\x03\x03')
+        self.assert_terminal_exit()
+        self.assertEqual(self.rows(), [])
+
+    def test_double_ctrl_c_preserves_other_session(self):
+        c = self.client
+        c.send('hold')
+        self.until(lambda: 'request:user:hold' in self.events())
+        c.send(LEFT)
+        self.until('Ctrl+N')
+        c.send(b'\x0e')
+        self.until(lambda: self.active() and self.active()['pid'] != self.a['pid'])
+        c.send(b'\x1b[99;5u\x1b[99;5:3u' * 2)
+        self.assert_terminal_exit()
+        self.assertEqual([(r['pid'], r['status']) for r in self.rows()], [(self.a['pid'], 'working')])
+        self.client = c = self.launch()
+        self.until('Ctrl+N')
+        c.send(b'\x03')
+        self.assert_terminal_exit()
+        self.assertEqual(self.rows()[0]['pid'], self.a['pid'])
+        (self.root / 'hold').touch()
+        self.until(lambda: self.rows()[0]['status'] == 'done')
+
+    def test_quit_shows_remaining_project(self):
+        c = self.client
+        c.send('other project')
+        self.until('Reply from')
+        c.send(b'\x04')
+        self.until(lambda: c.process.poll() is not None)
+        other = self.root / 'other'
+        other.mkdir()
+        self.client = c = self.launch(other)
+        self.until(lambda: self.active() and self.active()['cwd'] == str(other))
+        c.send('/quit')
+        self.until('All projects')
+        self.until('other project')
+        self.assertEqual([r['pid'] for r in self.rows()], [self.a['pid']])
+        c.send(b'\r')
+        self.until(lambda: self.active() and self.active()['pid'] == self.a['pid'])
+
     def test_quit(self):
         c = self.client
         c.send('hold')
@@ -471,8 +575,8 @@ class LiveTest(ClientCase):
         c.send('/quit')
         self.until('Quit live session?')
         c.send(b'\r')
-        self.until(lambda: not self.rows())
-        self.until('No live sessions')
+        self.assert_terminal_exit()
+        self.assertEqual(self.rows(), [])
 
 
 @unittest.skipUnless(FLEET and BIN, 'set PI_TEST_BIN and PI_TEST_SUBAGENTS to the managed packages')

@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { lstatSync, mkdirSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { createConnection } from "node:net";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
@@ -18,7 +18,9 @@ export function workerEnvironment(env) {
 
 export function socketPath() {
   const agentDir = resolve(process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi/agent"));
-  const profile = createHash("sha256").update(agentDir).digest("hex").slice(0, 16);
+  const profile = createHash("sha256").update(agentDir).update("\0")
+    .update(realpathSync(process.env.PI_LIVE_BIN)).update("\0")
+    .update(readFileSync(join(process.env.PI_LIVE_DIR, "daemon.py"))).digest("hex").slice(0, 16);
   const dir = `/tmp/pi-live-${process.getuid()}-${profile}`;
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const stat = lstatSync(dir);

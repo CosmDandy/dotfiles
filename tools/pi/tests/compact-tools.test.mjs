@@ -1109,8 +1109,29 @@ try {
   assert.doesNotMatch(body(grep), /context/);
   grep.setExpanded(true);
   assert.match(body(grep), /a\.ts-2- context/);
+  assert.ok(grep.render(100).join("").includes(themes.theme.fg("toolOutput", "needle")));
+  const paths = tool("find", { pattern: "*.ts" }, "paths");
+  finish(paths, "src/file.ts");
+  paths.setExpanded(true);
+  assert.ok(paths.render(100).join("").includes(themes.theme.fg("toolOutput", "file.ts")));
+  const folders = tool("ls", {}, "folders");
+  finish(folders, "src/\nREADME");
+  folders.setExpanded(true);
+  assert.ok(folders.render(100).join("").includes(themes.theme.fg("accent", "src/")));
   assert.match(body(find), /find \*\.ts · \. · 2 files \(limited\)/);
   assert.match(body(ls), /ls src · 0 entries/);
+  const precise = tool("grep", { path: "/tmp/src", pattern: "foo(", literal: true, glob: "*.ts", ignoreCase: true, context: 2 });
+  finish(precise, "No matches found");
+  const limited = tool("ls", { path: "/tmp/src", limit: 3 });
+  finish(limited, "a\nb");
+  const missingDir = tool("find", { pattern: "*.ts", path: "missing" });
+  finish(missingDir, "Path not found", true);
+  await Promise.resolve();
+  assert.match(body(precise), /grep foo\( · src · \*\.ts · literal · ignore case · context 2 · 0 matches/);
+  assert.match(body(limited), /ls src · limit 3 · 2 entries/);
+  assert.match(body(missingDir), /find .*Failed.*\n.*Path not found/);
+  precise.setExpanded(true);
+  assert.match(rows(precise, 36).join(" "), /\/tmp\/src.*literal.*No matches found/);
   assert.match(body(mcp), /^ *search · docs · 2 results/);
   assert.doesNotMatch(body(mcp), /日本語|first/);
   mcp.setExpanded(true);
@@ -1388,6 +1409,53 @@ try {
   const compact = [' codemode ×3  printf "hello" ; sleep 2', '              printf "hello" ; sleep 2', '              read src/app.ts:2-31'];
   assert.deepEqual(rows(fast), compact);
   const clickRow = (item, y, x = 20) => item.handleMouse({ type: "click", button: "left", x, y, width: 100, height: item.render(100).length });
+  {
+    const loadedBatch = await loadExtensions([fileURLToPath(new URL("../extensions/bash-batch.ts", import.meta.url))], "/tmp", events);
+    assert.deepEqual(loadedBatch.errors, []);
+    const batch = loadedBatch.extensions[0].tools.get("bash_batch").definition;
+    const args = { commands: [{ command: "pwd" }, { command: "git status -sb" }] };
+    const card = tool("bash_batch", args, "batch");
+    assert.match(body(card), /shell +Preparing/);
+    card.markExecutionStarted();
+    const updates = [];
+    const result = await batch.execute("batch", args, undefined, update => updates.push(update), {
+      async executeTool(name, { command }) {
+        assert.equal(name, "bash");
+        const isError = command !== "pwd";
+        return { isError, durationMs: 12000, result: {
+          details: { shellOutcome: isError ? { kind: "timeout" } : { kind: "exit", exitCode: 0 } },
+          content: [{ type: "text", text: isError ? "deadline reached" : "ok 😀\n\n[2] fake" }],
+        } };
+      },
+    });
+    card.updateResult(updates[0], true);
+    assert.match(body(card), /shell ×2 +2 running/);
+    advance(720);
+    card.updateResult(updates[1], true);
+    assert.match(body(card), /1 running[\s\S]*git status/);
+    assert.doesNotMatch(body(card), /pwd/);
+    card.updateResult(result, false);
+    assert.match(body(card), /shell ×2 +pwd +12\.0 s.*\n +git status -sb +Timed out/);
+    assert.doesNotMatch(body(card), /deadline|fake|codemode|Failed/);
+    assert.match(rows(card, 45)[0], /sh ×2 +pwd/);
+    assert.equal(clickRow(card, 1, 2)?.handled, true);
+    assert.match(body(card), /shell ×2 +1 failed/);
+    clickRow(card, 1, 2);
+    clickRow(card, 2);
+    assert.match(body(card), /deadline reached/);
+    assert.doesNotMatch(body(card), /fake/);
+    clickRow(card, 2);
+    assert.match(body(card), /pwd[\s\S]*ok 😀[\s\S]*fake[\s\S]*git status[\s\S]*deadline reached/);
+    assert.doesNotMatch(body(card), /Script|\[1\] exit|codemode/);
+    for (const width of [12, 38, 80]) assert.ok(card.render(width).every(line => visibleWidth(line) <= width));
+    card.setExpanded(false);
+    const restored = tool("bash_batch", args, "restored-batch");
+    finish(restored, "[1] exit 0\nold output\n\n[2] exit 0\nother output", false, { calls: [{ isError: false }, { isError: false }] });
+    assert.match(body(restored), /shell ×2 +pwd\n +git status/);
+    restored.setExpanded(true);
+    assert.match(body(restored), /old output[\s\S]*other output/);
+    advance(1600);
+  }
   assert.equal(clickRow(fast, 2)?.handled, true);
   assert.equal(fast.commandOnly, true);
   assert.equal(rows(fast)[0], compact[0]);
