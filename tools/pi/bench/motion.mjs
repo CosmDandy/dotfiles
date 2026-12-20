@@ -59,11 +59,12 @@ const percentile = (samples, p) => samples.length ? +samples.sort((a, b) => a - 
 async function run(kind) {
   let bytes = 0, writes = 0, frames = 0, documents = 0, input, editor, keyAt;
   const gaps = [], latencies = [], dispatch = [];
-  let previous, typed = '';
+  let previous, typed = '', confirmed = false;
   const term = { columns: 112, rows: 36, start(fn) { input = fn; }, stop: noop, hideCursor: noop, showCursor: noop,
     write(data) {
       writes++;
       bytes += Buffer.byteLength(data);
+      if (kind === 'copy' && data.includes('✓')) confirmed = true;
       if (keyAt !== undefined && data.includes(typed.at(-1))) {
         latencies.push(performance.now() - keyAt);
         keyAt = undefined;
@@ -185,7 +186,7 @@ async function run(kind) {
     if (screen.motionClock && kind === 'hidden') assert.equal(frames, 0);
     if (screen.motionClock && ['shell', 'mixed', 'typing'].includes(kind)) assert.equal(historyRenders, 0);
     if (screen.motionClock && ['away', 'wait'].includes(kind)) assert.equal(documents, 0);
-    if (kind === 'copy' && duration >= 1300 && duration < 2000) assert.ok(screen.getScreenLines().some(s => s.includes('✓')));
+    if (kind === 'copy' && duration >= 1300) assert.ok(confirmed);
     if (kind === 'mixed' || kind === 'shell') {
       assert.ok(documents > 0 && writes > 0);
       assert.ok(screen.getScreenLines().some(line => strip(line).includes('git status')));

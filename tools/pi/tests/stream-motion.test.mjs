@@ -186,14 +186,23 @@ for (const appearance of ['dark', 'light']) {
     assert.notEqual(first[head], idle[head]);
     assert.deepEqual(first.map(strip), rows);
     assert.equal(ui.hasActiveSelection(), false);
-    const tint = line => line.split('│')[0].match(/\x1b\[38;2;[\d;]+m/g)?.at(-1);
-    now = 310;
+    const tint = (line, glyph = '│') => line.split(glyph)[0].match(/\x1b\[38;2;[\d;]+m/g)?.at(-1);
+    const peak = tint(first[head], '─');
+    assert.notEqual(peak, tint(idle[head], '─'), 'the upper dash lights first');
+    assert.notEqual(peak, tint(first[head], '╭'));
+    assert.equal(tint(first[head], 'js'), tint(idle[head], 'js'));
+    now = 60;
+    const turn = frame();
+    assert.equal(tint(turn[head], '╭'), peak);
+    assert.notEqual(tint(turn[head], '─'), peak);
+    now = 160;
     const upper = frame();
-    now = 610;
+    now = 260;
     const lower = frame();
+    assert.equal(lower[head], idle[head]);
     for (const wave of [upper, lower]) {
       assert.deepEqual(wave.slice(0, head), idle.slice(0, head));
-      assert.equal(wave[head], idle[head]);
+      assert.equal(strip(wave[head]), rows[head]);
       for (const i of [head + 1, head + 2]) {
         assert.equal(strip(wave[i]), rows[i].slice(0, rail) + '│' + rows[i].slice(rail + 1));
       }
@@ -202,16 +211,24 @@ for (const appearance of ['dark', 'light']) {
     assert.notEqual(tint(upper[head + 1]), tint(upper[head + 2]));
     assert.equal(tint(upper[head + 1]), tint(lower[head + 2]));
     assert.equal(tint(upper[head + 2]), tint(lower[head + 1]));
-    now = 920;
+    now = 360;
     const bend = frame();
-    assert.notEqual(bend[foot], idle[foot]);
-    assert.equal(strip(bend[foot]), rows[foot]);
-    now = 1250;
+    assert.equal(tint(bend[foot], '╰'), peak);
+    assert.notEqual(tint(bend[foot], '─'), peak);
+    now = 420;
+    const end = frame();
+    assert.equal(tint(end[foot], '─'), peak, 'the lower dash lights last');
+    assert.notEqual(tint(end[foot], '╰'), peak);
+    assert.equal(strip(end[foot]), rows[foot]);
+    now = 480;
+    assert.ok(frame()[foot].includes('✓'));
+    now = 700;
     const check = frame();
     assert.equal(strip(check[foot]), rows[foot].replace('⧉', '✓'));
     assert.deepEqual(check.slice(0, foot), idle.slice(0, foot));
-    now = 2300;
+    now = 900;
     assert.deepEqual(frame(), idle);
+    assert.equal(ui.codeWave, undefined);
     assert.deepEqual(flashes, []);
     ui.copySelection = async () => 'Unavailable';
     assert.deepEqual(await click(head + 1), idle);
@@ -226,7 +243,7 @@ for (const appearance of ['dark', 'light']) {
     ui.copySelection = async () => true;
     await click(head + 2);
     term.columns = 14;
-    now += 1100;
+    now += 500;
     const narrow = frame();
     assert.ok(narrow.every(line => !line.includes('✓') && visibleWidth(line) <= term.columns));
     assert.equal(ui.codeWave, undefined);
@@ -250,7 +267,7 @@ for (const appearance of ['dark', 'light']) {
     ui.copySelection = async source => { assert.equal(source, code); return true; };
     for (const release of [false, true]) ui.handleSelectionMouseEvent({ button: 0, x: 0, y: head, release });
     await Promise.resolve();
-    now = 500;
+    now = 210;
     draw();
     const lit = ui.getScreenLines().map(strip);
     for (let row = head + 1; row < foot; row++) {
@@ -281,13 +298,13 @@ for (const appearance of ['dark', 'light']) {
     for (const release of [false, true]) ui.handleSelectionMouseEvent({ button: 0, x: 5, y: 5, release });
     await Promise.resolve();
     const at = ms => { now = ms; draw(); return ui.getScreenLines(); };
-    const first = at(230);
-    const middle = at(460);
-    const last = at(690);
+    const first = at(130);
+    const middle = at(210);
+    const last = at(290);
     assert.notEqual(first[5], middle[5]);
     assert.notEqual(middle[16], last[16]);
     assert.deepEqual(first.map(strip), last.map(strip));
-    assert.deepEqual(at(1250), idle);
+    assert.deepEqual(at(600), idle);
   });
 
   test(appearance + ': commentary light stays on the last four margin cells', async t => {

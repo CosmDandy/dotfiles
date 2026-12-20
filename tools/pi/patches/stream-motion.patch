@@ -678,7 +678,7 @@
  		return true;
  	}
  
-@@ -1648,9 +1668,88 @@
+@@ -1648,9 +1668,96 @@
  			result[row] = line;
  		}
  		return result;
@@ -707,9 +707,14 @@
 +		const box = getScrollViewBox(layout, view);
 +		const lines = box?.scrollContentLines;
 +		if (!box || !lines) return;
++		const sweep = 420;
++		const turn = 60;
++		const trail = 160;
++		const fadeAt = 720;
++		const duration = 900;
 +		const wave = this.codeWave;
 +		const age = wave ? performance.now() - wave.at : Infinity;
-+		if (wave && (age >= 2300 || wave.view !== view || getCopyRow(lines, wave.first)?.code !== wave.header)) {
++		if (wave && (age >= duration || wave.view !== view || getCopyRow(lines, wave.first)?.code !== wave.header)) {
 +			this.codeWave = undefined;
 +		}
 +		const active = this.codeWave;
@@ -718,7 +723,7 @@
 +		const muted = this.copyPulseLight ? rgbColor(101, 123, 131) : rgbColor(131, 148, 150);
 +		const ink = this.copyPulseLight ? rgbColor(0, 100, 89) : rgbColor(135, 231, 195);
 +		const base = this.copyPulseLight ? rgbColor(253, 246, 227) : rgbColor(0, 43, 54);
-+		const light = (at: number) => Math.max(0, 1 - Math.abs(age - at) / 300) ** 2;
++		const light = (at: number) => Math.max(0, 1 - Math.abs(age - at) / trail) ** 2;
 +		const tint = (amount: number) => foregroundAnsi(mixColors(muted, ink, amount, "srgb"), mode);
 +		const end = box.clip.y + box.clip.height;
 +		const top = active ? Math.max(active.first + offset, box.clip.y) : end;
@@ -736,28 +741,31 @@
 +			if (rail < box.clip.x || x >= box.clip.x + box.clip.width || isImageLine(line)) continue;
 +			const background = getActiveBackgroundAnsi(sliceByColumn(line, rail, 1, true));
 +			if (edge === "bottom" && gutter >= 2) {
-+				const checked = moving && age >= 1000;
-+				const fade = Math.max(0, (age - 2000) / 300);
++				const checked = moving && age >= sweep + turn;
++				const fade = Math.max(0, (age - fadeAt) / (duration - fadeAt));
 +				const color = checked ? foregroundAnsi(mixColors(rgbColor(133, 153, 0), muted, fade, "srgb"), mode)
-+					: tint(moving ? light(1000) : 0);
++					: tint(moving ? light(sweep + turn) : 0);
 +				screen[y] = compositeTuiLine(line, background + color + (checked ? "✓" : "⧉"), x, 1, layout.width);
 +			}
-+			if (!moving || age >= 1220) continue;
++			if (!moving || age >= sweep + trail) continue;
 +			if (edge) {
-+				const glow = light(edge === "top" ? 0 : 920);
-+				if (glow) {
-+					const corner = edge === "top" ? "╭" : "╰";
-+					screen[y] = compositeTuiLine(screen[y]!, background + tint(glow) + corner, rail, 1, layout.width);
++				const upper = edge === "top";
++				const bend = light(upper ? turn : sweep - turn);
++				const dash = light(upper ? 0 : sweep);
++				if (bend || dash) {
++					const width = stripTerminalSequences(sliceByColumn(line, rail + 1, 1, true)) === "─" ? 2 : 1;
++					const stroke = tint(bend) + (upper ? "╭" : "╰") + tint(dash) + "─";
++					screen[y] = compositeTuiLine(screen[y]!, background + stroke, rail, width, layout.width);
 +				}
-+			} else if (gutter && age > 0 && age < 1160) {
-+				const glow = light(920 * (y - top) / Math.max(1, bottom - top));
-+				const opacity = Math.min(1, age / 140, (1160 - age) / 220);
++			} else if (gutter && age > 0) {
++				const glow = light(turn + (sweep - 2 * turn) * (y - top) / Math.max(1, bottom - top));
++				const opacity = Math.min(1, age / 70, (sweep + trail - age) / trail);
 +				const color = mixColors(base, ink, (0.25 + 0.75 * glow) * opacity, "srgb");
 +				screen[y] = compositeTuiLine(line, background + foregroundAnsi(color, mode) + "│", rail, 1, layout.width);
 +			}
 +		}
-+		if (active && top <= bottom && (age < 1220 || active.last + offset === bottom)) {
-+			this.requestMotionFrame(age >= 1220 && age < 2000 ? 2000 - age : undefined);
++		if (active && top <= bottom && (age < sweep + trail || active.last + offset === bottom)) {
++			this.requestMotionFrame(age >= sweep + trail && age < fadeAt ? fadeAt - age : undefined);
 +		}
  	}
  
@@ -767,7 +775,7 @@
  		let result = "\x1b[7m";
  		let index = 0;
  		while (index < text.length) {
-@@ -1668,6 +1767,9 @@
+@@ -1668,6 +1775,9 @@
  	}
  
  	private applySelection(screen: string[], layout = this.currentLayout): string[] {
@@ -777,7 +785,7 @@
  		const selection = this.getSelectionBounds();
  		if (!selection) return screen;
  		let screenSelection = selection;
-@@ -1780,7 +1882,9 @@
+@@ -1780,7 +1890,9 @@
  		const root = this.layoutRoot ?? this.implicitScrollView;
  		const requestViewRender = () => this.requestViewRender();
  		const layout = this.currentLayout;
@@ -788,7 +796,7 @@
  		const viewport = layout?.primaryScrollView;
  		const dockChanged = this.dockChanged;
  		this.contentChanged = false;
-@@ -1796,6 +1900,7 @@
+@@ -1796,6 +1908,7 @@
  			this.getFocusedComponent()?.prepareViewRender?.(viewport);
  		}
  		let nextLayout = renderLayoutFrame(root, width, height, requestViewRender, reusableOutput, this.scrollbarCache);
@@ -796,7 +804,7 @@
  		if (this.refreshSearch(nextLayout)) {
  			nextLayout = renderLayoutFrame(root, width, height, requestViewRender, nextLayout.renderCache, this.scrollbarCache);
  		}
-@@ -1803,6 +1908,7 @@
+@@ -1803,6 +1916,7 @@
  		let screen = this.resolveFakeCursors(nextLayout.lines.map((line) => line.replace(OSC133_ZONE_PREFIX, "")));
  		screen = this.applySearchHighlights(screen, nextLayout);
  		this.decorateFrame?.(screen, nextLayout);
