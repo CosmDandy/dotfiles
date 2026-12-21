@@ -13,9 +13,10 @@ const load = path => import(pathToFileURL(join(modules, path)).href);
 const { loadExtensions } = await load("@earendil-works/pi-coding-agent/dist/core/extensions/loader.js");
 const { ToolExecutionComponent } = await load("@earendil-works/pi-coding-agent/dist/modes/interactive/components/tool-execution.js");
 const themes = await load("@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js");
-const { mixColors, rgbColor, ScrollView, Text, visibleWidth, wrapTextWithAnsi } = await load("@earendil-works/pi-tui/dist/index.js");
+const { mixColors, rgbColor, ScrollView, Text, visibleWidth, wrapTextWithAnsi, setCapabilityOverrides } = await load("@earendil-works/pi-tui/dist/index.js");
 const { generateDiffString, generateUnifiedPatch } = await load("@earendil-works/pi-coding-agent/dist/core/tools/edit-diff.js");
 const { createEditToolDefinition } = await load("@earendil-works/pi-coding-agent/dist/core/tools/edit.js");
+setCapabilityOverrides({ trueColor: true });
 themes.initTheme("dark", false);
 const extensionPath = fileURLToPath(new URL("../extensions/compact-tools.ts", import.meta.url));
 const { createEventBus } = await load("@earendil-works/pi-coding-agent/dist/core/event-bus.js");
@@ -110,7 +111,7 @@ try {
     const crest = line => {
       const levels = [...line.split("shell        ")[1].matchAll(/\x1b\[38;2;(\d+);\d+;\d+m([\w ]+)/g)]
         .flatMap(([, red, text]) => Array(text.length).fill(Number(red))).slice(0, 25);
-      return levels.indexOf(Math.max(...levels));
+      return levels.indexOf(appearance === "light" ? Math.min(...levels) : Math.max(...levels));
     };
     const before = redraws;
     advance(60);
@@ -134,6 +135,16 @@ try {
     for (const i of [0, 4, 5]) {
       assert.notEqual(warm[i], cooler[i]);
       assert.notEqual(cooler[i], cold[i]);
+    }
+    const flash = appearance === "light" ? rgbColor(179, 28, 35) : rgbColor(255, 67, 60);
+    assert.ok(peak[1].includes(theme.style("shell        ", { fg: flash })));
+    for (const [i, label] of [[0, "shell"], [5, "codemode"]]) {
+      for (const rows of [first, warm, cooler]) {
+        const prefix = rows[i].split(/ {2,}/)[0];
+        assert.equal(plain(prefix).trim(), label);
+        assert.doesNotMatch(prefix, /\x1b\[2m/, "the active label is never faint");
+      }
+      assert.ok(cold[i].includes(theme.style(label.padEnd(13), metadataStyle(theme))));
     }
     const red = theme.style("shell        ", failureStyle(theme));
     assert.ok(cold[1].includes(red) && valley[1].includes(red));
@@ -2349,6 +2360,16 @@ try {
     const pulse = tool("codemode", { code: 'text("pulse contrast");' }, `pulse-${appearance}`);
     pulse.markExecutionStarted();
     const marker = themes.theme.style("Running", metadataStyle(themes.theme));
+    const wave = redColumns(pulseFrame(pulse).replace(marker, "").trim()).filter(value => value !== undefined);
+    const amplitude = wave[0] - wave.at(-1);
+    assert.ok(appearance === "light" ? amplitude < 0 : amplitude > 0);
+    for (const [name, args] of [["bash", { command: "pause 10" }], ["read", { path: "foo" }], ["edit", { path: "foo" }]]) {
+      const card = tool(name, args, name + appearance);
+      card.markExecutionStarted();
+      const cells = redColumns(pulseFrame(card)).slice(-8);
+      assert.equal(cells[0] - cells[3], amplitude, name + " and Codemode use the same sweep at equal widths");
+      finish(card, "");
+    }
     codemodePulseRanges[appearance] = pulseRange(pulseFrame(pulse), marker);
     finish(pulse, "");
 
