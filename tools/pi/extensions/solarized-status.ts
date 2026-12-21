@@ -65,7 +65,7 @@ function switchColor(base: Parameters<typeof mixColors>[0], strength: number, li
 const darkNotice = { warn: rgbColor(161, 137, 83), risk: rgbColor(255, 133, 119) };
 const lightNotice = { warn: rgbColor(153, 127, 69), risk: rgbColor(182, 47, 34) };
 const darkEdge = { resting: rgbColor(113, 121, 121), live: rgbColor(92, 182, 170) };
-const lightEdge = { resting: rgbColor(146, 146, 140), live: rgbColor(51, 140, 131) };
+const lightEdge = { resting: rgbColor(138, 138, 138), live: rgbColor(14, 107, 98) };
 const ribbonGray = "\x1b[2;38;5;11m";
 const ribbonSeparator = ` ${ribbonGray}·\x1b[0m `;
 type TurnPhase = "wait" | "generation" | "bash" | "tools";

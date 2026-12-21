@@ -497,7 +497,7 @@
 +		const end = Math.min(rows.length, top + viewport.viewportHeight - origin);
 +		if (first >= end) return;
 +		const mode = theme.getColorMode();
-+		const ink = theme.appearance === "dark" ? rgbColor(135, 231, 195) : rgbColor(0, 110, 97);
++		const ink = theme.appearance === "dark" ? rgbColor(135, 231, 195) : rgbColor(0, 76, 68);
 +		const divider = block.dividerRow;
 +		if (rule < 1 && divider !== undefined && divider >= first && divider < end) {
 +			const y = origin + divider;
@@ -570,7 +570,7 @@
 +		const first = Math.max(top, last - 1, last + 1 - rows.length + prose.start);
 +		const mode = theme.getColorMode();
 +		const normal = foregroundAnsi(prose.color, mode);
-+		const ink = theme.appearance === "dark" ? rgbColor(135, 231, 195) : rgbColor(0, 110, 97);
++		const ink = theme.appearance === "dark" ? rgbColor(135, 231, 195) : prose.commentary ? rgbColor(0, 76, 68) : rgbColor(0, 58, 52);
 +
 +		for (let row = last; row >= first; row--) {
 +			const line = screen[row];
@@ -681,7 +681,7 @@
 +
 +	paintHeading(line: string, age: number): string {
 +		if (!line.includes("compaction ›‹") || !line.includes(this.caption)) return line;
-+		const ink = theme.appearance === "dark" ? rgbColor(135, 231, 195) : rgbColor(0, 110, 97);
++		const ink = theme.appearance === "dark" ? rgbColor(135, 231, 195) : rgbColor(0, 76, 68);
 +		const mode = theme.getColorMode();
 +		const tint = (distance: number, left: boolean) => {
 +			const peak = 490 - 430 * distance;
@@ -974,7 +974,7 @@
 +		const offset = box.rect.y - view.scrollTop;
 +		const mode = getTerminalColorMode();
 +		const muted = this.copyPulseLight ? rgbColor(101, 123, 131) : rgbColor(131, 148, 150);
-+		const ink = this.copyPulseLight ? rgbColor(0, 100, 89) : rgbColor(135, 231, 195);
++		const ink = this.copyPulseLight ? rgbColor(0, 76, 68) : rgbColor(135, 231, 195);
 +		const base = this.copyPulseLight ? rgbColor(253, 246, 227) : rgbColor(0, 43, 54);
 +		const light = (at: number) => Math.max(0, 1 - Math.abs(age - at) / trail) ** 2;
 +		const tint = (amount: number) => foregroundAnsi(mixColors(muted, ink, amount, "srgb"), mode);

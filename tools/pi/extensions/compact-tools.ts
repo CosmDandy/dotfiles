@@ -102,17 +102,18 @@ function finishColor(theme: Theme, base: Color, age: number, failed: boolean) {
   const flash = (peak: number) => Math.max(0, 1 - Math.abs(age - peak) / 120);
   const strength = failed ? flash(60) + 0.8 * flash(300) : 0.6 * (1 - age / glowMs) ** 2;
   const light = theme.appearance === "light";
-  const ink = failed ? light ? rgbColor(215, 25, 30) : rgbColor(255, 67, 60)
-    : light ? rgbColor(0, 110, 97) : rgbColor(135, 231, 195);
+  const ink = failed ? light ? rgbColor(179, 28, 35) : rgbColor(255, 67, 60)
+    : light ? rgbColor(0, 76, 68) : rgbColor(135, 231, 195);
   return mixColors(base, ink, strength, "srgb");
 }
 
-function runningPulse(title: string, theme: Theme, step: number, strongLightPulse: boolean, nameLength = 0, sweepColumns?: number, toolName = "", finish?: Finish): string {
+function runningPulse(title: string, theme: Theme, step: number, nameLength = 0, sweepColumns?: number, toolName = "", finish?: Finish): string {
   const text = stripVTControlCharacters(title);
   const start = text.match(/^ */)![0];
   const content = text.slice(start.length);
   const segments = [...graphemes.segment(content)];
   if (segments.length === 0) return text;
+  const light = theme.appearance === "light";
   const length = sweepColumns ?? visibleWidth(text) - start.length;
   const detailColor = colorToRgb(finish?.heading ?? (sweepColumns === undefined ? argumentColor(theme) : theme.colors.toolOutput));
   const style = finish?.heading ? { fg: finish.heading, bold: false }
@@ -143,7 +144,7 @@ function runningPulse(title: string, theme: Theme, step: number, strongLightPuls
     const wave = Math.cos(distance * Math.PI);
     const separator = segment === "·" && (index === 0 || content[index - 1] === " ")
       && (index + 1 === content.length || content[index + 1] === " " || content.slice(index + 1) === "…");
-    const shade = separator ? 0 : Math.round((1 - coast) * contrast * (strongLightPulse ? -1.5 * (wave + 1) : wave));
+    const shade = separator ? 0 : Math.round((1 - coast) * contrast * (light ? -1.5 * (wave + 1) : wave));
     const nextName = index >= offset && index < offset + nameLength;
     if ((shade !== previous || nextName !== inName) && run) { output += paint(run, previous); run = ""; }
     run += segment;
@@ -1154,7 +1155,7 @@ function commandColumn(width: number, codemode: boolean, count = 1) {
 
 function finishLabel(theme: Theme, column: string, expanded: boolean, failed: boolean, finish?: Finish) {
   const style = failed ? toolStatusStyle(theme, "error") : metadataStyle(theme, expanded);
-  return theme.style(column, finish ? { ...style, fg: finishColor(theme, style.fg, finish.age, failed) } : style);
+  return theme.style(column, finish ? { fg: finishColor(theme, style.fg, finish.age, failed) } : style);
 }
 
 function finishTiming(theme: Theme, timing: string, expanded: boolean, finish?: Finish) {
@@ -1360,9 +1361,9 @@ function codemodeCallLines(call: CodemodeCall, theme: Theme, prefix: string, wid
         const bold = rows[i].match(/\x1b\[1m(.*?)(?:\x1b\[(?:0|22)?m|$)/)?.[1];
         const length = i === 0 && !bold && stripVTControlCharacters(rows[i]).startsWith(title) ? title.length
           : bold ? stripVTControlCharacters(bold).length : 0;
-        rows[i] = runningPulse(rows[i], theme, step, theme.appearance === "light", length, columns, call.name);
+        rows[i] = runningPulse(rows[i], theme, step, length, columns, call.name);
       }
-    } else rows[0] = runningPulse(rows[0], theme, step, theme.appearance === "light", title.length, undefined, call.name);
+    } else rows[0] = runningPulse(rows[0], theme, step, title.length, undefined, call.name);
   }
   const lines = rows.map((row, i) => {
     const left = (i === 0 ? prefix : " ".repeat(prefixWidth)) + row;
@@ -1384,7 +1385,7 @@ function codemodeRows(trace: CodemodeTrace | undefined, batch: boolean, width: n
   const column = commandColumn(width, !batch, calls.length);
   const failed = trace?.failure !== undefined;
   const coasting = finish && !failed && finish.age < coastMs;
-  const prefix = padding + (coasting ? runningPulse(column.trimEnd(), theme, finish.step, theme.appearance === "light", column.trimEnd().length,
+  const prefix = padding + (coasting ? runningPulse(column.trimEnd(), theme, finish.step, column.trimEnd().length,
     expanded ? column.length : undefined, "codemode", finish) + column.slice(column.trimEnd().length) : finishLabel(theme, column, expanded, failed, finish));
   const indent = padding + " ".repeat(column.length);
   const details = expanded && selected === undefined;
@@ -1406,7 +1407,7 @@ function codemodeRows(trace: CodemodeTrace | undefined, batch: boolean, width: n
     const right = commandMeta(theme, width, status || (partial && !(batch && calls.length) ? running ? "Running" : "Preparing" : ""), !!problem, timing, expanded, finish);
     const room = right ? width - timingInset - visibleWidth(right) - 1 : width;
     const description = !details && trace?.failure !== undefined ? trace.failure : !partial && !calls.length ? "No tool calls" : activity;
-    const label = step !== undefined ? padding + runningPulse(column.trimEnd(), theme, step, theme.appearance === "light", 0, expanded ? column.length : undefined)
+    const label = step !== undefined ? padding + runningPulse(column.trimEnd(), theme, step, 0, expanded ? column.length : undefined)
       + " ".repeat(column.length - column.trimEnd().length) : prefix;
     const title = description ? label + theme.style(truncateToWidth(description, Math.max(0, room - indent.length), "…"), { fg: argumentColor(theme) }) : label.trimEnd();
     const row = withRightMetadata(truncateToWidth(title, Math.max(0, room)), right, width);
@@ -1496,7 +1497,7 @@ function finishHeading(line: string, theme: Theme, finish: Finish, failed: boole
       if (r > 255 || g > 255 || b > 255 || index > 255) return original;
       const heading = index === undefined ? rgbColor(+r, +g, +b) : parseColor(+index);
       if (!failed && finish.age < coastMs) {
-        return (bold ?? "") + runningPulse(word + rest, theme, finish.step, false, word.length, undefined, "", { ...finish, heading });
+        return (bold ?? "") + runningPulse(word + rest, theme, finish.step, word.length, undefined, "", { ...finish, heading });
       }
       const fg = finishColor(theme, heading, finish.age, failed);
       return foregroundAnsi(fg, theme.getColorMode()) + (bold ?? "") + word + ansi + rest;
@@ -1935,7 +1936,7 @@ export default function compactTools(pi: ExtensionAPI) {
           }
           const coasting = finish && !error && !expanded && finish.age < coastMs;
           const animate = (text: string, boldLength = 0) => pulsing || coasting
-            ? runningPulse(text, theme, finish?.step ?? pulseStep, false, boldLength, undefined, toolName, finish) : text;
+            ? runningPulse(text, theme, finish?.step ?? pulseStep, boldLength, undefined, toolName, finish) : text;
           const withMeta = (left: string) => withRightMetadata(left, meta, width);
           const withCount = (left: string, count: string) => {
             const suffix = count ? quietMetadata(theme, count, expanded) : "";

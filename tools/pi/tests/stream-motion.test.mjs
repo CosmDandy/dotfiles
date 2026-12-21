@@ -7,7 +7,8 @@ import { stripVTControlCharacters as strip } from 'node:util';
 async function harness(modules, extensionPath) {
   const load = path => import(pathToFileURL(join(modules, '@earendil-works', path)));
   const interactive = path => load(`pi-coding-agent/dist/modes/interactive/${path}.js`);
-  const { Container, Spacer, TuiAltScreen, visibleWidth } = await load('pi-tui/dist/index.js');
+  const { Container, Spacer, TuiAltScreen, visibleWidth, setCapabilityOverrides } = await load('pi-tui/dist/index.js');
+  setCapabilityOverrides({ trueColor: true, hyperlinks: true });
   const { InteractiveMode } = await interactive('interactive-mode');
   const { VimTranscript } = await interactive('vim-transcript');
   const { createChatViewport } = await interactive('chat-viewport');
@@ -96,6 +97,8 @@ const fixture = await harness(process.env.PI_TEST_MODULES);
 const text = (value, phase) => ({ type: 'text', text: value, textSignature: phase && JSON.stringify({ v: 1, phase }) });
 const tool = (name, value) => ({ type: 'toolCall', id: 'tool', name, arguments: name === 'bash' ? { command: value } : { code: value } });
 const clean = ({ source, screen }) => assert.deepEqual(screen, source);
+const peakInk = (appearance, answer = false) => appearance === 'dark' ? '\x1b[38;2;135;231;195m'
+  : answer ? '\x1b[38;2;0;58;52m' : '\x1b[38;2;0;76;68m';
 function changed({ source, screen }) {
   const diff = screen.filter((line, i) => line !== source[i]);
   assert.equal(diff.length, 1);
@@ -112,6 +115,7 @@ for (const appearance of ['dark', 'light']) test(`${appearance}: stream effects 
   const first = await update(text(answer));
   assert.ok(ui.motionClock.timer, 'the visible tail fades even when the stream stalls');
   assert.ok(changed(first).endsWith(answer));
+  assert.ok(first.screen.some(line => line.includes(peakInk(appearance, true))), 'the answer edge has its own contrast peak');
   assert.doesNotMatch(chat.render(80).join(''), /▏/);
   assert.equal(ui.renderRequested, false);
   now += 165;
@@ -120,7 +124,9 @@ for (const appearance of ['dark', 'light']) test(`${appearance}: stream effects 
   assert.notDeepEqual(faded.screen, first.screen);
   now += 300;
   clean(draw());
-  assert.ok(changed(await update(text('Checking files', 'commentary'))).endsWith('Checking files'));
+  const comment = await update(text('Checking files', 'commentary'));
+  assert.ok(changed(comment).endsWith('Checking files'));
+  assert.ok(comment.screen.some(line => line.includes(peakInk(appearance))));
   clean(await update(text('[link](https://example.invalid)')));
   assert.ok(changed(await update(text('Unicode 👩‍💻 界 é'))).endsWith('👩‍💻 界 é'));
   clean(await update(text('Thinking'), 'thinking_delta'));
@@ -188,6 +194,7 @@ for (const appearance of ['dark', 'light']) {
     assert.equal(ui.hasActiveSelection(), false);
     const tint = (line, glyph = '│') => line.split(glyph)[0].match(/\x1b\[38;2;[\d;]+m/g)?.at(-1);
     const peak = tint(first[head], '─');
+    assert.equal(peak, peakInk(appearance));
     assert.notEqual(peak, tint(idle[head], '─'), 'the upper dash lights first');
     assert.notEqual(peak, tint(first[head], '╭'));
     assert.equal(tint(first[head], 'js'), tint(idle[head], 'js'));
@@ -471,6 +478,7 @@ for (const appearance of ['dark', 'light']) {
       assert.equal(tint(center, 'c'), tint(base, 'c'));
       assert.equal(tint(center, 's'), tint(base, 's'));
       assert.notEqual(tint(center, '›'), tint(base, '›'));
+      assert.equal(tint(center, '›'), peakInk(appearance));
       assert.equal(tint(center, '‹'), tint(center, '›'));
       ui.selectionPressActive = true;
       clean(draw());

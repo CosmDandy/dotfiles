@@ -755,8 +755,8 @@ try {
     sessionName = undefined;
     if (light) assert.doesNotMatch(footer.render(151)[0], /\x1b\[2;/);
     await start();
-    const rest = light ? rgbColor(146, 146, 140) : rgbColor(113, 121, 121);
-    const live = light ? rgbColor(51, 140, 131) : rgbColor(92, 182, 170);
+    const rest = light ? themes.theme.colors.borderMuted : rgbColor(113, 121, 121);
+    const live = light ? rgbColor(14, 107, 98) : rgbColor(92, 182, 170);
     const checkEdge = color => {
       const rows = editor.render(151);
       assert.match(plain(rows[0]), activeEdge);
