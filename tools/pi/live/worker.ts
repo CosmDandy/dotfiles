@@ -1,6 +1,5 @@
 import { existsSync, realpathSync, writeFileSync } from "node:fs";
 import { createConnection } from "node:net";
-import { basename } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { SessionManager, type CustomEditor, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { getKeybindings, matchesKey, type TUI } from "@earendil-works/pi-tui";
@@ -43,7 +42,7 @@ function fork(ctx: ExtensionContext, entryId: string, limit: number): Action {
   return action;
 }
 
-function redraw(tui: LiveTui, ctx: ExtensionContext) {
+function redraw(tui: LiveTui, title: () => void) {
   const terminal = tui.terminal as TUI["terminal"] & {
     modifyOtherKeysActive?: boolean; writeProgramStatus?(): void; progressInterval?: unknown;
   };
@@ -57,8 +56,7 @@ function redraw(tui: LiveTui, ctx: ExtensionContext) {
   terminal.write(`${modes}\x1b[?2004h\x1b[?25l\x1b[2J\x1b[H`);
   terminal.writeProgramStatus?.();
   if (terminal.progressInterval) terminal.setProgress(true);
-  const title = ["π", ctx.sessionManager.getSessionName() ?? "", basename(ctx.cwd)];
-  ctx.ui.setTitle(title.map(s => plain(s, 96)).filter(Boolean).join(" - "));
+  title();
   tui.requestRender(true);
 }
 
@@ -150,11 +148,18 @@ export default function worker(pi: ExtensionAPI) {
     ctx.ui.setWidget("dotfiles:live", undefined);
 
     let running = !ctx.isIdle(), compacting = false, blocked = false, shells = 0;
-    let outcome = "idle", failed = false, firstPrompt = "", question = "";
-    const messages: { role: "user" | "assistant"; text: string }[] = [];
-    const tools = new Map<string, string>();
+    let outcome = "idle", failed = false, firstPrompt = "", answered = false;
+    let unread = "";
     let counts: Counts = { agents: 0, waiting: 0 };
     let name = ctx.sessionManager.getSessionName();
+    const terminal = tui.terminal;
+    const setTitle = terminal.setTitle;
+    const title = () => {
+      const label = plain(name ?? "", 96) || `Session ${id}`;
+      setTitle.call(terminal, ["pi", unread, label].filter(Boolean).join(" · "));
+    };
+    terminal.setTitle = title;
+    title();
     let closed = false, pending = false;
     const journals = new Set<string>();
     let forkLimit = 0;
@@ -166,23 +171,15 @@ export default function worker(pi: ExtensionAPI) {
     function active() {
       return running || compacting || shells > 0 || counts.agents > 0;
     }
-    function activity() {
-      if (blocked) return question || "Waiting for input";
-      if (counts.waiting) return `${counts.waiting} waiting for input`;
-      if (compacting) return "Compacting context";
-      if (shells) return "Running shell command";
-      if (tools.size) return `Running ${Array.from(tools.values()).at(-1)}${tools.size > 1 ? ` +${tools.size - 1}` : ""}`;
-      if (counts.agents) return `${counts.agents} active agent${counts.agents === 1 ? "" : "s"}`;
-      return "";
-    }
     function publish() {
       if (closed || socket.destroyed) return;
       pending = socket.writableNeedDrain;
       if (pending) return;
       const status = blocked || counts.waiting ? "blocked" : active() ? "working" : outcome;
-      write({ type: "status", status, ...counts, messages, activity: activity(), preview: messages.at(-1)?.text ?? "",
+      write({ type: "status", status, ...counts, answered: answered && status === "done",
         title: name, sessionFile: ctx.sessionManager.getSessionFile(),
         parentSession: ctx.sessionManager.getHeader()?.parentSession, name: plain(name || firstPrompt, 80) || `Session ${id}` });
+      if (status === "done") answered = false;
     }
     function send(action: Action | (() => Action)) {
       if (!socket.writable || socket.writableNeedDrain) ctx.ui.notify("Live session service unavailable", "error");
@@ -201,8 +198,18 @@ export default function worker(pi: ExtensionAPI) {
       for (const line of lines) {
         let message;
         try { message = JSON.parse(line); } catch { continue; }
+        if (message?.type === "rename") pi.setSessionName(message.name);
+        if (message?.type === "unread") {
+          unread = message.count ? "◉ " + message.count : "";
+          ctx.ui.setStatus("pi-live:unread", unread || undefined);
+          title();
+        }
+        if (message?.type === "notice") {
+          const label = { done: "Done", blocked: "Needs input", error: "Error" }[message.status];
+          ctx.ui.notify(`Live · ${label} · ${message.name}`, message.status === "error" ? "error" : "info");
+        }
         if (message?.type === "draft") ctx.ui.setEditorText(message.text);
-        if (message?.type === "redraw") redraw(tui, ctx);
+        if (message?.type === "redraw") redraw(tui, title);
         if (message?.type === "journals") {
           if (message.forkLimit) forkLimit = message.forkLimit;
           journals.clear();
@@ -212,25 +219,17 @@ export default function worker(pi: ExtensionAPI) {
     });
 
     function observe(message: { role: string; content?: unknown }) {
-      if (message.role !== "assistant" && message.role !== "user") return;
+      if (firstPrompt || message.role !== "user") return;
       const content = message.content;
-      let text = typeof content === "string" ? content : "";
-      if (Array.isArray(content)) {
-        for (const block of content) {
-          if (block.type === "text" && typeof block.text === "string") text += block.text.slice(0, 2048);
-          if (text.length >= 2048) break;
-        }
-      }
-      const excerpt = plain(text, 1024);
-      if (!excerpt) return;
-      messages.push({ role: message.role, text: excerpt });
-      if (messages.length > 4) messages.shift();
-      if (message.role === "user") firstPrompt ||= excerpt;
+      const text = Array.isArray(content) ? content.find(block => block.type === "text")?.text : content;
+      if (typeof text === "string") firstPrompt = plain(text, 80);
     }
     function restoreBranch() {
       firstPrompt = "";
-      messages.length = 0;
-      for (const entry of ctx.sessionManager.getBranch()) if (entry.type === "message") observe(entry.message);
+      for (const entry of ctx.sessionManager.getBranch()) {
+        if (entry.type === "message") observe(entry.message);
+        if (firstPrompt) break;
+      }
     }
     restoreBranch();
     let ready = false;
@@ -263,26 +262,19 @@ export default function worker(pi: ExtensionAPI) {
         return { cancel: true };
       }),
       pi.on("session_tree", () => { restoreBranch(); publish(); }),
-      pi.on("session_info_changed", event => { name = event.name; publish(); }),
-      pi.on("agent_start", () => { running = true; failed = false; publish(); }),
+      pi.on("session_info_changed", event => { name = event.name; title(); publish(); }),
+      pi.on("agent_start", () => { running = true; failed = answered = false; publish(); }),
       pi.on("message_end", ({ message }) => {
         if (message.role === "assistant") failed = message.stopReason === "error";
-        if (message.role === "assistant" || message.role === "user") {
+        if (message.role === "user" && !firstPrompt) {
           observe(message);
           publish();
         }
       }),
-      pi.on("tool_execution_start", event => {
-        tools.set(event.toolCallId, plain(event.toolName, 64));
-        publish();
-      }),
-      pi.on("tool_execution_end", event => {
-        if (tools.delete(event.toolCallId)) publish();
-      }),
       pi.on("agent_settled", event => {
-        tools.clear();
         running = false;
         outcome = event.aborted ? "idle" : failed ? "error" : "done";
+        answered = outcome === "done";
         publish();
       }),
       pi.on("session_before_compact", () => { compacting = true; publish(); }),
@@ -292,11 +284,12 @@ export default function worker(pi: ExtensionAPI) {
         if (!event.aborted && !event.willRetry) outcome = "error";
         publish();
       }),
-      pi.on("ui_prompt_start", event => { blocked = true; question = plain(event.title ?? "", 512); publish(); }),
-      pi.on("ui_prompt_end", () => { blocked = false; question = ""; publish(); }),
+      pi.on("ui_prompt_start", () => { blocked = true; publish(); }),
+      pi.on("ui_prompt_end", () => { blocked = false; publish(); }),
       pi.on("session_shutdown", event => {
         closed = true;
         socket.destroy();
+        terminal.setTitle = setTitle;
         stopEditor();
         stopAgents();
         for (const unsubscribe of subscriptions) unsubscribe();

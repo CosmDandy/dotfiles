@@ -5,24 +5,43 @@ import {
 } from "@earendil-works/pi-tui";
 
 const states = {
-  blocked: [0, "?", "Waiting", "warning"],
+  blocked: [0, "?", "Needs input", "warning"],
   error: [1, "!", "Error", "error"],
-  working: [2, "●", "Working", "accent"],
-  idle: [3, "○", "Idle", "muted"],
-  done: [3, "✓", "Done", "success"],
+  unread: [2, "◉", "Unread", "success"],
+  working: [3, "●", "Working", "thinkingMedium"],
+  done: [4, "✓", "Done", "dim"],
+  idle: [5, "○", "Idle", "muted"],
+  saved: [6, "", "Saved", "muted"],
 };
+
+const start = { id: "new" };
+const shortcuts = [
+  ["↑↓  PgUp/PgDn", "Move / page"], ["Enter  →", "Open / resume / start"],
+  ["Tab", "Project / all projects"], ["Type", "Search live and saved sessions"], ["Ctrl+U", "Clear input"],
+  ["Ctrl+N", "New session"], ["Ctrl+T", "New worktree"], ["Ctrl+P", "Pin / unpin"],
+  ["Alt+S", "Saved history"], ["Ctrl+R", "Rename"], ["Ctrl+X", "Remove from board"],
+  ["Esc", "Clear / back / close"], ["Ctrl+C", "Exit to terminal"], ["Ctrl+D", "Exit with empty filter"],
+];
+
+function elapsed(updated) {
+  const seconds = Math.max(0, Math.floor((Date.now() - updated) / 1000));
+  if (seconds < 60) return seconds + "s";
+  if (seconds < 3600) return Math.floor(seconds / 60) + "m";
+  if (seconds < 86400) return Math.floor(seconds / 3600) + "h";
+  return Math.floor(seconds / 86400) + "d";
+}
 
 function clean(text) {
   return stripTerminalSequences(text).replace(/[\p{Cc}\p{Bidi_Control}\u2028\u2029]/gu, " ");
 }
 
 function prepare(row) {
-  const status = row.waiting ? "blocked" : row.status;
+  const status = row.waiting ? "blocked" : row.unread && row.status === "done" ? "unread" : row.status;
   const [rank, icon, label, color] = states[status];
-  const name = clean(row.name).trim() || clean(row.id);
+  const name = clean(row.name).trim() || clean(basename(row.id));
   const folder = clean(basename(row.project) || row.project);
   const location = clean([row.cwd, row.branch].filter(Boolean).join(" · "));
-  const search = clean([name, row.id, row.project, location, status, label].join(" ")).normalize().toLowerCase();
+  const search = clean([name, basename(row.id), row.project, location, row.status, label, row.unread ? "unread" : ""].join(" ")).normalize().toLowerCase();
   return { ...row, rank, icon, label, color, name, folder, location, search };
 }
 
@@ -30,45 +49,112 @@ function fit(text, width) {
   return truncateToWidth(text, Math.max(0, width), "…", true);
 }
 
-export function createPicker({ tui, theme, send, close }) {
+export function createPicker({ tui, theme, send, close, loadHistory }) {
   const fg = (token, text) => theme.fg(token, text);
   const muted = text => fg("muted", text);
   const accent = text => fg("accent", text);
-  const rule = width => fg("borderMuted", "─".repeat(width));
+  const strong = text => fg("text", theme.bold(text));
   const input = new Input({ prompt: "" });
+  const rename = new Input({ prompt: "" });
   let project = "", rows = [], matches = [], index = 0, scroll = 0, page = 1;
-  let origin, takeover, message, watching, detail;
-  let all = false, preview = true, disposed = false;
+  let origin, confirmation, renaming, message, notice, timer, help;
+  let all = false, disposed = false, unread = 0;
+  let history, request, historyError, loading = false, saved = [];
+  let live = new Map();
 
   function refresh() {
-    if (disposed) return;
-    const id = preview && !takeover ? matches[index]?.id : undefined;
-    if (id !== watching) {
-      watching = id;
-      detail = undefined;
-      send({ type: "preview", id });
+    if (!disposed) tui.requestRender();
+  }
+
+  function forgetHistory() {
+    request?.abort();
+    request = historyError = undefined;
+    loading = false;
+    saved = [];
+  }
+
+  async function discover() {
+    request = new AbortController();
+    const { signal } = request;
+    loading = true;
+    try {
+      await loadHistory(signal, items => {
+        if (signal.aborted) return;
+        saved = items.map(item => prepare({ ...item, id: item.sessionFile, status: "saved" }));
+        filter();
+        refresh();
+      });
+    } catch {
+      if (!signal.aborted) historyError = "Cannot load history";
+    } finally {
+      if (!signal.aborted) {
+        loading = false;
+        refresh();
+      }
     }
-    tui.requestRender();
   }
 
   function filter(id = matches[index]?.id) {
-    const terms = input.getValue().normalize().toLowerCase().trim().split(/\s+/);
-    matches = rows.filter(row => (all || row.project === project) && terms.every(t => row.search.includes(t)));
-    index = Math.max(0, matches.findIndex(row => row.id === id));
+    const query = input.getValue().normalize().toLowerCase().trim();
+    const terms = query.split(/\s+/);
+    const include = row => (all || row.project === project) && terms.every(t => row.search.includes(t));
+    matches = history ? [] : rows.filter(row => row.id === renaming || include(row));
+    const empty = !history && !query && !matches.length;
+    if (empty) matches.push(start);
+    if (!empty && !query && !history && loading) forgetHistory();
+    if (empty || query || history) {
+      const seen = new Set(live.keys());
+      for (const row of saved) {
+        if (seen.has(row.sessionFile) || !include(row)) continue;
+        seen.add(row.sessionFile);
+        matches.push(row);
+        if (empty && matches.length === 4) break;
+      }
+      if (project && !request) void discover();
+    }
+    index = matches.findIndex(row => row.id === id);
+    if (index < 0) {
+      const attention = matches.find(r => r.rank === 0) ?? matches.find(r => r.rank === 1) ?? matches.find(r => r.unread);
+      index = Math.max(0, matches.indexOf(attention));
+    }
   }
 
-  function load(list, opening) {
+  function load(list) {
     project = list.project;
-    const order = new Map(opening ? [] : rows.map((row, i) => [row.id, i]));
+    unread = list.unread;
+    timer ??= setInterval(refresh, 1000).unref();
     rows = list.rows.map(prepare).sort((a, b) => Number(b.pinned) - Number(a.pinned) ||
-      (order.get(a.id) ?? Infinity) - (order.get(b.id) ?? Infinity) || a.rank - b.rank || b.updated - a.updated || a.id.localeCompare(b.id));
-    const live = new Map(rows.filter(row => row.sessionFile).map(row => [row.sessionFile, row]));
+      a.rank - b.rank || b.updated - a.updated || a.id.localeCompare(b.id));
+    const previous = live;
+    live = new Map(rows.filter(row => row.sessionFile).map(row => [row.sessionFile, row]));
+    if (request && [...previous.keys()].some(file => !live.has(file))) forgetHistory();
     for (const row of rows) row.parent = live.get(row.parentSession);
+    if (notice && !rows.some(row => row.id === notice.id && row.status === notice.status && !row.attached)) notice = undefined;
     if (origin && !rows.some(row => row.id === origin)) origin = undefined;
-    if (takeover && !rows.some(row => row.id === takeover)) {
-      takeover = undefined;
+    const target = renaming ?? confirmation?.id;
+    if (target && !rows.some(row => row.id === target)) {
+      renaming = confirmation = undefined;
       message = "Session closed";
     }
+  }
+
+  function toggleHistory() {
+    const back = history;
+    if (back) {
+      history = undefined;
+      all = back.all;
+      input.setValue(back.query);
+    } else {
+      history = { query: input.getValue(), id: matches[index]?.id, all, scroll };
+      input.setValue("");
+    }
+    scroll = back?.scroll ?? 0;
+    filter(back?.id ?? null);
+  }
+
+  function newSession(worktree = false) {
+    const cwd = rows.find(row => row.id === origin)?.cwd;
+    send({ type: "new", ...(cwd && { cwd }), ...(worktree && { worktree }) });
   }
 
   function handleInput(data) {
@@ -76,45 +162,75 @@ export function createPicker({ tui, theme, send, close }) {
     const key = name => matchesKey(data, name);
     const repeat = isKeyRepeat(data);
     const row = matches[index];
-    message = undefined;
+    message = notice = undefined;
     if (key("ctrl+c")) {
       if (!repeat) close();
       return;
     }
-    if (takeover) {
+    if (help !== undefined) {
+      if (key("escape") || key("?") || key("enter")) help = undefined;
+      else if (key("up") || key("pageUp")) help = Math.max(0, help - (key("up") ? 1 : page));
+      else if (key("down") || key("pageDown")) help += key("down") ? 1 : page;
+    } else if (renaming) {
+      if (key("escape")) renaming = undefined;
+      else if (key("enter")) {
+        if (repeat) return;
+        const name = clean(rename.getValue()).trim();
+        if (!name || [...name].length > 80) message = "Enter a name of 1–80 characters";
+        else {
+          send({ type: "rename", id: renaming, name });
+          renaming = undefined;
+        }
+      } else {
+        rename.handleInput(data);
+        const value = rename.getValue();
+        const safe = clean(value);
+        if (value !== safe) rename.setValue(safe);
+      }
+    } else if (confirmation) {
       if (repeat) return;
       if (key("y")) {
-        const id = takeover;
-        takeover = undefined;
-        send({ type: "attach", id, force: true });
-        return;
-      } else if (key("n") || key("escape")) {
-        takeover = undefined;
-      }
+        send(confirmation);
+        confirmation = undefined;
+      } else if (key("n") || key("escape")) confirmation = undefined;
     } else if (key("up") || key("pageUp")) {
       index = Math.max(0, index - (key("up") ? 1 : page));
     } else if (key("down") || key("pageDown")) {
       index = Math.max(0, Math.min(matches.length - 1, index + (key("down") ? 1 : page)));
     } else if (key("escape")) {
       if (repeat) return;
-      if (origin) send({ type: "attach", id: origin });
+      if (input.getValue()) {
+        input.setValue("");
+        filter();
+      } else if (history) toggleHistory();
+      else if (origin) send({ type: "attach", id: origin });
       else close();
     } else if (key("ctrl+d") && !input.getValue()) {
       if (!repeat) close();
     } else if (key("enter") || key("right")) {
-      if (!repeat && row) send({ type: "attach", id: row.id });
+      if (repeat || !row) return;
+      if (row === start) newSession();
+      else if (row.status === "saved") send({ type: "new", sessionFile: row.sessionFile });
+      else send({ type: "attach", id: row.id });
     } else if (key("tab")) {
       if (repeat) return;
       all = !all;
       filter();
-    } else if (key("ctrl+o")) {
-      if (!repeat && row) preview = !preview;
-    } else if (key("ctrl+p")) {
-      if (!repeat && row) send({ type: "pin", id: row.id });
+    } else if (key("?")) {
+      if (!repeat) help = 0;
+    } else if (key("ctrl+x") || key("ctrl+r") || key("ctrl+p")) {
+      if (repeat || !row || row === start) return;
+      if (row.status === "saved") message = "History is read-only on the board";
+      else if (key("ctrl+p")) send({ type: "pin", id: row.id });
+      else if (row.attached) message = "Session open in another terminal";
+      else if (key("ctrl+r")) {
+        renaming = row.id;
+        rename.setValue(row.name);
+      } else confirmation = { type: "close", id: row.id };
+    } else if (key("alt+s")) {
+      if (!repeat) toggleHistory();
     } else if (key("ctrl+n") || key("ctrl+t")) {
-      if (repeat) return;
-      const cwd = rows.find(r => r.id === origin)?.cwd;
-      send({ type: "new", ...(cwd && { cwd }), ...(key("ctrl+t") && { worktree: true }) });
+      if (!repeat) newSession(key("ctrl+t"));
     } else {
       const before = input.getValue();
       input.handleInput(data);
@@ -126,166 +242,202 @@ export function createPicker({ tui, theme, send, close }) {
     refresh();
   }
 
-  function session(row, width) {
-    const active = matches[index] === row;
-    const rail = row.pinned ? accent("▎") : " ";
-    const prefix = (active ? accent("› ") : "  ") + fg(row.color, row.icon) + " ";
+  function details(row, width) {
+    const badge = row.unread && row.rank !== 2 ? fg("success", "◉ ") : "";
+    const icon = fg(row.color, row.icon);
+    if (width <= 6) {
+      const marker = row.attached ? "open" : row.agents ? `×${row.agents}` : "";
+      return fit(icon + " " + badge + muted(marker), width);
+    }
     const tags = [];
-    if (row.waiting) tags.push(`${row.waiting} waiting`);
-    else if (row.agents) tags.push(`${row.agents} agent${row.agents === 1 ? "" : "s"}`);
+    if (row.waiting > 1) tags.push(`${row.waiting} waiting`);
+    else if (!row.waiting && row.agents) tags.push(`${row.agents} agent${row.agents === 1 ? "" : "s"}`);
     if (row.attached) tags.push("open");
     if (row.parent) tags.push(`↳ ${row.parent.name}`);
-    if (all) tags.push(row.folder);
-    const room = Math.max(0, width - 5);
-    const tag = truncateToWidth(tags.join(" · "), Math.floor(room / 2), "…");
-    const suffix = tag ? muted(`  ${tag}`) : "";
-    const title = fit(row.name, room - visibleWidth(suffix));
-    const line = prefix + fg("text", active ? theme.bold(title) : title) + suffix;
-    return rail + (active ? theme.bg("selectedBg", line) : line);
+    const extra = tags.join(" · ");
+    const label = fg(row.color, row.label);
+    const full = icon + " " + badge + label + (extra ? muted("  " + extra) : "");
+    if (visibleWidth(full) > width) {
+      const short = extra && row.rank >= 3 ? muted(extra) : visibleWidth(row.label) + 2 <= width ? label : "";
+      return fit(icon + " " + badge + short, width);
+    }
+    if (!all && row.branch && row.cwd !== row.project) {
+      const room = Math.min(16, width - visibleWidth(full) - 2);
+      if (room >= 6) return fit(full, width - room) + muted(fit(clean(row.branch), room));
+    }
+    return fit(full, width);
+  }
+
+  function session(row, width) {
+    const active = matches[index] === row;
+    const prefix = active ? accent("› ") : "  ";
+    let body;
+    if (row === start) {
+      const key = width >= 24 ? muted("Ctrl+N") : "";
+      body = fit(prefix + accent("+  ") + strong("New session"), width - visibleWidth(key)) + key;
+    } else {
+      const age = width >= 15 ? muted(elapsed(row.updated).padStart(5)) : "";
+      const room = Math.max(0, width - visibleWidth(age) - 2);
+      const recent = matches[0] === start;
+      const archived = row.status === "saved";
+      const folderWidth = all && width >= 32 ? Math.floor(width * (width < 55 ? .28 : .20)) : 0;
+      const available = room - folderWidth;
+      let titleWidth;
+      if (archived && (!all || history || recent)) titleWidth = available - (!history && !recent && width >= 34 ? 8 : 0);
+      else if (width < 32) titleWidth = Math.max(0, available - 3);
+      else if (width < 55) titleWidth = all ? available - 6 : Math.floor(width * .44);
+      else titleWidth = Math.floor(width * (all ? .29 : .34));
+      const detailWidth = available - titleWidth;
+      const pin = row.pinned ? accent(" 󰐃") : "";
+      const space = Math.max(1, titleWidth - visibleWidth(pin) - 1);
+      const color = row.status === "done" && !row.unread && !active ? "dim" : "text";
+      const title = row.id === renaming ? rename.render(space)[0].trimEnd() : fg(color, active || row.unread ? theme.bold(row.name) : row.name);
+      const name = (recent ? "   " : "") + title;
+      const folder = folderWidth ? muted(fit(row.folder, folderWidth - 1)) + " " : "";
+      const state = archived ? muted(fit("Saved", detailWidth)) : details(row, detailWidth);
+      body = prefix + fit(truncateToWidth(name, space, "…") + pin, titleWidth) + folder + state + age;
+    }
+    const line = fit(body, width);
+    return active ? theme.bg("selectedBg", line) : line;
   }
 
   function listLines(width, height) {
-    if (!matches.length) return [muted(input.getValue() ? "No matches · Ctrl+U to clear" : "No live sessions · Ctrl+N to start")];
-    const items = matches.slice();
-    const split = matches.findIndex(row => !row.pinned);
-    if (split > 0 && height >= 3) items.splice(split, 0, null);
-    const cursor = items.indexOf(matches[index]);
-    scroll = Math.max(0, cursor - height + 1, Math.min(scroll, cursor, items.length - height));
-    const visible = items.slice(scroll, scroll + height);
-    page = Math.max(1, height - Number(visible.includes(null)));
-    return visible.map(row => row ? session(row, width) : rule(width));
-  }
-
-  function conversation(row, width, height) {
-    const lines = [];
-    const activity = clean(detail?.activity || row.label);
-    const status = wrapTextWithAnsi(`${row.icon} ${activity}`, width).slice(0, height >= 8 ? 3 : 1);
-    if (height >= 6) {
-      lines.push(muted(row.location));
-      if (row.parent) lines.push(muted(`↳ from ${row.parent.name} · ${clean(row.parent.id)}`));
-      lines.push("");
-    }
-    const budget = Math.max(0, height - lines.length - status.length);
-    const parts = [];
-    const messages = detail?.messages ?? [];
-    let left = budget;
-    for (let i = messages.length - 1; i >= 0 && left > 0; i--) {
-      const { role, text } = messages[i];
-      const label = role === "user" ? accent("You") : muted("Assistant");
-      const wrapped = wrapTextWithAnsi(clean(text), width);
-      const space = left - Number(parts.length > 0);
-      if (space < 2 && parts.length) break;
-      const count = Math.min(wrapped.length, Math.max(1, space - 1));
-      const body = wrapped.slice(0, count);
-      if (count < wrapped.length) body[count - 1] = truncateToWidth(body[count - 1], Math.max(0, width - 1), "") + "…";
-      if (parts.length) parts.unshift("");
-      if (space > 1) body.unshift(theme.bold(label));
-      parts.unshift(...body);
-      left = budget - parts.length;
-    }
-    if (!parts.length && budget && detail) parts.push(muted("No messages yet"));
-    lines.push(...parts);
-    while (lines.length < height - status.length) lines.push("");
-    lines.push(...status.map(line => fg(row.color, line)));
+    const recent = matches[0] === start;
+    const pending = (recent || history || input.getValue()) && (historyError || (loading ? "Loading history…" : ""));
+    if (!matches.length) return [muted(pending || (input.getValue() ? "No matches" : "No saved sessions"))];
+    const gap = recent && height >= matches.length + 2;
+    page = Math.max(1, height - (gap ? 2 : 0));
+    scroll = Math.max(0, index - page + 1, Math.min(scroll, index, matches.length - page));
+    const lines = matches.slice(scroll, scroll + page).map(row => session(row, width));
+    if (gap && matches.length > 1) lines.splice(1, 0, "", muted("  Recent"));
+    if (pending && lines.length < height) lines.push(muted("  " + pending));
     return lines;
   }
 
   function heading(width) {
-    const title = accent(theme.bold(width < 32 ? "Live" : "Live sessions"));
-    const scope = all ? "All projects" : clean(basename(project) || project) || "Project";
-    const count = matches.length ? `${index + 1}/${matches.length}` : "0";
-    const right = muted((width >= 32 ? truncateToWidth(scope, Math.floor(width / 3), "…") + "  " : "") + count);
-    const room = width - visibleWidth(right) - 2;
-    if (!input.getValue()) return fit(title, room) + "  " + right;
-    const prefix = room > 30 ? `${title}   ` : "";
-    return prefix + accent("/ ") + input.render(Math.max(1, room - visibleWidth(prefix) - 2))[0] + "  " + right;
+    const local = clean(basename(project) || project) || "Project";
+    const count = rows.filter(row => row.project === project && row.unread).length;
+    const badge = n => n ? fg("success", "  ◉ " + n) : "";
+    const scope = all ? "All projects" : local;
+    const other = all ? local : width < 60 ? "All" : "All projects";
+    const query = input.getValue();
+    const more = history || query ? "" : badge(all ? count : unread);
+    const right = strong("Tab") + muted(" " + truncateToWidth(other, Math.floor(width / 4), "…")) + more;
+    const showRight = width - visibleWidth(right) >= 20;
+    const room = showRight ? width - visibleWidth(right) - 2 : width;
+    const suffix = history ? muted("  / History") : query ? "" : badge(all ? unread : count);
+    const available = room - visibleWidth(suffix) - (query ? 12 : 0);
+    let title = available > 3 ? strong(truncateToWidth(scope, available, "…")) + suffix : "";
+    if (query) {
+      title += accent(title ? "  / " : "/ ");
+      title += renaming ? query : input.render(Math.max(1, room - visibleWidth(title)))[0];
+    }
+    return fit(title, room) + (showRight ? "  " + right : "");
   }
 
   function hints(width) {
-    const keys = [["↑↓", "Move"], ["↵", "Open"], ["Ctrl+N", "New"], ["Ctrl+P", matches[index]?.pinned ? "Unpin" : "Pin"],
-      ["Tab", all ? "Project" : "All"], ["Esc", origin ? "Back" : "Close"], ["Ctrl+T", "Worktree"], ["Ctrl+O", preview ? "Hide" : "Preview"]];
+    const selected = matches[index];
+    const action = selected === start ? "Start" : selected?.status === "saved" ? "Resume" : "Open";
+    const help = renaming ? "" : accent("?") + muted(" Keys");
+    const room = width - visibleWidth(help);
+    const items = [];
+    if (renaming) items.push(["↵", "Save"], ["Ctrl+U", "Clear"], ["Esc", "Cancel"]);
+    else {
+      if (selected) items.push(["↵", action]);
+      if (input.getValue()) items.push(["Esc", "Clear"]);
+      if (selected !== start) items.push([width < 28 ? "^N" : "Ctrl+N", "New"]);
+      if (history) {
+        if (!input.getValue()) items.push(["Esc", "Back"]);
+      } else items.push(["Alt+S", "History"]);
+      if (!input.getValue()) items.push(["", "Type to search"]);
+    }
     let line = "";
-    for (const [key, action] of keys) {
-      const shortcut = width < 88 ? key.replace("Ctrl+", "^") : key;
-      const next = line + (line ? "  " : "") + accent(shortcut) + muted(" " + action);
-      if (visibleWidth(next) > width) break;
+    for (const [key, label] of items) {
+      const item = (key === "↵" ? accent(key) : strong(key)) + muted((key ? " " : "") + label);
+      const next = line ? line + (width < 60 ? "  " : "   ") + item : item;
+      if (visibleWidth(next) >= room) break;
       line = next;
     }
-    return line;
+    return fit(line, room) + help;
   }
 
   function render(width) {
     const height = tui.terminal.rows;
-    const pad = " ".repeat(width >= 48 ? 3 : width >= 10 ? 1 : 0);
+    const pad = width >= 10 ? " " : "";
+    const footerInset = width >= 48 ? "  " : "";
     const w = Math.max(1, width - 2 * pad.length);
-    const row = matches[index];
     const lines = [];
-    if (takeover) {
-      const target = rows.find(r => r.id === takeover);
-      const prompt = w < 24 ? "Y/N Take over?" : "Take over?  Y yes · N no";
-      lines.push(fg("warning", theme.bold(prompt)), fg("text", target?.name ?? clean(takeover)));
+    let footer;
+    if (help !== undefined) {
+      const keys = shortcuts.flatMap(([key, action]) => wrapTextWithAnsi(accent(key.padEnd(15)) + muted(action), w));
+      page = Math.max(1, height - 2);
+      help = Math.min(help, Math.max(0, keys.length - page));
+      if (height >= 3) lines.push(strong("Shortcuts"));
+      lines.push(...keys.slice(help, help + page));
+      footer = muted("Esc Back");
+    } else if (confirmation) {
+      const target = rows.find(r => r.id === confirmation.id);
+      const removing = confirmation.type === "close";
+      const action = removing ? "Remove" : "Take over";
+      const prompt = w < 24 ? `Y/N ${action}?` : `${action}?  Y yes · N no`;
+      lines.push(fg("warning", theme.bold(prompt)), fg("text", target?.name ?? clean(confirmation.id)));
       if (target) lines.push(muted(target.location));
-      lines.push(...wrapTextWithAnsi("The other client will return to its session list. Esc cancels.", w));
+      const warning = removing ? "Stop this session and its agents? Saved history is kept. Esc cancels."
+        : "The other client will return to its session list. Esc cancels.";
+      lines.push(...wrapTextWithAnsi(warning, w));
     } else {
       if (height >= 3) lines.push(heading(w));
       if (message) lines.push(fg("error", `! ${message}`));
+      else if (notice && height >= 5) lines.push(fg(notice.color, notice.text));
       else if (height >= 10) lines.push("");
-      const footer = height >= 4 ? [hints(w)] : [];
-      if (height >= 8) footer.unshift(rule(w));
-      const h = Math.max(1, height - lines.length - footer.length);
-      const show = row && preview && h >= 3;
-      if (show && w >= 72) {
-        const left = Math.min(54, Math.floor(w * 0.39));
-        const list = listLines(left, h);
-        const right = conversation(row, w - left - 3, h);
-        for (let i = 0; i < h; i++) lines.push(fit(list[i] ?? "", left) + fg("borderMuted", " │ ") + right[i]);
-      } else {
-        const top = show ? Math.min(matches.length + Number(matches[0].pinned && !matches.at(-1).pinned), Math.max(1, Math.floor(h * 0.44))) : h;
-        lines.push(...listLines(w, top));
-        if (show) lines.push(rule(w), ...conversation(row, w, h - top - 1));
-      }
-      while (lines.length + footer.length < height) lines.push("");
-      lines.push(...footer);
+      if (height >= 4) footer = hints(w - 2 * footerInset.length);
+      lines.push(...listLines(w, Math.max(1, height - lines.length - (height >= 8 ? 2 : footer ? 1 : 0))));
     }
     while (lines.length < height) lines.push("");
+    if (footer && height > 1) lines[height - 1] = footerInset + footer;
     return lines.slice(0, height).map(line => pad + fit(line, w) + pad);
   }
 
+  function hide() {
+    clearInterval(timer);
+    timer = undefined;
+    forgetHistory();
+  }
+
   return {
-    render, handleInput,
+    render, handleInput, hide,
     get focused() { return input.focused; },
-    set focused(value) { input.focused = value; },
-    invalidate() { input.invalidate(); },
+    set focused(value) { input.focused = rename.focused = value; },
+    invalidate() { input.invalidate(); rename.invalidate(); },
     update(list) {
-      load(list, !project);
+      load(list);
       filter();
       refresh();
     },
     select(id, list) {
       origin = id;
-      takeover = message = undefined;
+      confirmation = renaming = history = help = message = notice = undefined;
       input.setValue("");
       scroll = 0;
-      if (list) load(list, true);
+      if (list) load(list);
       all = rows.length > 0 && !rows.some(row => row.project === project && (!id || row.id === id));
-      filter(id);
+      filter(id ?? null);
       refresh();
     },
-    preview(data) {
-      if (data.id !== watching || disposed) return;
-      detail = data;
+    notify({ id, status, name }) {
+      const [, icon, label, color] = states[status];
+      notice = { id, status, color, text: [icon, label, "·", clean(name)].join(" ") };
       tui.requestRender();
     },
-    hide() { watching = detail = undefined; },
     confirm(id) {
-      takeover = id;
+      confirmation = { type: "attach", id, force: true };
       refresh();
     },
     error(text) {
-      takeover = undefined;
+      confirmation = undefined;
       message = clean(text);
       refresh();
     },
-    dispose() { disposed = true; },
+    dispose() { disposed = true; hide(); },
   };
 }

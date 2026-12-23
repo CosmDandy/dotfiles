@@ -520,7 +520,7 @@ export default function (pi: ExtensionAPI) {
             const light = theme.appearance === "light";
             const badges = [error ? theme.style("error", { fg: "error", dim: !light }) : "", ctx.hasPendingMessages() ? theme.style("queued", { fg: "warning", dim: !light }) : "", this.hiddenAbove ? theme.fg("thinkingText", `↑ ${this.hiddenAbove} more`) : ""].filter(Boolean);
             const statuses = data.getExtensionStatuses();
-            const otherStatuses = [...statuses].filter(([key]) => key !== "work-mode").map(([, value]) => value);
+            const otherStatuses = [...statuses].filter(([key]) => key !== "work-mode" && key !== "pi-live:unread").map(([, value]) => value);
             const vim = !this.focused && editorTui.mode === "fullscreen" && viewport.getFocusedComponent()?.mode;
             const gapMin = vim === "NORMAL" || vim === "VISUAL" ? visibleWidth(`─ ${vim} ─`) : 1;
             const title = captionText((ctx.sessionManager.getSessionName() ?? "").replace(/\s+/gu, " "));
@@ -614,7 +614,7 @@ export default function (pi: ExtensionAPI) {
         return new StatusEditor(editorTui, editorTheme, keybindings);
       });
       update();
-      let layout: { line: string; columns: number; lightColor?: string; notice?: string; strength: number; rows: string[] } | undefined;
+      let layout: { line: string; columns: number; lightColor?: string; notice?: string; unread?: string; strength: number; rows: string[] } | undefined;
       let fleetLabel: string | undefined;
       const unsubscribeFleet = pi.events.on(fleetFooterEvent, data => {
         const update = data as FleetFooterUpdate;
@@ -642,24 +642,26 @@ export default function (pi: ExtensionAPI) {
           const palette = lightColor === undefined ? darkNotice : lightNotice;
           const warning = compacting ? undefined : pendingWarning;
           const notice = warning && theme.style(warning.left, { fg: warning.risk ? palette.risk : palette.warn });
+          const unread = data.getExtensionStatuses().get("pi-live:unread");
           const strength = effortStart === undefined ? 0 : switchStrength(performance.now() - effortStart);
-          if (layout && layout.line === line && layout.columns === columns && layout.lightColor === lightColor && layout.notice === notice && layout.strength === strength) return layout.rows;
+          if (layout && layout.line === line && layout.columns === columns && layout.lightColor === lightColor && layout.notice === notice && layout.unread === unread && layout.strength === strength) return layout.rows;
           const withIndicators = (left: string, reserved = 0) => {
-            if (!warning && !fleetLabel) return left;
+            if (!warning && !fleetLabel && !unread) return left;
+            const badge = unread ? theme.fg("accent", unread) : "";
             const fleet = fleetLabel?.includes("?") ? theme.fg("warning", fleetLabel) : fleetLabel ? `${ribbonGray}${fleetLabel}\x1b[0m` : "";
             const join = (...parts: string[]) => parts.filter(Boolean).join(ribbonSeparator);
             const full = warning ? theme.style(warning.left + " to compact", { fg: warning.risk ? palette.risk : palette.warn }) : "";
-            const all = join(left, full, fleet);
+            const all = join(left, full, badge, fleet);
             const width = visibleWidth(all);
             if (width + reserved <= innerWidth) return all;
             const short = fleet.replace(/ agents? /, " ");
-            const compact = join(left, full, short);
+            const compact = join(left, full, badge, short);
             const compactWidth = visibleWidth(compact);
             if (compactWidth + reserved <= innerWidth) return compact;
             if (width <= innerWidth) return all;
             if (compactWidth <= innerWidth) return compact;
-            let tail = join(notice ?? "", short);
-            if (visibleWidth(tail) > innerWidth) tail = notice ?? short;
+            let tail = join(notice ?? "", badge, short);
+            if (visibleWidth(tail) > innerWidth) tail = join(notice ?? "", badge) || short;
             const room = innerWidth - visibleWidth(tail) - visibleWidth(ribbonSeparator);
             return room >= 4 ? join(truncateToWidth(left, room), tail) : tail;
           };
@@ -687,13 +689,13 @@ export default function (pi: ExtensionAPI) {
               const left = withIndicators(row.slice(0, gap.index), visibleWidth(right) + 1);
               const size = innerWidth - visibleWidth(left) - visibleWidth(right);
               if (size > 0) rows[0] = left + " ".repeat(size) + right;
-              else if (fleetLabel || warning) rows = right ? [left, right] : [left];
+              else if (fleetLabel || warning || unread) rows = right ? [left, right] : [left];
             } else rows[0] = withIndicators(row);
           }
           const rendered = rows.flatMap(row => wrapTextWithAnsi(lightColor !== undefined
             ? row.replaceAll(ribbonGray, lightColor).replaceAll("\x1b[2;", "\x1b[") : row, innerWidth))
             .map(row => inset + truncateToWidth(row, innerWidth, "", true) + inset);
-          layout = { line, columns, lightColor, notice, strength, rows: rendered };
+          layout = { line, columns, lightColor, notice, unread, strength, rows: rendered };
           return rendered;
         },
         dispose() {

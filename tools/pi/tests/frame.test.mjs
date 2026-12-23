@@ -302,6 +302,15 @@ try {
   footer.invalidate();
   assert.notStrictEqual(footer.render(151), cachedRibbon);
   assert.deepEqual(footer.render(151), cachedRibbon);
+  statuses.set("pi-live:unread", "◉ 3");
+  for (const width of [16, 40, 151]) {
+    const rows = footer.render(width);
+    assert.match(rows.map(plain).join(""), /◉ 3/);
+    assert.ok(rows.every(row => visibleWidth(row) <= width));
+    assert.doesNotMatch(top(width), /◉/);
+  }
+  statuses.delete("pi-live:unread");
+  assert.doesNotMatch(footer.render(151).map(plain).join(""), /◉/);
   assert.equal(widgets.size, 0, "no panel edges or padding widgets");
   assert.doesNotMatch(top(), /Ready/);
   const originalUsage = ctx.getContextUsage;
@@ -342,6 +351,10 @@ try {
   events.emit("dotfiles:fleet-footer", { label: "2 agents ↓" });
   await waitForRibbon(/medium · 5\.9k to compact · 2 agents ↓/);
   await waitForRibbon(/5\.9k · 2 ↓/, 30);
+  statuses.set("pi-live:unread", "◉ 3");
+  await waitForRibbon(/to compact · ◉ 3 · 2 agents ↓/);
+  await waitForRibbon(/5\.9k · ◉ 3/, 16);
+  statuses.delete("pi-live:unread");
   events.emit("dotfiles:fleet-footer", {});
   editor.handleInput("a");
   assert.equal(editor.render(36).length, 3);

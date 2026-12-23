@@ -44,6 +44,15 @@ with tempfile.TemporaryDirectory() as tmp:
         unset ACTIVITY_ENV
         _terminal_location
         cd / && _terminal_location
+        source "$DOTFILES_DIR/tools/zsh/conf.d/devpod.zsh"
+        _dp_master_state() { print present }
+        _dp_tmux_mode() { print on }
+        _dp_snap_state() { print unknown }
+        _dp_log() { : }
+        ssh() { if [[ $1 == -G ]]; then print 'proxycommand devpod'; fi }
+        ds sandbox
+        _terminal_location
+        ds sandbox hostname
         [[ $parameters[_terminal_location_osc] != *export* && $parameters[_terminal_location_name] != *export* ]]
     '''
     master, slave = pty.openpty()
@@ -60,10 +69,13 @@ with tempfile.TemporaryDirectory() as tmp:
     expected = (location('~') * 2 + location('plain') + location('два слова') * 2 + prod
                 + context('connection', 'ssh', 'PROD · host')
                 + b'\x1b]7501;id=connection:app=ssh:state=idle\x07\x1b]7501;id=connection:app=ssh:state=clear\x07'
-                + prod * 2 + location('два слова') + location('/'))
+                + prod * 2 + location('два слова') + location('/')
+                + context('connection', 'devpod', 'sandbox')
+                + b'\x1b]7501;id=connection:app=ssh:state=idle\x07\x1b]7501;id=connection:app=ssh:state=clear\x07'
+                + location('/'))
     assert raw == expected, raw
-    assert sorted(proc.stderr.splitlines()) == [b'base64'] * 7 + [b'tr'] * 7, proc.stderr
-print('PASS: 10 location events, 6 encodings, uncached SSH lifecycle')
+    assert sorted(proc.stderr.splitlines()) == [b'base64'] * 8 + [b'tr'] * 8, proc.stderr
+print('PASS: cached locations, SSH and interactive ds lifecycle without one-off command reports')
 
 
 def run(args, code):

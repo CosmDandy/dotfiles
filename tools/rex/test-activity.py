@@ -162,6 +162,12 @@ rex.after(0,function() log('ready') end)
         scenes = re.findall(r"^\s*'([a-z0-9]+)\|([^|]+)\|[^']+'$", gallery, re.M)
         assert len(dict(scenes)) == 38 and not {'claude', 'codex'} & dict(scenes).keys()
         checks = '''
+local remote = {mux=true, process={name='ssh'}, ssh='󰆧 sandbox', title=''}
+local old = {records={}, routes={}}
+update(old, 'm1p2/main', {app='pi', state='done', msg='fix login'}, true)
+remote.pi = old.routes['m1p2/'].pi
+assert(caption(remote, nil, nil, 18) == '󰆧 sandbox · pi · fix login' .. marker)
+assert(caption({process={name='node'}, title='pi · fix login'}, nil, nil, 24) == 'pi · fix login' .. marker)
 for _, scene in ipairs(rex.args.scenes) do
     local item = { app = scene[1], state = 'working', msg = '', title = '' }
     item.started = os.time() - 2
@@ -228,6 +234,9 @@ end
         status(first, 'idle', 'shell', 'location', title='backend')
         status(first, 'idle', 'ssh', 'connection', title='dev-01')
         wait(lambda: labels()[1] == '󰒋 dev-01')
+        status(first, 'idle', 'devpod', 'connection', title='cloud-lab')
+        wait(lambda: labels()[1] == '󰆧 cloud-lab')
+        status(first, 'idle', 'ssh', 'connection', title='dev-01')
         status(first, 'working', 'ansible', 'command', msg='Play 1 · Task 3/8 · setup')
         wait(lambda: labels()[1] == '󰒋 dev-01 · Ansible · 3/8')
         status(first, 'error', 'docker', 'command')
@@ -327,6 +336,26 @@ end
             wait(lambda: labels()[1] == 'pi')
             assert log.read_text() == before
             print('PASS: tmux visible and hidden windows, splits, detach and reattach without replay')
+            def active_app():
+                records = json.loads(call('block', 'call', '-b', first, 'program_status'))['records']
+                return next((r.get('app') for r in records if not r.get('id')), None)
+            mux('set', '@devpod', 'cloud-lab')
+            send('%1', r"printf '\033]0;pi · fix login\007'; sleep 25")
+            wait(lambda: labels()[1] == '󰆧 cloud-lab · pi · fix login')
+            mux('select-pane', '-t', '%1', '-T', 'pi · second task')
+            wait(lambda: labels()[1] == '󰆧 cloud-lab · pi · second task' and active_app() == 'pi')
+            for state in ('blocked', 'done', 'error'):
+                before = log.read_text()
+                sp.run([os.sys.executable, root / 'tools/tmux/activity.py', '%1', socket],
+                       input=f'\x1b]7501;id=live-other:app=pi:state={state}\x07'.encode(), env=env, check=True)
+                wait(lambda: log.read_text() == before + first + '\n')
+                assert labels()[1] == '󰆧 cloud-lab · pi · second task'
+            for title in ('pi · ◉ 2 · second task', 'pi · ◉ 1 · Live sessions', 'pi · second task'):
+                mux('select-pane', '-t', '%1', '-T', title)
+                wait(lambda: labels()[1] == '󰆧 cloud-lab · ' + title and active_app() == 'pi')
+            mux('select-window', '-t', ':1')
+            wait(lambda: labels()[1] == '󰆧 cloud-lab' and active_app() == 'tmux')
+            print('PASS: DevPod tab follows active Pi, hidden live sessions notify without taking the title')
         finally:
             mux('kill-server')
     finally:

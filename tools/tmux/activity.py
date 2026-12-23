@@ -30,7 +30,7 @@ def report(body, prefix):
 
 
 def send(pane=None, events=()):
-    query = ['list-clients', '-F', '#{client_tty} #{session_id} #{pid} #{pane_id}']
+    query = ['list-clients', '-F', '#{client_tty} #{session_id} #{pid} #{pane_id} #{?#{E:@pi-title},pi,tmux}']
     if pane:
         query.extend([';', 'list-panes', '-a', '-F', '#{session_id} #{pane_id}'])
     rows = tmux(*query)
@@ -44,13 +44,15 @@ def send(pane=None, events=()):
     for row in rows:
         if not row.startswith(b'/dev/'):
             continue
-        tty, session, pid, active = row.split()
+        tty, session, pid, active, app = row.split()
         if pane and session not in sessions:
             continue
         focus = base64.b64encode(scope(pid, active))
         data = osc + b'id=focus:app=tmux:state=idle:title=' + focus + b'\x07'
         if pane:
             data += b''.join(report(event, scope(pid, pane)) for event in events)
+        if not pane or (pane == active and any(b'id=location:' in event for event in events)):
+            data += osc + b'app=' + app + b':state=idle\x07'
         try:
             fd = os.open(tty, os.O_WRONLY | os.O_NOCTTY | os.O_NONBLOCK | os.O_NOFOLLOW)
             try:

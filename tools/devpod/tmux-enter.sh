@@ -8,6 +8,7 @@
 name=${1:-dev}
 dir=${2:-}
 agent=${3:-${WORKSPACE_AGENT:-pi}}
+devpod=${3:+$name}
 
 case $agent in
   pi) ;;
@@ -32,6 +33,9 @@ if ! command -v tmux >/dev/null 2>&1; then
 fi
 
 enter() {
+  if [ -n "$devpod" ]; then
+    tmux set-option -t "$name" @devpod "$devpod"
+  fi
   if [ -n "$TMUX" ]; then
     tmux switch-client -t "$name"
     exec tmux refresh-client -S

@@ -134,7 +134,7 @@ local function active(block)
 		local route = block.routes[path] or {}
 		host = route.ssh or host
 		if not route.focus then
-			return path, host, route.location
+			return path, host, route.location, route.pi
 		end
 		path = path .. route.focus .. "/"
 	end
@@ -172,6 +172,7 @@ local function update(block, id, record, initial)
 	end
 	if key == "location" and app == "shell" then
 		route.location = clean(record.title)
+		route.pi = nil
 		if not initial then
 			leaveMux(block, path)
 			for other, item in pairs(block.records) do
@@ -182,9 +183,20 @@ local function update(block, id, record, initial)
 		end
 		return
 	end
-	if key == "connection" and app == "ssh" then
+	if key == "connection" and (app == "ssh" or app == "devpod") then
 		route.ssh = clean(record.title):match(".+")
+		if route.ssh and app == "devpod" then
+			route.ssh = "󰆧 " .. route.ssh
+		end
 		return
+	end
+	if app == "pi" and key == "main" then
+		local task = (state == "working" or state == "done") and clean(record.msg) or ""
+		if task ~= "" then
+			route.pi = "pi · " .. task
+		elseif not route.pi or state == "idle" then
+			route.pi = "pi"
+		end
 	end
 	if not priority[state] or (initial and state == "done") then
 		block.records[id] = nil
@@ -241,10 +253,17 @@ local function context(block)
 	local location = block.location or ""
 	local prod = location:match("^PROD · ") ~= nil
 	location = location:gsub("^PROD · ", "")
+	local host = block.ssh
+	local remote = block.mux or cmd == "ssh" or cmd == "tmux"
 	local name
-	if block.mux then
-		name = location ~= "" and location or "tmux"
-	elseif cmd == "pi" or (cmd == "node" and title:match("^π %- ")) then
+	if remote and title:match("^󰆧 ") then
+		local container, task = title:match("^(󰆧 .-) · (pi.*)$")
+		host, name = container or title, task or ""
+	elseif (remote or cmd == "pi" or cmd == "node" or cmd == "pi-live") and title:match("^pi · ") then
+		name = title
+	elseif block.mux then
+		name = block.pi or (location ~= "" and location or "tmux")
+	elseif cmd == "pi" or ((cmd == "node" or cmd == "ssh") and title:match("^π %- ")) then
 		local task = title:match("^π %- (.+) %- .+$")
 		name = task and "pi · " .. task or "pi"
 	elseif cmd == "nvim" then
@@ -254,7 +273,7 @@ local function context(block)
 	else
 		name = apps[cmd] or basename(process.script) ~= "" and basename(process.script) or cmd
 	end
-	return name, prod
+	return name, prod, host
 end
 
 local function showDuration(item)
@@ -264,12 +283,13 @@ local function showDuration(item)
 end
 
 local function caption(block, manual, item, width)
-	local name, prod = context(block)
-	local host = block.ssh
+	local name, prod, host = context(block)
 	if host then
 		prod = prod or host:match("^PROD · ") ~= nil
 		host = host:gsub("^PROD · ", "")
-		name = ""
+		if name ~= "pi" and not name:match("^pi · ") then
+			name = ""
+		end
 	end
 	local prefix, suffix = prod and "⚠ PROD · " or "", ""
 	if item then
@@ -314,7 +334,11 @@ local function caption(block, manual, item, width)
 		return prefix .. marker .. manual
 	end
 	if host then
-		local server = (prod and "⚠ PROD · " or "󰒋 ") .. host
+		local container = host:match("^󰆧 ")
+		local server = container and host or (prod and "⚠ PROD · " or "󰒋 ") .. host
+		if container then
+			width = math.max(width, 64)
+		end
 		if prod then
 			prefix = prefix:gsub("⚠ PROD · ", "")
 		end
@@ -354,10 +378,11 @@ local function render(sid)
 					local block = blocks[bid] or loadBlock(sid, bid)
 					local focused = bid == window.focused_block_id
 					local visible = focused and wid == view.active_window_id
-					local path, ssh, location = active(block)
+					local path, ssh, location, pi = active(block)
 					if focused then
 						selected = {
 							ssh = ssh,
+							pi = pi,
 							location = location,
 							mux = path ~= "",
 							title = block.title,
@@ -365,7 +390,7 @@ local function render(sid)
 						}
 					end
 					for id, item in pairs(block.records) do
-						local current = item.path == path
+						local current = item.path == path and not item.key:match("^live%-")
 						if item.notify then
 							if not visible or not current then
 								markUnread({ session_id = sid, block_id = bid })
@@ -474,6 +499,10 @@ rex.on("terminal.program_status_removed", function(ctx, event)
 		local path, key = pathOf(id)
 		if key == "focus" then
 			leaveMux(block, path)
+		elseif key == "main" and block.routes[path] then
+			block.routes[path].pi = nil
+		elseif key == "connection" and block.routes[path] then
+			block.routes[path].ssh = nil
 		end
 		local item = block.records[id]
 		if item and item.state ~= "done" and item.state ~= "error" then

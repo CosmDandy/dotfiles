@@ -1,4 +1,5 @@
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -50,6 +51,40 @@ class TmuxEnterTest(unittest.TestCase):
             commands,
             ["has-session -t test", "switch-client -t test", "refresh-client -S"],
         )
+
+    def test_devpod_label_on_create_and_reattach(self):
+        for exists in (False, True):
+            _, commands = self.run_script("sandbox", "", "pi", exists=exists)
+            self.assertEqual(commands[-2:], ["set-option -t sandbox @devpod sandbox", "attach -t sandbox"])
+
+    @unittest.skipUnless(shutil.which("tmux"), "tmux required")
+    def test_workspace_title(self):
+        config = SCRIPT.parents[1] / "tmux/.tmux.conf"
+        with tempfile.TemporaryDirectory(dir="/tmp") as root:
+            def mux(*args):
+                return subprocess.check_output(
+                    ["tmux", "-S", root + "/tmux", "-f", config, *args], cwd=root,
+                    text=True, timeout=5,
+                ).strip()
+
+            mux("new-session", "-d", "-s", "sandbox", "sleep 30")
+            try:
+                self.assertEqual(mux("display", "-p", "#S"), "sandbox")
+                self.assertEqual(mux("display", "-p", "#{E:set-titles-string}"), "sandbox")
+                mux("set", "@devpod", "sandbox")
+                for pane in ("shell", "pi · Live sessions", "pi · ◉ 2 · Live sessions", "pi · ◉ 1 · fix login",
+                             "pi · fix login", "π - fix login - project", "shell"):
+                    mux("select-pane", "-T", pane)
+                    label = "pi · fix login" if pane.startswith("π") else pane
+                    title = "󰆧 sandbox" + (" · " + label if pane != "shell" else "")
+                    self.assertEqual(mux("display", "-p", "#{E:set-titles-string}"), title)
+                    self.assertIn(title, mux("display", "-p", "#{E:status-right}"))
+                    marker = mux("display", "-p", "#{E:window-status-format}")
+                    self.assertEqual("◉" in marker, "◉" in pane)
+                    if pane != "shell":
+                        self.assertEqual(mux("display", "-p", "#{E:automatic-rename-format}"), title)
+            finally:
+                mux("kill-server")
 
     def test_template(self):
         _, commands = self.run_script("test")

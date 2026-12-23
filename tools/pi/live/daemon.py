@@ -16,7 +16,6 @@ import time
 
 
 LIMIT = 1024 * 1024
-IDLE = 3600
 
 
 def absolute(value):
@@ -40,6 +39,32 @@ def history(path):
     if not isinstance(header, dict) or header.get('type') != 'session':
         raise ValueError('Invalid session header')
     return directory(header.get('cwd'))
+
+
+async def in_other_daemon(own, file):
+    for folder in Path('/tmp').glob(f'pi-live-{os.getuid()}-????????????????'):
+        path = folder / 'pi.sock'
+        if str(path) == own:
+            continue
+        try:
+            info = folder.lstat()
+            if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+                continue
+            if not stat.S_ISSOCK(path.lstat().st_mode):
+                continue
+            reader, writer = await asyncio.open_unix_connection(str(path), limit=LIMIT)
+        except (FileNotFoundError, ConnectionRefusedError):
+            continue
+        try:
+            writer.write(b'{"type":"hello","cwd":"/","env":{},"rows":24,"cols":80}\n')
+            listing = json.loads(await reader.readline())
+            if not isinstance(listing, dict) or not isinstance(listing.get('rows'), list):
+                raise ValueError('Cannot verify live sessions')
+            if any(row.get('sessionFile') == file for row in listing['rows']):
+                return True
+        finally:
+            writer.close()
+    return False
 
 
 def text(value, limit):
@@ -113,24 +138,13 @@ class Session:
             raise
         finally:
             os.close(slave)
-        self.preview = dict(messages=[], activity='')
         self.row = dict(id=self.id, pid=self.proc.pid, cwd=cwd, project=root, branch=branch,
                         name=Path(cwd).name or 'Pi', status='idle', agents=0, waiting=0,
-                        pinned=False, attached=False)
+                        pinned=False, attached=False, unread=False, updated=int(time.time() * 1000))
         if file:
             self.row['sessionFile'] = file
-        self.touch()
         server.sessions[self.id] = self
         self.loop.add_reader(self.fd, self.output)
-
-    def touch(self):
-        self.activity = time.monotonic()
-        self.row['updated'] = int(time.time() * 1000)
-
-    def expired(self, now):
-        r = self.row
-        return (not self.owner and not r['pinned'] and not r['agents'] and not r['waiting']
-                and r['status'] not in ('working', 'blocked') and now - self.activity >= IDLE)
 
     def status(self, msg):
         agents, waiting = msg['agents'], msg['waiting']
@@ -144,30 +158,27 @@ class Session:
         elif agents and state in ('idle', 'done'):
             state = 'working'
         name = text(msg['name'], 120) or 'Pi'
-        messages = [dict(role=m['role'], text=text(m['text'], 1024)) for m in msg.get('messages', [])[-4:]
-                    if m['role'] in ('user', 'assistant')]
-        preview = dict(messages=messages, activity=text(msg.get('activity', ''), 512))
         update = dict(name=name, status=state, agents=max(agents, waiting), waiting=waiting)
         if msg.get('sessionFile'):
             update['sessionFile'] = str(absolute(msg['sessionFile']))
             parent = msg.get('parentSession')
             update['parentSession'] = str(absolute(parent)) if isinstance(parent, str) and os.path.isabs(parent) else None
-        if self.preview != preview:
-            self.preview = preview
-            for client in self.server.clients:
-                if client.watching == self.id:
-                    client.send('preview', id=self.id, **preview)
+        previous = self.row['status']
+        if previous != state and {previous, state} != {'working', 'blocked'}:
+            update['updated'] = int(time.time() * 1000)
+        answered = state == 'done' and msg.get('answered') is True
+        if answered and not (self.owner and self.owner.focused):
+            update['unread'] = True
         if all(self.row.get(k) == v for k, v in update.items()):
             return
-        previous = self.row['status']
         self.row.update(update)
-        self.touch()
         self.server.broadcast()
-        if previous != state and state in ('blocked', 'error'):
+        if not self.owner and (answered or (previous != state and state in ('blocked', 'error'))):
+            title = text(msg.get('title', ''), 120) or f'Session {self.id}'
             for client in self.server.clients:
-                if client is not self.owner:
-                    title = text(msg.get('title', ''), 120) or f'Session {self.id}'
-                    client.send('notice', id=self.id, name=title, status=state)
+                client.send('notice', id=self.id, name=title, status=state)
+                if client.active and client.active.worker:
+                    client.active.worker.send('notice', name=title, status=state)
 
     def output(self):
         try:
@@ -185,7 +196,6 @@ class Session:
         if len(self.pending) + len(data) > LIMIT:
             self.owner.close()
             return
-        self.touch()
         self.pending.extend(data)
         self.flush()
 
@@ -235,7 +245,8 @@ class Peer:
     def __init__(self, server, writer):
         self.server = server
         self.writer = writer
-        self.active = self.worker = self.watching = None
+        self.active = self.worker = None
+        self.focused = True
         self.generation = 0
 
     def send(self, kind, **fields):
@@ -251,7 +262,7 @@ class Peer:
         self.writer.transport.abort()
 
     def listing(self):
-        self.send('list', project=self.project, rows=[s.row for s in self.server.sessions.values()])
+        self.send('list', project=self.project, unread=self.server.unread, rows=[s.row for s in self.server.sessions.values()])
 
     def detach(self, reason):
         s = self.active
@@ -261,7 +272,6 @@ class Peer:
             s.row['attached'] = False
             s.pending.clear()
             s.loop.remove_writer(s.fd)
-            s.touch()
             if reason:
                 self.send('detached', id=s.id, reason=reason)
 
@@ -280,14 +290,15 @@ class Peer:
                 s.owner.detach('taken')
             self.detach(None)
             self.generation += 1
-            self.watching = None
+            self.focused = True
             self.active = s
             s.owner = self
             s.row['attached'] = True
-            s.touch()
+            s.row['unread'] = False
             self.send('attached', id=s.id, generation=self.generation, reconnect=s.worker is not None)
-            s.redraw()
         self.server.broadcast()
+        if self.active is s:
+            s.redraw()
 
     async def new(self, msg, source=None):
         generation = self.generation
@@ -317,9 +328,29 @@ class Peer:
                 branch = await git(cwd, 'branch', '--show-current') or ''
             if generation != self.generation or self.writer.is_closing():
                 return
-            target = self.server.match(file) if file else None
-            self.attach(target or Session(self.server, self, cwd, root, text(branch, 256),
-                                          source.env if source else self.env, file, msg.get('draft') if source else None))
+            async with contextlib.AsyncExitStack() as stack:
+                if file:
+                    await stack.enter_async_context(self.server.resume_lock)
+                    if generation != self.generation or self.writer.is_closing():
+                        return
+                    target = self.server.match(file)
+                    if target:
+                        return self.attach(target)
+                    journal = stack.enter_context(open(file, 'rb'))
+                    try:
+                        fcntl.flock(journal, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        busy = await asyncio.wait_for(in_other_daemon(self.server.path, file), 3)
+                    except BlockingIOError:
+                        busy = True
+                    if generation != self.generation or self.writer.is_closing():
+                        return
+                    if busy:
+                        self.detach('picker')
+                        self.send('error', message='Session open in another Pi Live daemon')
+                        self.server.broadcast()
+                        return
+                self.attach(Session(self.server, self, cwd, root, text(branch, 256),
+                                    source.env if source else self.env, file, msg.get('draft') if source else None))
         except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, termios.error):
             if generation == self.generation:
                 self.detach('picker')
@@ -341,17 +372,30 @@ class Peer:
                 self.server.broadcast()
             elif s.owner and kind == 'new':
                 await s.owner.new(msg, s)
-        elif kind == 'preview' and not self.active:
-            s = self.server.sessions.get(msg.get('id'))
-            self.watching = s.id if s else None
-            if s:
-                self.send('preview', id=s.id, **s.preview)
+        elif kind == 'focus' and self.active and msg.get('generation') == self.generation:
+            self.focused = msg.get('focused') is True
+            if self.focused and self.active.row['unread']:
+                self.active.row['unread'] = False
+                self.server.broadcast()
         elif kind == 'new':
             await self.new(msg)
-        elif kind in ('attach', 'pin'):
+        elif kind in ('attach', 'pin', 'close', 'rename'):
             s = self.server.sessions.get(msg['id'])
             if not s or s.stopping is not None:
                 self.send('error', message='Session no longer available')
+            elif kind in ('close', 'rename') and s.owner:
+                self.send('error', message='Session open in another terminal')
+            elif kind == 'close':
+                s.stop(time.monotonic())
+            elif kind == 'rename':
+                name = msg.get('name')
+                name = text(name, 80) if isinstance(name, str) and len(name) <= 80 else ''
+                if not name:
+                    self.send('error', message='Enter a name of 1–80 characters')
+                elif not s.worker:
+                    self.send('error', message='Session not ready')
+                else:
+                    s.worker.send('rename', name=name)
             elif kind == 'pin':
                 s.row['pinned'] = not s.row['pinned']
                 self.server.broadcast()
@@ -391,6 +435,8 @@ class Peer:
                 if s.draft is not None:
                     self.send('draft', text=s.draft)
                     s.draft = None
+                if self.server.unread:
+                    self.send('unread', count=self.server.unread)
                 s.redraw()
                 self.send('journals', files=self.server.journals, forkLimit=LIMIT)
             else:
@@ -415,9 +461,17 @@ class Server:
         self.clients = set()
         self.sessions = {}
         self.tasks = set()
+        self.resume_lock = asyncio.Lock()
         self.journals = []
+        self.unread = 0
 
     def broadcast(self):
+        unread = sum(s.row['unread'] for s in self.sessions.values())
+        if unread != self.unread:
+            self.unread = unread
+            for s in self.sessions.values():
+                if s.worker:
+                    s.worker.send('unread', count=unread)
         files = [s.row['sessionFile'] for s in self.sessions.values() if s.row.get('sessionFile')]
         if files != self.journals:
             self.journals = files
@@ -440,7 +494,7 @@ class Server:
         for s in list(self.sessions.values()):
             if s.proc.poll() is not None:
                 s.reap()
-            elif shutdown or s.stopping is not None or s.expired(now):
+            elif shutdown or s.stopping is not None:
                 s.stop(now)
 
     async def run(self, sock):

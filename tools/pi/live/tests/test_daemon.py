@@ -30,9 +30,12 @@ def fake_worker():
     sock.connect(env['PI_LIVE_SOCKET'])
     sock.sendall(line(type='worker', id=env['PI_LIVE_ID'], token=env['PI_LIVE_TOKEN']))
     stream = sock.makefile('rb')
-    assert json.loads(stream.readline()) == {'type': 'redraw'}
+    first = json.loads(stream.readline())
+    if first['type'] == 'unread':
+        first = json.loads(stream.readline())
+    assert first == {'type': 'redraw'}
     name = env['ORIGIN']
-    fields = dict(type='status', name=name, status='idle', waiting=0, agents=0, messages=[dict(role='user', text='a\x1bb')])
+    fields = dict(type='status', name=name, status='idle', waiting=0, agents=0)
     if len(sys.argv) > 3:
         assert sys.argv[3] == '--session'
         fields['sessionFile'] = sys.argv[4]
@@ -50,6 +53,9 @@ def fake_worker():
         elif command.startswith(b'{'):
             msg = json.loads(command)
             if msg['type'] == 'status':
+                if msg.pop('background', False):
+                    sock.sendall(line(type='picker'))
+                fields['answered'] = False
                 fields.update(msg)
                 msg = fields
             sock.sendall(line(**msg))
@@ -156,18 +162,20 @@ class DaemonTest(unittest.TestCase):
         client.initial = client.receive('list')
         return client
 
-    def test_preview_without_attachment(self):
+    def test_rename_only_detached(self):
         a, b = self.client(), self.client()
         row = a.new()
-        self.assertTrue({'messages', 'activity', 'preview'}.isdisjoint(row))
-        b.send('preview', id=row['id'])
-        self.assertEqual(b.receive('preview')['messages'], [dict(role='user', text='a b')])
-        a.input(dict(type='status', activity='Running read'))
-        self.assertEqual(b.receive('preview')['activity'], 'Running read')
+        b.send('rename', id=row['id'], name='test')
+        self.assertIn('another terminal', b.receive('error')['message'])
         a.input(b'size')
         a.output(b'(30, 80)\n')
         b.send('attach', id=row['id'])
         self.assertEqual(b.receive('confirm')['id'], row['id'])
+        a.send('detach')
+        b.row(row['id'], attached=False)
+        for name in ('   ', '\x07', 'a' * 81):
+            b.send('rename', id=row['id'], name=name)
+            self.assertIn('1–80', b.receive('error')['message'])
 
     def test_disconnect_takeover_resize_and_exit(self):
         a, b = self.client(), self.client()
@@ -295,47 +303,86 @@ class DaemonTest(unittest.TestCase):
         impostor = self.connect()
         impostor.send('worker', id=sid, token='bad')
         self.assertFalse(impostor.stream.readline())
-        a.input(dict(type='status', agents=2, waiting=1))
+        a.input(dict(type='status', agents=2, waiting=1, background=True))
         b.row(sid, status='blocked', agents=2, waiting=1)
         notice = b.receive('notice')
         self.assertEqual((notice['status'], notice['name']), ('blocked', f'Session {sid}'))
         b.send('pin', id=sid)
         b.row(sid, pinned=True)
+        a.send('attach', id=sid)
+        a.receive('attached')
         a.input(dict(type='status', waiting=0))
         b.row(sid, status='working')
-        a.input(dict(type='status', status='done', agents=0))
-        b.row(sid, status='done')
-        a.input(dict(type='status', status='error'))
+        a.input(dict(type='status', status='done', agents=0, background=True, title='fix login', answered=True))
+        done = b.row(sid, status='done', unread=True)
+        notice = b.receive('notice')
+        self.assertEqual((notice['status'], notice['name']), ('done', 'fix login'))
+        b.send('pin', id=sid)
+        pinned = b.row(sid, pinned=False, unread=True)
+        self.assertEqual(pinned['updated'], done['updated'])
+        a.send('attach', id=sid)
+        a.receive('attached')
+        a.input(dict(type='status', status='error', background=True))
         self.assertEqual(b.receive('notice')['status'], 'error')
         self.assertEqual(a.receive('list', lambda m: m['rows'][0]['status'] == 'error')['rows'][0]['id'], sid)
 
-    def test_idle_boundary(self):
+    def test_unread_counts_sessions_until_opened_or_focused(self):
+        a, b = self.client(), self.client()
+        first = a.new()['id']
+        a.input(dict(type='status', status='done', answered=True))
+        b.row(first, status='done', unread=False)
+        a.send('focus', **a.attachment, focused=False)
+        a.input(dict(type='status', status='working'))
+        started = b.row(first, status='working')
+        a.input(dict(type='status', status='blocked'))
+        self.assertEqual(b.row(first, status='blocked')['updated'], started['updated'])
+        a.input(dict(type='status', status='done', answered=True))
+        b.row(first, unread=True)
+        a.send('focus', generation=a.attachment['generation'] - 1, focused=True)
+        a.input(dict(type='status', status='working'))
+        b.row(first, status='working', unread=True)
+        a.input(dict(type='status', status='done', answered=True))
+        b.row(first, status='done', unread=True)
+        self.assertEqual(self.client().initial['unread'], 1)
+        second = b.new()['id']
+        b.input(dict(type='status', status='done', answered=True, background=True))
+        listing = a.receive('list', lambda m: m['unread'] == 2)
+        self.assertTrue(all(row['unread'] for row in listing['rows']))
+        a.send('focus', **a.attachment, focused=True)
+        self.assertEqual(a.receive('list')['unread'], 1)
+        a.send('attach', id=second)
+        a.receive('attached')
+        self.assertEqual(a.receive('list')['unread'], 0)
+        a.input(dict(type='status', status='working'))
+        b.row(second, status='working')
+        a.input(dict(type='status', status='done', background=True))
+        b.row(second, attached=False, status='done', unread=False)
+
+    def test_close_only_detached(self):
+        a, b = self.client(), self.client()
+        sid = a.new()['id']
+        b.send('close', id=sid)
+        self.assertIn('another terminal', b.receive('error')['message'])
+        a.send('detach')
+        b.row(sid, attached=False)
+        b.send('close', id=sid)
+        b.receive('list', lambda m: not m['rows'])
+
+    def test_idle_survives_three_days_until_shutdown(self):
         sys.path.insert(0, str(DAEMON.parent))
         self.addCleanup(sys.path.pop, 0)
         import daemon
         s = daemon.Session.__new__(daemon.Session)
-        s.row = dict(status='idle', waiting=0, agents=0, pinned=False)
-        s.activity = 5
-        s.owner = None
-        self.assertFalse(s.expired(3604.99))
-        self.assertTrue(s.expired(3605))
-        for change in (dict(pinned=True), dict(agents=1), dict(waiting=1), dict(status='blocked'), dict(status='working')):
-            saved = s.row.copy()
-            s.row.update(change)
-            self.assertFalse(s.expired(3605))
-            s.row = saved
-            self.assertTrue(s.expired(3605))
-        s.owner = object()
-        self.assertFalse(s.expired(3605))
+        s.row = dict(status='idle', waiting=0, agents=0, pinned=False, unread=False)
         server = daemon.Server(str(self.path))
         server.sessions['test'] = s
         s.proc = Mock(pid=999, **{'poll.return_value': None})
         s.owner = s.stopping = None
         s.kill = Mock()
-        with patch.object(daemon.time, 'monotonic', side_effect=[3604.99, 3605, 3607]):
+        with patch.object(daemon.time, 'monotonic', side_effect=[259205, 259206, 259208]):
             server.tick()
             s.kill.assert_not_called()
-            server.tick()
+            server.tick(shutdown=True)
             s.kill.assert_called_once_with(daemon.signal.SIGTERM)
             server.tick()
             s.kill.assert_called_with(daemon.signal.SIGKILL)

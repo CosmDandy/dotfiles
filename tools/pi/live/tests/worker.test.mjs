@@ -67,7 +67,7 @@ async function fixture(t) {
   let input, text = "", overlay = false, focus, confirms = 0;
   const tui = {
     mode: "fullscreen", terminalColorSchemeNotificationsEnabled: true,
-    terminal: { write: s => writes.push(s), rows: 24, columns: 80 },
+    terminal: { setTitle: title => titles.push(title), write: s => writes.push(s), rows: 24, columns: 80 },
     hasOverlay: () => overlay, getFocusedComponent: () => focus,
     requestRender: force => renders.push(force),
   };
@@ -78,7 +78,7 @@ async function fixture(t) {
       getBranch: () => [{ type: "message", message: { role: "user", content: "First prompt" } }],
     },
     ui: {
-      setWidget: (_, factory) => factory?.(tui), setTitle: title => titles.push(title),
+      setWidget: (_, factory) => factory?.(tui),
       onTerminalInput(fn) { input = fn; return () => { input = undefined; }; },
       getEditorText: () => editor.getText(), confirm: async () => { confirms++; return ctx.accept; },
       notify: message => assert.fail(message),
@@ -135,13 +135,13 @@ check("worker authentication, redraw after hello and repeated attach, fork and r
   assert.ok(await f.skipped());
   process.env.PI_SUBAGENT_CHILD = "0";
   assert.deepEqual(await f.start(), { type: "status", status: "idle", name: "Named", title: "Named", sessionFile: "/history/A.jsonl",
-    messages: [{ role: "user", text: "First prompt" }], activity: "", preview: "First prompt", waiting: 0, agents: 0 });
+    answered: false, waiting: 0, agents: 0 });
   f.socket.write('{"type":"red');
   await new Promise(resolve => setImmediate(resolve));
   f.socket.write('raw"}\n{"type":"redraw"}\n');
   await t.waitFor(() => assert.equal(f.renders.length, 2));
   assert.deepEqual(f.renders, [true, true]);
-  assert.deepEqual(f.titles, ["π - Named - project", "π - Named - project"]);
+  assert.deepEqual(f.titles, Array(3).fill("pi · Named"));
   for (const modes of f.writes) {
     assert.ok(modes.includes("\x1b[?1049h") && modes.includes("\x1b[?2004h"));
     assert.ok(modes.includes("\x1b[?2031h\x1b[?996n") && modes.includes("\x1b[=7u"));
@@ -197,40 +197,41 @@ check("a legacy daemon cannot silently lose a fork draft or interrupt the parent
   await f.emit("session_shutdown", { reason: "quit" });
 });
 
-check("UI and agent status, retry boundary, branch, rename and bounded text-only preview", async f => {
+check("UI, branch, rename and exactly one answer per successful settlement", async f => {
   await f.start();
   const status = async (type, data) => { await f.emit(type, data); return f.next(); };
   assert.equal((await status("session_info_changed", {})).name, "First prompt");
   assert.equal((await status("agent_start")).status, "working");
-  const tool = await status("tool_execution_start", { toolCallId: "1", toolName: "bash", args: { command: "secret" } });
-  assert.equal(tool.activity, "Running bash");
-  assert.doesNotMatch(JSON.stringify(tool), /secret/);
   const prompt = await status("ui_prompt_start", { title: "Continue?" });
   assert.equal(prompt.status, "blocked");
-  assert.equal(prompt.activity, "Continue?");
-  assert.equal((await status("tool_execution_end", { toolCallId: "1" })).activity, "Continue?");
+  assert.doesNotMatch(JSON.stringify(prompt), /Continue/);
   f.ctx.counts({ agents: 2, waiting: 1 });
   assert.equal((await f.next()).waiting, 1);
   assert.equal((await status("ui_prompt_end")).status, "blocked");
-  const result = await status("message_end", { message: { role: "assistant", stopReason: "error", content: [
-    { type: "thinking", thinking: "private" }, { type: "text", text: "\x1b[31mred\x1b[0m\n\u202e" + "x".repeat(8000) },
-  ] } });
-  assert.deepEqual(result.messages.at(-1), { role: "assistant", text: result.preview });
-  assert.doesNotMatch(JSON.stringify(result), /private/);
-  assert.equal(result.preview, "red " + "x".repeat(1020));
+  await f.emit("message_end", { message: { role: "assistant", stopReason: "error", content: "private" } });
   f.ctx.counts({ agents: 1, waiting: 0 });
   assert.equal((await f.next()).status, "working");
   assert.equal((await status("agent_settled")).status, "working");
   f.ctx.counts({ agents: 0, waiting: 0 });
-  assert.equal((await f.next()).status, "error");
+  const failed = await f.next();
+  assert.equal(failed.status, "error");
+  assert.equal(failed.answered, false);
   assert.equal((await status("agent_start")).status, "working");
-  assert.equal((await status("agent_settled")).status, "done");
-  assert.equal((await status("session_tree")).preview, "First prompt");
+  const aborted = await status("agent_settled", { aborted: true });
+  assert.equal(aborted.status, "idle");
+  assert.equal(aborted.answered, false);
+  assert.equal((await status("agent_start")).status, "working");
+  const done = await status("agent_settled");
+  assert.equal(done.status, "done");
+  assert.equal(done.answered, true);
+  const tree = await status("session_tree");
+  assert.equal(tree.name, "First prompt");
+  assert.equal(tree.answered, false);
   assert.equal((await status("session_before_compact")).status, "working");
   assert.equal((await status("session_compact_failed", { willRetry: false, aborted: false })).status, "error");
   assert.equal((await status("agent_start")).status, "working");
   const retry = { message: { role: "assistant", stopReason: "error", content: [] } };
-  assert.equal((await status("message_end", retry)).status, "working");
+  await f.emit("message_end", retry);
   await f.emit("agent_end");
   assert.equal((await status("agent_start")).status, "working");
   assert.equal((await status("agent_settled")).status, "done");

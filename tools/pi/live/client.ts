@@ -1,16 +1,63 @@
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { type ExtensionAPI, type SessionInfo, SessionManager } from "@earendil-works/pi-coding-agent";
 import { formatProgramStatus, TuiAltScreen } from "@earendil-works/pi-tui";
+import { execFile } from "node:child_process";
+import { realpath } from "node:fs/promises";
 import type { Socket } from "node:net";
+import { basename, dirname, isAbsolute } from "node:path";
+import { promisify } from "node:util";
 import { createInterface } from "node:readline";
 import { createPicker } from "./picker.mjs";
 import { openDaemon, workerEnvironment } from "./transport.mjs";
+
+const git = promisify(execFile);
+
+async function projectFor(cwd: string, signal: AbortSignal) {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
+  try {
+    const { stdout } = await git("git", ["-c", "core.hooksPath=/dev/null", "rev-parse", "--path-format=absolute", "--git-common-dir"], {
+      cwd, signal, timeout: 5000, env: { ...env, GIT_TERMINAL_PROMPT: "0", GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "file" },
+    });
+    const common = await realpath(stdout.replace(/\n$/, ""));
+    return basename(common) === ".git" ? dirname(common) : common;
+  } catch {
+    return cwd;
+  }
+}
+
+type Saved = { sessionFile: string; project: string; cwd: string; name: string; updated: number };
+
+async function loadHistory(signal: AbortSignal, publish: (rows: Saved[]) => void) {
+  const projects = new Map<string, Promise<string>>();
+  const files = new Map<string, Promise<Saved | undefined>>();
+  async function entry(info: SessionInfo) {
+    if (!isAbsolute(info.cwd) || (!info.name && !info.messageCount)) return;
+    const sessionFile = await realpath(info.path).catch(() => undefined);
+    if (!sessionFile || signal.aborted) return;
+    if (!projects.has(info.cwd)) projects.set(info.cwd, projectFor(info.cwd, signal));
+    return { sessionFile, project: await projects.get(info.cwd)!, cwd: info.cwd,
+      name: info.name || info.firstMessage.slice(0, 256), updated: info.modified.getTime() };
+  }
+  let revision = 0;
+  async function display(infos: SessionInfo[]) {
+    const current = ++revision;
+    const rows = await Promise.all(infos.map(info => {
+      if (!files.has(info.path)) files.set(info.path, entry(info));
+      return files.get(info.path)!;
+    }));
+    if (!signal.aborted && current === revision) publish(rows.filter(row => row !== undefined));
+  }
+  const infos = await SessionManager.listAll((loaded, total, partial) => {
+    if (partial && loaded < total) void display(partial);
+  }, signal);
+  await display(infos);
+}
 
 type Attachment = { id: string; generation: number; reconnect: boolean };
 
 const reset = "\x1b[?2026l\x1b[0m\x1b[?1006l\x1b[?1004l\x1b[?1003l\x1b[?1002l\x1b[?1000l" +
   "\x1b[?2031l\x1b[?2004l\x1b[>4;0m\x1b[<u\x1b[?7h\x1b[?25h\x1b[?1049l\x1b]9;4;0\x07";
 
-function notice(id: string, status: "error" | "blocked" | "clear", name?: string) {
+function notice(id: string, status: "error" | "blocked" | "done" | "clear", name?: string) {
   const report = formatProgramStatus({ state: status, app: "pi", message: name,
     kind: status === "blocked" ? "question" : undefined });
   process.stdout.write(report.replace("7501;", `7501;id=live-${id}:`));
@@ -53,11 +100,13 @@ export default function liveClient(pi: ExtensionAPI) {
         if (!socket.write(JSON.stringify(message) + "\n") && active) stdin.pause();
       }
 
-      const picker = createPicker({ tui, theme, send, close });
+      const picker = createPicker({ tui, theme, send, close, loadHistory });
       const render = picker.render;
       picker.render = width => first ? Array(tui.terminal.rows).fill(" ".repeat(width)) : render(width);
       const input = (data: Buffer) => {
-        if (data.includes("\x1b[I")) stdout.write("\x1b[?996n");
+        const gained = data.lastIndexOf("\x1b[I"), lost = data.lastIndexOf("\x1b[O");
+        if (gained >= 0) stdout.write("\x1b[?996n");
+        if (gained >= 0 || lost >= 0) send({ type: "focus", generation, focused: gained > lost });
         send({ type: "input", id: active, generation, data: Buffer.from(data).toString("base64") });
       };
       const resize = () => send({ type: "resize", ...size() });
@@ -75,13 +124,16 @@ export default function liveClient(pi: ExtensionAPI) {
         stopForwarding();
         releaseInput();
       };
+      function pickerTitle() {
+        ctx.ui.setTitle(latest?.unread ? `pi · ◉ ${latest.unread} · Live sessions` : "pi · Live sessions");
+      }
       function showPicker(origin?: string) {
         if (active) {
           restore();
           tui.start();
           stdout.write("\x1b[?996n");
         }
-        ctx.ui.setTitle("π - Live sessions");
+        pickerTitle();
         picker.select(origin, latest);
         tui.requestRender(true);
       }
@@ -101,28 +153,25 @@ export default function liveClient(pi: ExtensionAPI) {
       }
       function receive(message) {
         switch (message.type) {
-          case "list":
+          case "list": {
+            const previous = latest?.unread;
             latest = message;
             for (const id of notices) {
-              if (!message.rows.some(row => row.id === id && !row.attached && ["blocked", "error"].includes(row.status))) {
+              if (!message.rows.some(row => row.id === id && !row.attached && ["blocked", "error", "done"].includes(row.status))) {
                 notice(id, "clear");
                 notices.delete(id);
               }
             }
             if (active || opening) break;
-            if (first && !message.rows.some(row => row.project === message.project)) {
-              send({ type: "new" });
-              break;
-            }
             first = false;
+            if (previous !== message.unread) pickerTitle();
             picker.update(message);
             break;
-          case "preview":
-            if (!active && !opening) picker.preview(message);
-            break;
+          }
           case "notice":
             notice(message.id, message.status, message.name);
             notices.add(message.id);
+            if (!active && !opening) picker.notify(message);
             break;
           case "attached":
             if (message.reconnect) attach(message);
@@ -174,7 +223,7 @@ export default function liveClient(pi: ExtensionAPI) {
         restore();
         dispose();
       };
-      ctx.ui.setTitle("π - Live sessions");
+      pickerTitle();
       process.once("exit", restore);
       stdout.on("resize", resize);
       stdout.on("drain", drain);

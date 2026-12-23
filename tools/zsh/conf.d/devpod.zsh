@@ -329,6 +329,10 @@ ds() {
   while :; do
     # NOTE: Use the short timeout only for a running container.
     [[ $_state == running ]] && _dp_warm "$id" $_patience "$_master"
+    if (( ! $# && $+functions[_terminal_context] )) && [[ -t 1 && $TERM != dumb ]]; then
+      typeset -g _terminal_connected=1
+      _terminal_context connection devpod "$id"
+    fi
     { $_cmd 2>&1 1>&3 3>&- | tee -- $_err >&2; rc=${pipestatus[1]} } 3>&1
     (( ms = (EPOCHREALTIME - _t0) * 1000 ))
     # NOTE: After a drop, reset terminal reports; leave the alternate screen last.
